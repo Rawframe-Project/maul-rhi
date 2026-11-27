@@ -5,7 +5,7 @@
 // from test/shaders/split_tables.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:7b1eafc48b620efe6736f1d7fa6a18d10c5b4dd3d4bd17e9c4c2a50a7990097e
+// inputs sha256:1ded405e5478cdc2470636c5eb9d0ea8ea364ce216c70ddc5a9eba53a8612e45
 // tool glslang 15.1.0
 // tool SPIRV-Tools v2025.1
 // tool spirv-cross 2021.01.15+1.3.239.0

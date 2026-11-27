@@ -5,7 +5,7 @@
 // from test/shaders/dual.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:34fdda0230b1d2e5ce4dec884193317f8c99b3990ca37df6049eb9fdce056c79
+// inputs sha256:47563df050fe23985c4a6b23f2ba079760a6d6d1e2c6669fe5359a2f488bfb82
 // tool glslang 15.1.0
 // tool SPIRV-Tools v2025.1
 // tool spirv-cross 2021.01.15+1.3.239.0

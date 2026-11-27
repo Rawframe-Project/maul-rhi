@@ -28,18 +28,17 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import shader_stamp  # noqa: E402
+import shader_tools  # noqa: E402
 
-SCRIPTS = ["tools/gen_kernels.py", "tools/shader_stamp.py"]
+SCRIPTS = ["tools/gen_kernels.py", "tools/shader_stamp.py", "tools/shader_tools.py"]
 # Each kernel: its source in src/, its header's name, and the array the
 # header declares.
 KERNELS = [("d3d12_expand.hlsl", "d3d12_expand.h", "mrhiD3d12ExpandDxil"),
            ("d3d12_guard.hlsl", "d3d12_guard.h", "mrhiD3d12GuardDxil"),
            ("vulkan_guard.comp", "vulkan_guard.h", "mrhiVulkanGuardSpirv")]
-# The glslang and SPIRV-Tools the SPIR-V kernels are made by, the test
-# containers' (tools/gen_test_shaders.py), and every pin a header names.
-GLSLANG = "glslang 15.1.0"
-SPIRV_TOOLS = "SPIRV-Tools v2025.1"
-PINS = (*shader_stamp.DXC, GLSLANG, SPIRV_TOOLS)
+# Every pin a header names: DXC, and the glslang and SPIRV-Tools the
+# SPIR-V kernels are made by, the test containers' (tools/shader_tools.py).
+PINS = (*shader_stamp.DXC, shader_tools.PINNED["glslang"], shader_tools.PINNED["SPIRV-Tools"])
 USAGE = "usage: gen_kernels.py [--check | --self-test [--skip-inputs] | path to dxc]"
 
 
@@ -95,12 +94,10 @@ def main():
     if flags:
         sys.exit(USAGE)
     dxc = sys.argv[1] if len(sys.argv) > 1 else "dxc"
-    glslang = shader_stamp.output("glslangValidator", "--version").split("\n")[0]
-    tools = " ".join(shader_stamp.output("spirv-link", "--version").split()[:2])
+    found = shader_tools.identities(("glslang", "SPIRV-Tools"))
+    found["dxc"] = shader_tools.dxc_identity(dxc)
     shader_stamp.refuse_unpinned(
-        {"dxc": shader_stamp.dxc_identity(dxc),
-         "glslang": "glslang " + glslang.rsplit(":", 1)[-1].strip(), "SPIRV-Tools": tools},
-        {"dxc": shader_stamp.DXC_IDENTITY, "glslang": GLSLANG, "SPIRV-Tools": SPIRV_TOOLS})
+        found, {name: shader_tools.PINNED[name] for name in ("dxc", "glslang", "SPIRV-Tools")})
     stamped = dict(units(ROOT))
     with tempfile.TemporaryDirectory() as work:
         for source, name, array in KERNELS:
