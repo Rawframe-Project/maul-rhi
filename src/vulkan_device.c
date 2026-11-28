@@ -372,8 +372,8 @@ MRHI_NODISCARD static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutN
     return mrhiVulkanWaitFrame(&device->frames, tag, timeoutNs);
 }
 
-// Shared textures: the driver does not grant shared_textures yet
-// (#543), so the core never calls these.
+// Shared textures: the driver does not grant shared_textures yet, so
+// the core never calls these.
 static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
 {
     (void)self;

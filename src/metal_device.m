@@ -292,8 +292,8 @@ static void WriteHeapSampler(void* self, uint64_t heap, uint32_t index, uint64_t
     MRHI_ASSERT(false);
 }
 
-// Shared textures: the driver does not grant shared_textures yet
-// (#543), so the core never calls these.
+// Shared textures: the driver does not grant shared_textures yet, so
+// the core never calls these.
 static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
 {
     (void)self;
