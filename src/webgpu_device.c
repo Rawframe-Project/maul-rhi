@@ -15,6 +15,7 @@
 
 #include "allocator.h"
 #include "capabilities_core.h"
+#include "driver_unshared.h"
 #include "invariant.h"
 #include "web_js.h"
 #include "webgpu_frame.h"
@@ -662,34 +663,6 @@ static void WriteHeapSampler(void* self, uint64_t heap, uint32_t index, uint64_t
     (void)index;
     (void)sampler;
     MRHI_ASSERT(false);
-}
-
-// Shared textures: WebGPU shares no texture with another process, so
-// the driver never grants shared_textures and the core never calls these.
-static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
-{
-    (void)self;
-    (void)texture;
-    (void)sharedOut;
-    return mrhi_errorUnsupported;
-}
-
-static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
-                                const mrhiTextureDef* def, uint64_t* handleOut)
-{
-    (void)self;
-    (void)shared;
-    (void)def;
-    *handleOut = 0;
-    return mrhi_errorUnsupported;
-}
-
-static bool SharedReady(void* self, uint64_t texture, uint64_t value)
-{
-    (void)self;
-    (void)texture;
-    (void)value;
-    return false;
 }
 
 static const mrhiDeviceDriverVtable s_vtable = {

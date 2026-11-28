@@ -14,6 +14,7 @@
 
 #include "allocator.h"
 #include "command.h"
+#include "driver_unshared.h"
 #include "invariant.h"
 #include "vulkan_adapter.h"
 #include "vulkan_frame.h"
@@ -370,34 +371,6 @@ MRHI_NODISCARD static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutN
 {
     VulkanDevice* device = self;
     return mrhiVulkanWaitFrame(&device->frames, tag, timeoutNs);
-}
-
-// Shared textures: the driver does not grant shared_textures yet, so
-// the core never calls these.
-static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
-{
-    (void)self;
-    (void)texture;
-    (void)sharedOut;
-    return mrhi_errorUnsupported;
-}
-
-static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
-                                const mrhiTextureDef* def, uint64_t* handleOut)
-{
-    (void)self;
-    (void)shared;
-    (void)def;
-    *handleOut = 0;
-    return mrhi_errorUnsupported;
-}
-
-static bool SharedReady(void* self, uint64_t texture, uint64_t value)
-{
-    (void)self;
-    (void)texture;
-    (void)value;
-    return false;
 }
 
 static const mrhiDeviceDriverVtable s_vtable = {

@@ -151,7 +151,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/view.c)
 maul_configure_library(maul-rhi)
 if(MAUL_RHI_TEST_DRIVER)
-    target_sources(maul-rhi PRIVATE src/driver_test.c src/pipeline_walk.c)
+    target_sources(maul-rhi PRIVATE src/driver_test.c src/driver_test_platform.c src/pipeline_walk.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_TEST_DRIVER)
 endif()
 if(MAUL_RHI_VALIDATION)
