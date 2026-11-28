@@ -12,6 +12,7 @@
 
 #include "d3d12_barrier.h"
 #include "d3d12_copy.h"
+#include "d3d12_shared.h"
 #include "invariant.h"
 
 // The states a compute list takes, and a copy list.
@@ -550,7 +551,7 @@ MRHI_NODISCARD [[maybe_unused]] static bool HoldsFollows(const mrhiD3d12Lanes* l
 }
 
 mrhiResult mrhiD3d12RunLanes(const mrhiD3d12Lanes* lanes, const mrhiD3d12LaneSlot* slot,
-                             ID3D12Fence* frameFence, [[maybe_unused]] const mrhiDriverFrame* frame)
+                             ID3D12Fence* frameFence, const mrhiDriverFrame* frame)
 {
     MRHI_ASSERT(HoldsFollows(lanes, slot, frame));
     // Stops at the first wait or signal that fails, on any lane: a batch
@@ -583,5 +584,10 @@ mrhiResult mrhiD3d12RunLanes(const mrhiD3d12Lanes* lanes, const mrhiD3d12LaneSlo
             return mrhi_errorDeviceLost;
         }
     }
-    return mrhi_success;
+    // The frame's last batch is on the direct queue, after every lane's
+    // work: the frame hands its shared textures over there.
+    return mrhiD3d12SignalShared(lanes->recorder->objects, lanes->queues[mrhiD3d12LaneDirect],
+                                 frame)
+               ? mrhi_success
+               : mrhi_errorDeviceLost;
 }

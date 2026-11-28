@@ -19,8 +19,8 @@
 #include "d3d12_names.h"
 #include "d3d12_pipeline.h"
 #include "d3d12_resource.h"
+#include "d3d12_shared.h"
 #include "d3d12_swapchain.h"
-#include "driver_unshared.h"
 #include "invariant.h"
 
 #include <stdalign.h>
@@ -78,6 +78,25 @@ static mrhiResult CreateTexture(void* self, const mrhiTextureDef* def, uint64_t*
 {
     D3d12Device* device = self;
     return mrhiD3d12CreateTexture(&device->objects, def, handleOut);
+}
+
+static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
+{
+    D3d12Device* device = self;
+    return mrhiD3d12ExportTexture(&device->objects, texture, sharedOut);
+}
+
+static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
+                                const mrhiTextureDef* def, uint64_t* handleOut)
+{
+    D3d12Device* device = self;
+    return mrhiD3d12ImportTexture(&device->objects, shared, def, handleOut);
+}
+
+MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t value)
+{
+    D3d12Device* device = self;
+    return mrhiD3d12SharedReady(&device->objects, texture, value);
 }
 
 static mrhiResult CreateView(void* self, uint64_t texture, const mrhiViewDef* def,

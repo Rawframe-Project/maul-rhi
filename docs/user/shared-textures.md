@@ -2,7 +2,7 @@
 
 A texture can be shared with a device in another process: an editor that shows a viewport another process renders, a compositor that shows a client's frames. One side makes the texture, the other opens it, and the two take turns on it. Neither side ever waits on the other: a side uses the texture only in its own turn, once the other side's work on it has finished.
 
-The `sharedTextures` feature turns it on. It is granted by no driver yet: Direct3D 12, Vulkan and Metal follow, and WebGPU has no way to share.
+The `sharedTextures` feature turns it on. Direct3D 12 grants it on every adapter, sharing through NT handles; Vulkan and Metal follow, and WebGPU has no way to share.
 
 ## Making and opening
 

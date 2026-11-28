@@ -4462,12 +4462,25 @@ static void SharedTurn(mrhiDevice* device, mrhiTextureId texture, const uint8_t*
     CHECK(expected == nullptr || Taken(device, read, expected, 1024), "the other device's texels");
 }
 
+// Closes the program's handles of a description once it is imported:
+// NT handles on Windows. The test driver's are no platform's.
+static void CloseShared(const mrhiSharedTexture* shared)
+{
+#ifdef _WIN32
+    if (shared->driver != mrhi_driverTest)
+    {
+        CloseHandle((HANDLE)(uintptr_t)shared->memory);
+        CloseHandle((HANDLE)(uintptr_t)shared->timeline);
+    }
+#else
+    (void)shared;
+#endif
+}
+
 // A texture shared by two devices of the adapter, standing for two
 // processes: each side's turn begins once the frame that handed it over
 // has finished; the opener reads what the maker wrote, hands a turn back
-// without a pass, and reads the maker's next texels. The test driver
-// makes no platform handles; a native driver's are the program's to
-// close.
+// without a pass, and reads the maker's next texels.
 static void CheckSharedTextures(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiDevice* maker = SharingDevice(instance, adapter);
@@ -4488,6 +4501,7 @@ static void CheckSharedTextures(mrhiInstance* instance, mrhiAdapterId adapter)
     CHECK(mrhiImportSharedTexture(opener, &open, &opened) == mrhi_success &&
               !SharedReady(opener, opened),
           "opened, the maker's turn");
+    CloseShared(&shared);
     static uint8_t texels[3][1024];
     for (size_t i = 0; i < 1024; ++i)
     {
