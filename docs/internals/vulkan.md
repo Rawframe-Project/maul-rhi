@@ -51,7 +51,9 @@ Counted multi-draw is `vkCmdDrawIndirectCount` (with `drawIndirectCount` and `mu
 
 ## Queries
 
-A query set is a query pool. Each set a frame names is reset once before its first pass, in every recording: a frame that failed to record is not submitted, so the next one, under the same serial, resets it again; a pass's timestamps are written before and after it, and occlusion queries bracket draws. As it records, the driver marks the queries the frame writes, and a resolve copies those with their results awaited and fills the others with zero, since Vulkan writes nothing for a query never written.
+A query set is a query pool. Each set a frame names is reset once before its first pass, in every recording: a frame that failed to record is not submitted, so the next one, under the same serial, resets it again; a pass's timestamps are written before and after it, and occlusion queries bracket draws. As it records, the driver marks the queries the frame writes, and a resolve copies those with their results awaited and fills the others with zero, since Vulkan writes nothing for a query never written. After copying pipeline statistics it fills each query's geometry and tessellation counters with zero too: the contract gives them as 0, since no pipeline runs those stages, but a driver may count one anyway (an AMD Radeon integrated GPU counts a geometry invocation per draw).
+
+Each dispatch of a pass is a usage scope of its own, as in WebGPU, so a dispatch after another in the same pass, direct or indirect, follows a memory dependency from compute shader writes to compute shader reads and writes. Without it a GPU may overlap the two dispatches; lavapipe, which runs them in order, never shows it.
 
 ## Heaps
 

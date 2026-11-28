@@ -239,6 +239,7 @@ void mrhiVulkanBeginPass(mrhiVulkanRecording* recording)
     recording->pipeline = nullptr;
     memset(recording->root, 0, sizeof(recording->root));
     recording->tablesBound = 0;
+    recording->dispatched = false;
     if (!HasTargets(pass))
     {
         return;
