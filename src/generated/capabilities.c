@@ -30,7 +30,8 @@ bool mrhiFeaturesWithin(const mrhiFeatures* asked, const mrhiFeatures* granted)
         && (!asked->multiview || granted->multiview)
         && (!asked->bindlessSampling || granted->bindlessSampling)
         && (!asked->bindlessHeterogeneous || granted->bindlessHeterogeneous)
-        && (!asked->presentTiming || granted->presentTiming);
+        && (!asked->presentTiming || granted->presentTiming)
+        && (!asked->sharedTextures || granted->sharedTextures);
 }
 
 bool mrhiLimitsWithin(const mrhiLimits* asked, const mrhiLimits* granted)
@@ -170,6 +171,7 @@ void mrhiMaskFeatures(mrhiFeatures* features, mrhiDriverKind driver)
         features->bindlessSampling = false;
         features->bindlessHeterogeneous = false;
         features->presentTiming = false;
+        features->sharedTextures = false;
         break;
     default:
         break;
@@ -1554,7 +1556,7 @@ const mrhiSampleCounts mrhiSampleCountsKnown = 0x7u;
 
 const mrhiBufferUsage mrhiBufferUsageKnown = 0xFFu;
 
-const mrhiTextureUsage mrhiTextureUsageKnown = 0x3Fu;
+const mrhiTextureUsage mrhiTextureUsageKnown = 0x7Fu;
 
 const mrhiPresentModes mrhiPresentModesKnown = 0x7u;
 

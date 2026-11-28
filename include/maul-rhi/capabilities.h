@@ -66,6 +66,10 @@ extern "C"
         bool bindlessHeterogeneous;
         // Presentation timestamps and a target present time.
         bool presentTiming;
+        // Textures shared with a device in another process, the two taking
+        // turns on each (mrhi_textureShared, mrhiTexture_ExportShared,
+        // mrhiImportSharedTexture).
+        bool sharedTextures;
     } mrhiFeatures;
 
     // The limits: WebGPU's floor in the contract's terms. An adapter reports

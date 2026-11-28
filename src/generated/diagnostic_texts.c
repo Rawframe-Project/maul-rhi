@@ -296,6 +296,12 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
         return "A driver reported surface caps as presentable without 8-bit sRGB in Rec. 709 among its colors, FIFO, opaque alpha, render target usage, or twin views or images; the core reported the adapter as not presenting to the surface.";
     case mrhi_diagnosticDispatchIndexRange:
         return "A dispatch of more than 2^32 - 1 workgroups, or invocations, by an entry point that reads the flattened workgroup_index, or global_invocation_index, builtin.";
+    case mrhi_diagnosticTextureShared:
+        return "A shared texture def that is not 2D, of one mip, layer and sample, in a format sharing takes, or that is transient.";
+    case mrhi_diagnosticSharedTextureDef:
+        return "A shared texture's description with an unknown driver, format or usage, a zero size or memory size, a texture the shared usage does not take, or no handle.";
+    case mrhi_diagnosticSharedTurn:
+        return "A shared texture used while it is not ready: in the other side's turn, or before the other side's work on it finished (mrhiTexture_IsSharedReady).";
     default:
         return "An unknown diagnostic code.";
     }
