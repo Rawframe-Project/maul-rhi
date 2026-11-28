@@ -420,6 +420,81 @@ static bool ClassQueues(mrhiDevice* device, VkInstance made, VkQueue queuesOut[M
 // and the last to the graphics queue, and with queues of the classes'
 // own, a batch to each of them and none elsewhere; else every batch to
 // the graphics queue, in one submission.
+// Submits a frame whose transfer pass is timed, on a queue of its own
+// where the adapter has one, and whose graphics pass resolves the times,
+// waiting for them on the GPU; returns what the submission returned, and
+// waits for a frame that ran.
+static mrhiResult SubmitTimed(mrhiDevice* device, mrhiQuerySetId times)
+{
+    const uint32_t words[4] = {1, 2, 3, 4};
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = 256;
+    mrhiResourceId buffer = {0};
+    mrhiResourceId resolved = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiDeclareBuffer(device, &def, &buffer) == mrhi_success &&
+              mrhiDeclareBuffer(device, &def, &resolved) == mrhi_success,
+          "a frame and buffers");
+    mrhiAccess write = Whole(buffer, mrhi_accessCopyDestination);
+    mrhiAccess resolve = Whole(resolved, mrhi_accessQueryResolve);
+    mrhiPassId upload = AddPass(device, mrhi_passTransfer, &write, times);
+    mrhiPassId graphics = AddPass(device, mrhi_passGraphics, &resolve, (mrhiQuerySetId){0});
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, upload) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, buffer, 0, words, sizeof(words)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, upload) == mrhi_success &&
+              mrhiPass_Begin(device, graphics) == mrhi_success &&
+              mrhiPass_ResolveQueries(device, graphics, times, 0, 2, resolved, 0) == mrhi_success &&
+              mrhiPass_End(device, graphics) == mrhi_success,
+          "recorded");
+    mrhiRequestId token = {0};
+    mrhiResult status = mrhiDevice_SubmitFrame(device, &token);
+    if (status == mrhi_success)
+    {
+        CHECK(mrhiRequest_WaitFrame(device, token, UINT64_C(10000000000)) == mrhi_success,
+              "finished");
+        mrhiDeviceNotification record;
+        while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+        {
+        }
+    }
+    return status;
+}
+
+// Fails each submission of a frame that resolves another lane's times
+// in turn: the graphics queue's resets, the transfer queue's timed
+// upload, then the graphics queue's resolve, which waits for the times
+// on the GPU. A run is taken only after every run it waits for, so a
+// refusal leaves no taken run waiting for a time or a value that never
+// comes: the frame is refused without hanging, and the next one runs.
+static void CheckTimedRuns(mrhiDevice* device, VkInstance made)
+{
+    VkQueue queues[MRHI_PASS_CLASSES];
+    bool own = ClassQueues(device, made, queues);
+    mrhiQuerySetDef def = mrhiDefaultQuerySetDef();
+    def.kind = mrhi_queryTimestamp;
+    def.count = 2;
+    mrhiQuerySetId times = {0};
+    CHECK(mrhiCreateQuerySet(device, &def, &times) == mrhi_success, "a timestamp set");
+    s_submits = 0;
+    CHECK(SubmitTimed(device, times) == mrhi_success, "a timed frame");
+    uint32_t submits = s_submits;
+    CHECK(submits == (own ? 3u : 1u),
+          "with queues of their own, the times written apart from their resolve");
+    for (uint32_t n = 1; n <= submits; ++n)
+    {
+        s_submits = 0;
+        s_failSubmitAt = n;
+        CHECK(SubmitTimed(device, times) == mrhi_errorCapacity, "a refused run refuses the frame");
+        CHECK(LastDiagnostic(device) == mrhi_diagnosticSubmitMemory, "the memory budget named");
+        s_failSubmitAt = 0;
+        CHECK(SubmitTimed(device, times) == mrhi_success, "the next frame runs");
+    }
+    CHECK(mrhiDestroyQuerySet(device, times) == mrhi_success, "destroyed");
+}
+
 static void CheckQueues(mrhiDevice* device, VkInstance made)
 {
     VkQueue queues[MRHI_PASS_CLASSES];
@@ -495,6 +570,10 @@ int main(void)
     {
         CheckFailedBegins(device, timestamps);
         CheckQueues(device, made);
+        if (timestamps)
+        {
+            CheckTimedRuns(device, made);
+        }
         mrhiDestroyDevice(device);
     }
     mrhiDestroyInstance(instance);
