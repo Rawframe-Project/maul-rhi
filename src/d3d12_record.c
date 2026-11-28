@@ -314,6 +314,7 @@ static void Forget(mrhiD3d12Recorder* recorder)
     memset(recorder->root, 0, sizeof(recorder->root));
     memset(recorder->boundCounts, 0, sizeof(recorder->boundCounts));
     recorder->computeTablesSet = 0;
+    recorder->dispatched = false;
     memset(recorder->vertices, 0, sizeof(recorder->vertices));
     recorder->verticesChanged = false;
     recorder->indexObject = 0;
