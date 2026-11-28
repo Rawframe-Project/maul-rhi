@@ -34,7 +34,7 @@ defaults:
 jobs:
   # Whether anything beyond documentation changed; the builds skip when not.
   changes:
-    uses: Rawframe-Project/.github/.github/workflows/changes.yml@e97877376e70afeb52eedb2e42c7a3e39a48ebbf # v0.0.58
+    uses: Rawframe-Project/.github/.github/workflows/changes.yml@45596595d64ad77c8f4b42af42f4ebe712682f0f # v0.0.62
     permissions:
       pull-requests: read
 
@@ -50,12 +50,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Rawframe-Project/.github/.github/actions/docs-check@e97877376e70afeb52eedb2e42c7a3e39a48ebbf # v0.0.58
+      - uses: Rawframe-Project/.github/.github/actions/docs-check@45596595d64ad77c8f4b42af42f4ebe712682f0f # v0.0.62
         with:
           exclude: khronos directx
 
   zizmor:
-    uses: Rawframe-Project/.github/.github/workflows/zizmor.yml@e97877376e70afeb52eedb2e42c7a3e39a48ebbf # v0.0.58
+    uses: Rawframe-Project/.github/.github/workflows/zizmor.yml@45596595d64ad77c8f4b42af42f4ebe712682f0f # v0.0.62
     permissions:
       contents: read
 
@@ -67,7 +67,7 @@ jobs:
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    container: ghcr.io/rawframe-project/ci-cpp:2026.10.7@sha256:08c846597243dc000c83d6c008d078a8c3fabf8633d83963d46c0e6d02c2577e
+    container: ghcr.io/rawframe-project/ci-cpp:2026.11.28@sha256:520083ea5bca308d4a29af7af7d14231d666b1bebbecec307086b548251ce61a
     permissions:
       contents: read
     steps:
@@ -189,7 +189,7 @@ jobs:
           - { preset: macos-clang-debug, runner: macos-26, setup: tools/ci_metal.sh }
           - { preset: windows-d3d12, runner: windows-2025, setup: tools/ci_agility.sh }
           - { preset: windows-vulkan, runner: windows-2025 }
-    uses: Rawframe-Project/.github/.github/workflows/cpp.yml@e97877376e70afeb52eedb2e42c7a3e39a48ebbf # v0.0.58
+    uses: Rawframe-Project/.github/.github/workflows/cpp.yml@45596595d64ad77c8f4b42af42f4ebe712682f0f # v0.0.62
     permissions:
       contents: read
     with:
@@ -262,7 +262,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    container: ghcr.io/rawframe-project/ci-cpp:2026.10.7@sha256:08c846597243dc000c83d6c008d078a8c3fabf8633d83963d46c0e6d02c2577e
+    container: ghcr.io/rawframe-project/ci-cpp:2026.11.28@sha256:520083ea5bca308d4a29af7af7d14231d666b1bebbecec307086b548251ce61a
     permissions:
       contents: read
     steps:
@@ -335,7 +335,7 @@ jobs:
     if: needs.changes.outputs.code == 'true' && (github.event_name == 'pull_request' || github.event_name == 'push')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    container: ghcr.io/rawframe-project/ci-cpp:2026.10.7@sha256:08c846597243dc000c83d6c008d078a8c3fabf8633d83963d46c0e6d02c2577e
+    container: ghcr.io/rawframe-project/ci-cpp:2026.11.28@sha256:520083ea5bca308d4a29af7af7d14231d666b1bebbecec307086b548251ce61a
     permissions:
       contents: read
     env:
@@ -421,6 +421,17 @@ jobs:
             <out/fuzz-run.txt || status=$?
           cat out/fuzz-reports/*.txt 2>/dev/null || true
           exit "$status"
+      # A finding's files and the target's log, sealed to the maintainers'
+      # key in tools/fuzz_recipient.txt by tools/fuzz_target.sh: nothing
+      # readable is uploaded.
+      - name: Sealed findings
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-sealed
+          path: out/fuzz-sealed/
+          retention-days: 7
+          if-no-files-found: ignore
 
   # The fuzz targets, one per test/fuzz_*.c, for fuzz-nightly's matrix.
   fuzz-targets:
@@ -453,9 +464,9 @@ jobs:
   # for the fuzz job's restores unless the run found something, as its
   # corpus holds inputs near the finding; a run dispatched on another
   # branch saves nothing. The summary compares the seeds' coverage with
-  # the corpus's. No run uploads
-  # the corpus or a finding: the corpus stays in the cache, and a finding
-  # is reported without its input.
+  # the corpus's. The corpus stays in the cache, and a finding is
+  # reported without its input, which is uploaded only sealed to the
+  # maintainers' key: nothing readable is uploaded.
   fuzz-nightly:
     needs: fuzz-targets
     strategy:
@@ -464,7 +475,7 @@ jobs:
         target: ${{ fromJSON(needs.fuzz-targets.outputs.targets) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    container: ghcr.io/rawframe-project/ci-cpp:2026.10.7@sha256:08c846597243dc000c83d6c008d078a8c3fabf8633d83963d46c0e6d02c2577e
+    container: ghcr.io/rawframe-project/ci-cpp:2026.11.28@sha256:520083ea5bca308d4a29af7af7d14231d666b1bebbecec307086b548251ce61a
     permissions:
       contents: read
     env:
@@ -524,6 +535,17 @@ jobs:
             "out/corpus/$TARGET" "out/seeds/$TARGET" || status=$?
           cat out/fuzz-reports/*.txt 2>/dev/null || true
           exit "$status"
+      # A finding's files and the target's log, sealed to the maintainers'
+      # key in tools/fuzz_recipient.txt by tools/fuzz_target.sh: nothing
+      # readable is uploaded.
+      - name: Sealed findings
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-sealed-${{ matrix.target }}
+          path: out/fuzz-sealed/
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Minimize the corpus
         if: env.RUNNABLE == '1' && github.ref == 'refs/heads/main'
         env:
@@ -759,7 +781,7 @@ jobs:
   prune-caches:
     needs: [build, fuzz-nightly]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@e97877376e70afeb52eedb2e42c7a3e39a48ebbf # v0.0.58
+    uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@45596595d64ad77c8f4b42af42f4ebe712682f0f # v0.0.62
     permissions:
       actions: write
 
