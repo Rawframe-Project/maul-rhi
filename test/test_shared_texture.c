@@ -51,12 +51,18 @@ static void MakeInstance(uint32_t at, bool feature, bool hold)
 }
 
 // Opens a device on an instance's adapter, asking for shared textures or
-// not.
+// not. Its frames neither upload nor read back, and record no commands
+// but the library's clears: with the default budgets, the four devices a
+// test holds at once would pass the web's 16 MiB heap.
 static mrhiDevice* Open(uint32_t at, bool feature)
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
     def.features.sharedTextures = feature;
     def.budgets.diagnostics = 4;
+    def.budgets.frameCommandBytes = 64 * 1024;
+    def.budgets.frameUploadBytes = 0;
+    def.budgets.readbackBytes = 0;
+    def.budgets.readbacks = 0;
     size_t count = 0;
     CHECK(mrhiInstance_GetAdapters(s_instances[at], &def.adapter, 1, &count) == mrhi_success &&
               count == 1,
