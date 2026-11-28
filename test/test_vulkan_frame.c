@@ -416,39 +416,52 @@ static bool ClassQueues(mrhiDevice* device, VkInstance made, VkQueue queuesOut[M
     return own;
 }
 
-// Submits a frame and checks the queues its batches went to: the first
-// and the last to the graphics queue, and with queues of the classes'
-// own, a batch to each of them and none elsewhere; else every batch to
-// the graphics queue, in one submission.
-// Submits a frame whose transfer pass is timed, on a queue of its own
-// where the adapter has one, and whose graphics pass resolves the times,
-// waiting for them on the GPU; returns what the submission returned, and
-// waits for a frame that ran.
+// Submits a frame of a graphics pass, a timed transfer pass, on a queue
+// of its own where the adapter has one, and a graphics pass that
+// resolves the times, waiting for them on the GPU; returns what the
+// submission returned, and waits for a frame that ran. The first
+// graphics pass opens a batch before the transfer pass's, which the
+// resolve must not join.
 static mrhiResult SubmitTimed(mrhiDevice* device, mrhiQuerySetId times)
 {
     const uint32_t words[4] = {1, 2, 3, 4};
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     mrhiBufferDef def = mrhiDefaultBufferDef();
     def.size = 256;
+    mrhiResourceId first = {0};
     mrhiResourceId buffer = {0};
     mrhiResourceId resolved = {0};
     CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiDeclareBuffer(device, &def, &first) == mrhi_success &&
               mrhiDeclareBuffer(device, &def, &buffer) == mrhi_success &&
               mrhiDeclareBuffer(device, &def, &resolved) == mrhi_success,
           "a frame and buffers");
+    mrhiAccess fill = Whole(first, mrhi_accessCopyDestination);
     mrhiAccess write = Whole(buffer, mrhi_accessCopyDestination);
-    mrhiAccess resolve = Whole(resolved, mrhi_accessQueryResolve);
+    // The resolving pass reads the first pass's buffer too, which keeps it
+    // from sharing memory with the transfer pass's, an edge of its own.
+    const mrhiAccess reads[2] = {Whole(resolved, mrhi_accessQueryResolve),
+                                 Whole(first, mrhi_accessCopySource)};
+    mrhiPassId before = AddPass(device, mrhi_passGraphics, &fill, (mrhiQuerySetId){0});
     mrhiPassId upload = AddPass(device, mrhi_passTransfer, &write, times);
-    mrhiPassId graphics = AddPass(device, mrhi_passGraphics, &resolve, (mrhiQuerySetId){0});
-    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
-              mrhiPass_Begin(device, upload) == mrhi_success &&
-              mrhiPass_WriteBuffer(device, upload, buffer, 0, words, sizeof(words)) ==
-                  mrhi_success &&
-              mrhiPass_End(device, upload) == mrhi_success &&
-              mrhiPass_Begin(device, graphics) == mrhi_success &&
-              mrhiPass_ResolveQueries(device, graphics, times, 0, 2, resolved, 0) == mrhi_success &&
-              mrhiPass_End(device, graphics) == mrhi_success,
-          "recorded");
+    mrhiPassDef resolving = mrhiDefaultPassDef();
+    resolving.accesses = reads;
+    resolving.accessCount = 2;
+    resolving.neverCull = true;
+    mrhiPassId graphics = {0};
+    CHECK(mrhiAddPass(device, &resolving, &graphics) == mrhi_success, "a resolving pass");
+    CHECK(
+        mrhiDevice_CompileFrame(device) == mrhi_success &&
+            mrhiPass_Begin(device, before) == mrhi_success &&
+            mrhiPass_WriteBuffer(device, before, first, 0, words, sizeof(words)) == mrhi_success &&
+            mrhiPass_End(device, before) == mrhi_success &&
+            mrhiPass_Begin(device, upload) == mrhi_success &&
+            mrhiPass_WriteBuffer(device, upload, buffer, 0, words, sizeof(words)) == mrhi_success &&
+            mrhiPass_End(device, upload) == mrhi_success &&
+            mrhiPass_Begin(device, graphics) == mrhi_success &&
+            mrhiPass_ResolveQueries(device, graphics, times, 0, 2, resolved, 0) == mrhi_success &&
+            mrhiPass_End(device, graphics) == mrhi_success,
+        "recorded");
     mrhiRequestId token = {0};
     mrhiResult status = mrhiDevice_SubmitFrame(device, &token);
     if (status == mrhi_success)
@@ -464,11 +477,14 @@ static mrhiResult SubmitTimed(mrhiDevice* device, mrhiQuerySetId times)
 }
 
 // Fails each submission of a frame that resolves another lane's times
-// in turn: the graphics queue's resets, the transfer queue's timed
-// upload, then the graphics queue's resolve, which waits for the times
-// on the GPU. A run is taken only after every run it waits for, so a
-// refusal leaves no taken run waiting for a time or a value that never
-// comes: the frame is refused without hanging, and the next one runs.
+// in turn. Its runs are the graphics queue's resets and first pass, the
+// transfer queue's timed upload, then the graphics queue's resolve, which
+// waits for the times on the GPU: the resolve follows the timed pass, so
+// it opens a batch of its own rather than join the one the first pass
+// opened before the upload's. A run is taken only after every run it
+// waits for, so a refusal leaves no taken run waiting for a time or a
+// value that never comes: the frame is refused without hanging, and the
+// next one runs.
 static void CheckTimedRuns(mrhiDevice* device, VkInstance made)
 {
     VkQueue queues[MRHI_PASS_CLASSES];
@@ -495,6 +511,10 @@ static void CheckTimedRuns(mrhiDevice* device, VkInstance made)
     CHECK(mrhiDestroyQuerySet(device, times) == mrhi_success, "destroyed");
 }
 
+// Submits a frame and checks the queues its batches went to: the first
+// and the last to the graphics queue, and with queues of the classes'
+// own, a batch to each of them and none elsewhere; else every batch to
+// the graphics queue, in one submission.
 static void CheckQueues(mrhiDevice* device, VkInstance made)
 {
     VkQueue queues[MRHI_PASS_CLASSES];
