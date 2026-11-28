@@ -470,6 +470,10 @@ mrhiResult mrhiDescribeVulkanDriverDevice(const mrhiInstanceDriver* driver, uint
     {
         return status;
     }
+    // A described device is adopted, and an adopted device runs every pass
+    // on the graphics queue it was given: the description asks for that
+    // queue alone.
+    vulkan->recipe.info.queueCreateInfoCount = 1;
     vulkan->described = true;
     vulkan->describedAdapter = adapter;
     vulkan->describedFeatures = def->features;

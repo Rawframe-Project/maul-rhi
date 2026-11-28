@@ -9,6 +9,7 @@
 #define MAUL_RHI_SRC_VULKAN_OBJECT_H
 
 #include "vulkan_memory.h"
+#include "vulkan_resource.h"
 
 #include "maul-rhi/resources.h"
 
@@ -56,6 +57,8 @@ typedef struct mrhiVulkanObjects
     VkDevice device;
     mrhiVulkanMemory* memory;
     VkFormat depthStencil;
+    // The families buffers and images are shared by.
+    const mrhiVulkanSharing* sharing;
     float maxAnisotropy;
     mrhiVulkanBuffer* buffers;
     mrhiVulkanSlots bufferSlots;

@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// The VkDeviceCreateInfo a device def makes: one queue with graphics and
-// compute, the floor's features and the granted ones, the swapchain
-// extensions offered, mutable descriptors for heterogeneous heaps, and the
-// def's own extensions (mrhiDeviceVulkanExtensions). The driver opens devices
-// from it, and mrhiInstance_DescribeVulkanDevice gives it to a program whose OpenXR
-// runtime makes the device.
+// The VkDeviceCreateInfo a device def makes: a queue with graphics and
+// compute, and one of each family other passes run on (a compute family
+// and a transfer family, mrhiVulkanQueueFamilies), the floor's features
+// and the granted ones, the swapchain extensions offered, mutable
+// descriptors for heterogeneous heaps, and the def's own extensions
+// (mrhiDeviceVulkanExtensions). The driver opens devices from it, and
+// mrhiInstance_DescribeVulkanDevice gives it, with the graphics queue
+// alone, to a program whose OpenXR runtime makes the device.
 
 #ifndef MAUL_RHI_SRC_VULKAN_RECIPE_H
 #define MAUL_RHI_SRC_VULKAN_RECIPE_H
 
+#include "vulkan_adapter.h"
 #include "vulkan_api.h"
 
 #include "maul-rhi/vulkan.h"
@@ -30,7 +33,11 @@ typedef struct mrhiVulkanEnabled
 typedef struct mrhiVulkanRecipe
 {
     VkDeviceCreateInfo info;
-    VkDeviceQueueCreateInfo queue;
+    // A queue of each family, the graphics family's first, and the family
+    // of each pass class's queue: UINT32_MAX where the class has none of
+    // its own.
+    VkDeviceQueueCreateInfo queues[MRHI_PASS_CLASSES];
+    uint32_t families[MRHI_PASS_CLASSES];
     float priority;
     mrhiVulkanEnabled enabled;
     // The extensions' names and their count, and the copy of the def's

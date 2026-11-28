@@ -32,6 +32,14 @@ VkFormat mrhiVulkanFormat(mrhiFormat format, VkFormat depthStencil);
 // The queue family with graphics and compute a listed device has.
 uint32_t mrhiVulkanQueueFamily(const mrhiVulkan* vulkan, VkPhysicalDevice device);
 
+// The queue family each pass class runs on, by class: the graphics
+// family; a family with compute and without graphics; and a family that
+// only transfers, copying images texel by texel. Each other family keeps
+// at least the graphics family's timestamp bits. UINT32_MAX where the
+// device has none.
+void mrhiVulkanQueueFamilies(const mrhiVulkan* vulkan, VkPhysicalDevice device,
+                             uint32_t familiesOut[MRHI_PASS_CLASSES]);
+
 // Which of the named extensions the instance (device VK_NULL_HANDLE) or
 // a physical device offers, one bit each in the names' order, at most
 // 32; 0 when the list cannot be read.

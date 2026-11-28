@@ -20,14 +20,14 @@ vulkan_frame: invariant vulkan_api vulkan_heap vulkan_memory vulkan_object vulka
 vulkan_heap: driver invariant vulkan_api vulkan_object vulkan_pipeline
 vulkan_swapchain: capabilities_core driver invariant vulkan_adapter vulkan_api vulkan_resource vulkan_surface
 vulkan_record: capabilities_core command invariant vulkan_adapter vulkan_frame vulkan_heap vulkan_label vulkan_lanes vulkan_pass vulkan_query
-vulkan_lanes: invariant vulkan_pass vulkan_query
+vulkan_lanes: capabilities_core command invariant vulkan_pass vulkan_query
 vulkan_pass: capabilities_core command invariant vulkan_adapter vulkan_frame vulkan_swapchain
 vulkan_query: command invariant vulkan_frame vulkan_pass
 vulkan_pipeline: container driver invariant reflection vulkan_api vulkan_label vulkan_object
 vulkan_graphics: capabilities_core container invariant reflection vulkan_adapter vulkan_label vulkan_pipeline
 vulkan_memory: allocator invariant tlsf vulkan_api
 vulkan_object: capabilities_core chain invariant vulkan_adapter vulkan_api vulkan_label vulkan_memory vulkan_resource
-vulkan_resource: capabilities_core vulkan_adapter vulkan_api
+vulkan_resource: capabilities_core driver vulkan_adapter vulkan_api
 vulkan_adapter: allocator capabilities_core driver invariant vulkan_api vulkan_facts
 vulkan_facts: capabilities_core driver stage_limits vulkan_api
 vulkan_surface: capabilities_core vulkan_adapter vulkan_api

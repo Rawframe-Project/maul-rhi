@@ -246,13 +246,20 @@ mrhiResult mrhiVulkanComposeDevice(const mrhiVulkan* vulkan, const mrhiAllocator
         mrhiVulkanEndRecipe(allocator, recipe);
         return mrhi_errorCapacity;
     }
-    uint32_t family = mrhiVulkanQueueFamily(vulkan, physical);
-    recipe->queue = (VkDeviceQueueCreateInfo){
-        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
-        .queueFamilyIndex = family,
-        .queueCount = 1,
-        .pQueuePriorities = &recipe->priority,
-    };
+    mrhiVulkanQueueFamilies(vulkan, physical, recipe->families);
+    uint32_t queueCount = 0;
+    for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
+    {
+        if (c == 0 || recipe->families[c] != UINT32_MAX)
+        {
+            recipe->queues[queueCount++] = (VkDeviceQueueCreateInfo){
+                .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                .queueFamilyIndex = recipe->families[c],
+                .queueCount = 1,
+                .pQueuePriorities = &recipe->priority,
+            };
+        }
+    }
     Enable(&def->features, &recipe->enabled);
     const mrhiDeviceVulkanExtensions* extra = (const mrhiDeviceVulkanExtensions*)mrhiFindStruct(
         def->next, mrhi_structDeviceVulkanExtensions);
@@ -265,8 +272,8 @@ mrhiResult mrhiVulkanComposeDevice(const mrhiVulkan* vulkan, const mrhiAllocator
     recipe->info = (VkDeviceCreateInfo){
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .pNext = &recipe->enabled.features,
-        .queueCreateInfoCount = 1,
-        .pQueueCreateInfos = &recipe->queue,
+        .queueCreateInfoCount = queueCount,
+        .pQueueCreateInfos = recipe->queues,
         .enabledExtensionCount = count,
         .ppEnabledExtensionNames = recipe->names,
     };
