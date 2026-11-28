@@ -11,7 +11,8 @@
 // consumer handing back a texture it never drew; a producer at twice the
 // consumer's rate never waiting on a ring of three or four, and waiting
 // on a ring of two; either side's texture outliving the other's; and an
-// export opened once at a time, never ready again once its turn passed.
+// export opened once at a time, never ready again once its turn passed,
+// nor while a frame of its earlier texture still hands it back.
 
 #include "test_harness.h"
 
@@ -780,6 +781,42 @@ static void TestReopened(void)
     DestroyInstances();
 }
 
+// An export opened again while the frame that hands its first texture
+// back still runs, frames held until waited for: not ready until that
+// frame has finished, and then the maker's, so that no frame reads it
+// while the maker writes.
+static void TestReopenedWhileHandingBack(void)
+{
+    MakeInstance(0, true, true);
+    MakeInstance(1, true, false);
+    mrhiDevice* maker = Open(0, true);
+    mrhiDevice* opener = Open(0, true);
+    mrhiTextureId texture = MakeShared(maker);
+    const mrhiSharedTexture shared = Export(maker, texture);
+    mrhiTextureId first = Opened(opener, &shared);
+    mrhiRequestId token = Turn(maker, texture, mrhi_accessCopyDestination);
+    CHECK(mrhiRequest_WaitFrame(maker, token, 1) == mrhi_success && Ready(opener, first),
+          "the opener's turn");
+    token = Turn(opener, first, mrhi_accessCopySource);
+    CHECK(mrhiDestroyTexture(opener, first) == mrhi_success, "destroyed while handing back");
+    mrhiTextureId again = Opened(opener, &shared);
+    CHECK(!Ready(opener, again), "not ready while the hand-back runs");
+    mrhiResourceId resource = {0};
+    Begin(opener);
+    CHECK(mrhiImportTexture(opener, again, &resource) == mrhi_errorState &&
+              Diagnosed(opener, mrhi_diagnosticSharedTurn),
+          "a frame refused it");
+    CHECK(mrhiDevice_DropFrame(opener) == mrhi_success, "dropped");
+    CHECK(mrhiRequest_WaitFrame(opener, token, 1) == mrhi_success && !Ready(opener, again) &&
+              Ready(maker, texture),
+          "the maker's once it finished");
+    Poll(maker);
+    Poll(opener);
+    mrhiDestroyDevice(opener);
+    mrhiDestroyDevice(maker);
+    DestroyInstances();
+}
+
 int main(void)
 {
     TestCreation();
@@ -791,5 +828,6 @@ int main(void)
     TestRing();
     TestLifetime();
     TestReopened();
+    TestReopenedWhileHandingBack();
     return s_failures == 0 ? 0 : 1;
 }

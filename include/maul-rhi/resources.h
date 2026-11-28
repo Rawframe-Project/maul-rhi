@@ -527,10 +527,13 @@ extern "C"
     /// its turn is this side's and the other side's work on it has finished,
     /// which the texture's timeline says by holding exactly the value this
     /// side's turn began at. A texture opened from an export whose turn has
-    /// passed is therefore never ready. A frame imports a shared texture only
-    /// then, so no frame waits on another process. It is never ready again on
-    /// this side when the other process exits or loses its device in its turn;
-    /// the program learns that by its own means and destroys the texture.
+    /// passed is therefore never ready, and a texture opened while frames of
+    /// the device were running is ready only once they have finished, as one of
+    /// them may still hand an earlier texture of the export over. A frame
+    /// imports a shared texture only then, so no frame waits on another
+    /// process. It is never ready again on this side when the other process
+    /// exits or loses its device in its turn; the program learns that by its
+    /// own means and destroys the texture.
     ///
     /// @param device    The device.
     /// @param texture   The shared texture.

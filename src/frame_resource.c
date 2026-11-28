@@ -136,8 +136,7 @@ mrhiResult mrhiImportTexture(mrhiDevice* device, mrhiTextureId texture, mrhiReso
     // A shared texture comes into a frame in its side's turn only, once
     // the other side's work on it has finished, so that no frame waits on
     // another device.
-    if (slot->share != mrhiShareNone &&
-        !device->driver.vtable->sharedReady(device->driver.self, slot->handle, slot->turn))
+    if (slot->share != mrhiShareNone && !mrhiSharedTurnBegun(device, slot))
     {
         (void)mrhiDeviceMisuse(device, mrhi_diagnosticSharedTurn);
         return mrhi_errorState;

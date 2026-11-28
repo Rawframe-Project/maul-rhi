@@ -163,8 +163,12 @@ typedef struct mrhiTextureSlot
     mrhiShareRole share;
     uint64_t turn;
     // For a texture opened from an export, the export's id, which the
-    // device opens once.
+    // device opens once, and the token of the last frame submitted before
+    // it was opened (0 for none): an earlier texture of the export may
+    // hand it over in a frame up to that one, so the opened texture's
+    // turn begins only once those frames have finished.
     uint64_t exportId;
+    uint32_t openedAfter;
 } mrhiTextureSlot;
 
 // A view as its device keeps it: its resolved def (without its chain),
@@ -642,6 +646,11 @@ mrhiResult mrhiCheckSharedShape(mrhiDevice* device, const mrhiTextureDef* def);
 // After a frame is submitted, moves each shared texture it handed over
 // to its side's next turn (shared_texture.c).
 void mrhiPassTurns(mrhiDevice* device);
+
+// Whether a shared texture's turn has begun on this side: the timeline
+// holds its value, and the frames submitted before it was opened have
+// finished (shared_texture.c).
+MRHI_NODISCARD bool mrhiSharedTurnBegun(const mrhiDevice* device, const mrhiTextureSlot* slot);
 
 // Counts one misuse for a call made from inside the device's allocator,
 // records it, and returns mrhi_errorBusy.

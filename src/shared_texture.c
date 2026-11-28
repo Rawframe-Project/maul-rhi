@@ -122,8 +122,7 @@ mrhiResult mrhiTexture_ExportShared(mrhiDevice* device, mrhiTextureId texture,
     // Only the maker exports, in its turn once the opener has handed it
     // back: the value its turn began at, from which the opener's turns
     // are counted.
-    if (slot->share != mrhiShareMade ||
-        !device->driver.vtable->sharedReady(device->driver.self, slot->handle, slot->turn))
+    if (slot->share != mrhiShareMade || !mrhiSharedTurnBegun(device, slot))
     {
         return mrhi_errorState;
     }
@@ -273,6 +272,7 @@ mrhiResult mrhiImportSharedTexture(mrhiDevice* device, const mrhiSharedTextureDe
         // turn it exported in.
         .turn = def->shared.turn + 1,
         .exportId = def->shared.id,
+        .openedAfter = device->lastSubmitted,
     };
     slot->def.label = nullptr;
     slot->def.labelLength = 0;
@@ -304,8 +304,23 @@ mrhiResult mrhiTexture_IsSharedReady(mrhiDevice* device, mrhiTextureId texture, 
     {
         return status;
     }
-    *readyOut = device->driver.vtable->sharedReady(device->driver.self, slot->handle, slot->turn);
+    *readyOut = mrhiSharedTurnBegun(device, slot);
     return mrhi_success;
+}
+
+bool mrhiSharedTurnBegun(const mrhiDevice* device, const mrhiTextureSlot* slot)
+{
+    // A frame of an earlier texture of the export, destroyed since, may
+    // still be handing the turn over: the timeline holds this side's
+    // value until it finishes.
+    for (uint32_t i = 0; slot->openedAfter != 0 && i < device->runningCount; ++i)
+    {
+        if (device->running[i] <= slot->openedAfter)
+        {
+            return false;
+        }
+    }
+    return device->driver.vtable->sharedReady(device->driver.self, slot->handle, slot->turn);
 }
 
 mrhiResult mrhiResource_HandOver(mrhiDevice* device, mrhiResourceId resource)
