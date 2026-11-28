@@ -718,6 +718,23 @@ extern "C"
         // entry point that reads the flattened workgroup_index, or
         // global_invocation_index, builtin.
         mrhi_diagnosticDispatchIndexRange = 160,
+        // A shared texture def that is not 2D, of one mip, layer and sample, in
+        // a format sharing takes, or that is transient.
+        mrhi_diagnosticTextureShared = 161,
+        // A shared texture's description with an unknown driver, format or
+        // usage, a zero size or memory size, a texture the shared usage does
+        // not take, no handle, a turn no export gives (an odd one, or one past
+        // 2^62), or a zero id.
+        mrhi_diagnosticSharedTextureDef = 162,
+        // A shared texture used while it is not ready: in the other side's
+        // turn, or before the other side's work on it finished
+        // (mrhiTexture_IsSharedReady).
+        mrhi_diagnosticSharedTurn = 163,
+        // A frame resource handed over that is not an imported shared texture.
+        mrhi_diagnosticHandOver = 164,
+        // A shared texture's export opened on a device that has it open
+        // already.
+        mrhi_diagnosticSharedOpen = 165,
     };
 
     // A record from an instance's or a device's diagnostic queue.

@@ -32,6 +32,14 @@ Built with `MAUL_RHI_TEST_DRIVER` and chosen by an `mrhiTestDriverDef` on the in
 
 It traps (`MRHI_ASSERT`) when the core breaks the SPI: work asked of a lost device, a handle it never made, a frame view that does not hold together.
 
+## Shared textures
+
+A driver that grants `sharedTextures` exports a texture made with `mrhi_textureShared` (`exportTexture`): it fills the adapter's identity, the bytes of the memory, new handles to the memory and to a timeline it made with the texture (a shared fence, a timeline semaphore, an `MTLSharedEvent`), and an id from the platform's random source, never zero, by which a device opens each export once; the core fills the rest. `importTexture` opens a description whose driver, format, size, usage and bytes the core has checked, and refuses another adapter's with `mrhi_errorUnsupported`, a handle that names nothing with `mrhi_errorInvalid`, and handles the platform refuses or memory other than described with `mrhi_errorPlatform`. Neither keeps the program's handles. `sharedReady` reads, without waiting, whether the texture's timeline holds exactly a value: a side's turn has begun at that value and lasts until the side hands the texture over, so a texture opened from an export whose turn has passed is never ready.
+
+The core imports a shared texture into a frame only once its turn's value is reached, so a driver never waits on another device: the frame view's resource names that value (`sharedWait`), and, when the frame hands the texture over, the value to signal once the frame's work has finished (`sharedSignal`), reached by the time the core sees the frame finish. The resource is in the view even when no kept pass uses it, so that a hand-over without a pass still signals. The texture rests sampled, and the frame's barriers begin and end it there.
+
+The test driver keeps an instance's shared textures as records its devices hold, standing for the platform's shared memory: an export's handles are the record's number and its id the instance's count of exports, a description of another instance's adapter is refused, and a frame's signals apply when the frame finishes on its GPU, at once unless the adapter holds its frames. It traps on a frame that imports a shared texture before its value is reached.
+
 ## The frame walk
 
 `src/frame_walk.c` reads a submitted frame as a driver would: every resource, pass and barrier; each pass's waits, each naming an earlier pass of its class or none; every command record, its payload inside its chunk, every frame resource it names of the right type, every handle one the driver made; every upload and readback inside the staging and the ring. The test driver traps on any fault it finds and fills the `mrhiTestFrameLog` a test asked for. Every frame a test submits is therefore also a check of the recorded streams.

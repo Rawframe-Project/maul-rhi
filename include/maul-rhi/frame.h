@@ -241,7 +241,8 @@ extern "C"
     ///                     failure.
     /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument;
     /// `mrhi_errorStale` for a texture the device no longer has;
-    /// `mrhi_errorState` for a device without an open frame;
+    /// `mrhi_errorState` for a device without an open frame, or a shared
+    /// texture that is not ready (mrhiTexture_IsSharedReady);
     /// `mrhi_errorCapacity` when the device's frameResources budget is reached;
     /// `mrhi_errorBusy` for a call from inside the device's allocator.
     /// @par Thread safety
@@ -334,6 +335,24 @@ extern "C"
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiResource_Unseal(mrhiDevice* device,
                                                            mrhiResourceId resource);
+
+    /// Gives a shared texture of the open frame to the other side when the
+    /// frame ends: after the frame's passes it rests sampled, and its turn
+    /// passes to the other device once the frame's work has finished. A frame
+    /// may hand over a texture none of its passes uses, as a consumer hands
+    /// back an image it skipped. Handing it over again does nothing.
+    ///
+    /// @param device    The device.
+    /// @param resource  The imported shared texture.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, or a
+    /// resource that is not a shared texture; `mrhi_errorState` for a device
+    /// without an open frame or with a compiled one; `mrhi_errorStale` for a
+    /// resource not of the open frame, or whose texture the device no longer
+    /// has; `mrhi_errorBusy` for a call from inside the device's allocator.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiResource_HandOver(mrhiDevice* device,
+                                                             mrhiResourceId resource);
 
 // The native passes a frame holds at most (mrhiPassDef's native).
 #define MRHI_MAX_NATIVE_PASSES 8

@@ -331,7 +331,7 @@ extern "C"
         // Unused entries are mrhi_formatNone.
         mrhiFormat viewFormats[MRHI_VIEW_FORMATS];
         // Its images' uses, among the surface's usages and those the format
-        // takes on the device; never transient.
+        // takes on the device; never transient or shared.
         mrhiTextureUsage usage;
         // Texels across, not zero, at most the device's textureDimension2d.
         uint32_t width;
@@ -360,8 +360,8 @@ extern "C"
     /// @param config  The configuration.
     /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a
     /// config without its cookie, an unknown color field or usage, a transient
-    /// usage, a view format that is neither the color format nor its twin, a
-    /// zero size, or other than one present mode and one alpha mode;
+    /// or shared usage, a view format that is neither the color format nor its
+    /// twin, a zero size, or other than one present mode and one alpha mode;
     /// `mrhi_errorStale` for a surface the instance no longer has;
     /// `mrhi_errorUnsupported` for a surface the device's adapter cannot
     /// present to, a color, usage, present mode or alpha mode it does not

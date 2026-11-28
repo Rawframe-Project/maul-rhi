@@ -284,6 +284,12 @@ extern "C"
         mrhi_textureCopySource = 0x10u,
         // The destination of copies and uploads.
         mrhi_textureCopyDestination = 0x20u,
+        // Shared with a device in another process (mrhiTexture_ExportShared).
+        // Needs the shared_textures feature, a 2D texture of one mip, layer and
+        // sample, in rgba8Unorm, rgba8UnormSrgb, bgra8Unorm, bgra8UnormSrgb or
+        // rgba16Float, and no transient usage. Between frames it rests sampled,
+        // and every frame that uses it leaves it so.
+        mrhi_textureShared = 0x40u,
     };
 
 // The other formats one texture may be viewed as.
@@ -391,6 +397,157 @@ extern "C"
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDestroyTexture(mrhiDevice* device,
                                                           mrhiTextureId texture);
+
+// The bytes that name the adapter a shared texture lives on: D3D12's LUID in
+// the first 8; Vulkan's deviceUUID and then its driverUUID; Metal's registryID
+// in the first 8; zeros after.
+#define MRHI_SHARED_ADAPTER_BYTES 32
+
+    // A shared texture as mrhiTexture_ExportShared describes it: plain data the
+    // program moves to the process that imports it. Its handles are the
+    // program's own, made by each export: it moves them into one other process
+    // (DuplicateHandle, SCM_RIGHTS, a mach message), which opens the export
+    // once, and closes them after the import. Every field is hostile input to
+    // mrhiImportSharedTexture.
+    typedef struct mrhiSharedTexture
+    {
+        // The exporting device's driver; the importing device's must be the
+        // same.
+        mrhiDriverKind driver;
+        // The adapter it lives on (MRHI_SHARED_ADAPTER_BYTES); the importing
+        // device's must be the same.
+        uint8_t adapter[MRHI_SHARED_ADAPTER_BYTES];
+        // Its format.
+        mrhiFormat format;
+        // Its width in texels.
+        uint32_t width;
+        // Its height in texels.
+        uint32_t height;
+        // The usages it was made with, mrhi_textureShared among them.
+        mrhiTextureUsage usage;
+        // The bytes of its memory, which the importer checks against its own.
+        uint64_t bytes;
+        // Its memory's handle: an NT HANDLE on Windows, a file descriptor on
+        // Linux and Android, an IOSurface id on Apple systems.
+        uint64_t memory;
+        // Its timeline's handle, which orders the two sides' turns: an NT
+        // HANDLE of a shared fence or timeline semaphore on Windows, a file
+        // descriptor of a timeline semaphore on Linux and Android, a mach port
+        // of an MTLSharedEvent on Apple systems.
+        uint64_t timeline;
+        // The turn the export was made in, from which the importer counts its
+        // own.
+        uint64_t turn;
+        // A number the export draws from the platform's random source, which no
+        // other export shares: a device opens an export once.
+        uint64_t id;
+    } mrhiSharedTexture;
+
+    // How a texture another process shares is opened. Build it with
+    // mrhiDefaultSharedTextureDef and set its shared description.
+    typedef struct mrhiSharedTextureDef
+    {
+        uint32_t cookie;
+        // Extensions, or NULL.
+        const mrhiChain* next;
+        // A name for debugging tools: UTF-8 without NUL, labelLength bytes, at
+        // most MRHI_MAX_LABEL_BYTES; NULL when labelLength is 0. Only read
+        // during the call.
+        const char* label;
+        // The label's bytes.
+        size_t labelLength;
+        // What the exporting process's mrhiTexture_ExportShared gave.
+        mrhiSharedTexture shared;
+    } mrhiSharedTextureDef;
+
+    /// Returns the default shared texture def: no label and an empty
+    /// description, which must be set.
+    ///
+    /// @return The def, with a valid cookie.
+    /// @par Thread safety
+    /// Safe from any thread.
+    MRHI_API mrhiSharedTextureDef mrhiDefaultSharedTextureDef(void);
+
+    /// Describes a texture made with mrhi_textureShared for another process,
+    /// with new handles to its memory and its timeline. It can be exported in
+    /// its maker's turn only, and the importer's turns follow: the maker's turn
+    /// ends with mrhiResource_HandOver.
+    ///
+    /// @param device     The device.
+    /// @param texture    The texture.
+    /// @param sharedOut  Receives the description; zeros on any failure.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument;
+    /// `mrhi_errorStale` for a texture the device no longer has;
+    /// `mrhi_errorState` for a texture made without mrhi_textureShared, one
+    /// opened with mrhiImportSharedTexture, or one handed over and not yet
+    /// back; `mrhi_errorDeviceLost` on a lost device; `mrhi_errorPlatform` when
+    /// the platform makes no handle; `mrhi_errorBusy` for a call from inside
+    /// the device's allocator.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiTexture_ExportShared(mrhiDevice* device,
+                                                                mrhiTextureId texture,
+                                                                mrhiSharedTexture* sharedOut);
+
+    /// Opens a texture another device shares, usually in another process, from
+    /// what its mrhiTexture_ExportShared gave. The texture is sampled and a
+    /// copy source here, whatever usages it was made with, and rests sampled
+    /// between frames. The two sides take turns on it, the maker's first: in
+    /// this side's turn, once mrhiTexture_IsSharedReady says so, a frame may
+    /// import it and use it, and mrhiResource_HandOver gives the turn back.
+    /// Destroying either side's texture leaves the other's valid. A device
+    /// opens each export once: the texture of an export opened again would take
+    /// turns of its own beside the first. The program's handles stay its own:
+    /// close them after the call.
+    ///
+    /// @param device      The device.
+    /// @param def         The texture to open.
+    /// @param textureOut  Receives the texture; the null id on any failure.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def
+    /// without its cookie, a label that is not UTF-8 without NUL, or a
+    /// description with an unknown driver, format or usage, a zero size or
+    /// memory size, a texture the shared usage does not take, no handle, a turn
+    /// no export gives (an odd one, or one past 2^62), or a zero id;
+    /// `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES;
+    /// `mrhi_errorUnsupported` for a device without the shared_textures
+    /// feature, a description of another driver or adapter, a size past the
+    /// device's limits, or a format the device cannot sample; `mrhi_errorState`
+    /// for a device that is not ready, or an export it has open already;
+    /// `mrhi_errorCapacity` when the device's texture limit is reached;
+    /// `mrhi_errorPlatform` for handles the platform refuses, or memory that
+    /// does not match the description; `mrhi_errorBusy` for a call from inside
+    /// the device's allocator.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiImportSharedTexture(mrhiDevice* device,
+                                                               const mrhiSharedTextureDef* def,
+                                                               mrhiTextureId* textureOut);
+
+    /// Reads, without waiting, whether a shared texture is this side's to use:
+    /// its turn is this side's and the other side's work on it has finished,
+    /// which the texture's timeline says by holding exactly the value this
+    /// side's turn began at. A texture opened from an export whose turn has
+    /// passed is therefore never ready, and a texture opened while frames of
+    /// the device were running is ready only once they have finished, as one of
+    /// them may still hand an earlier texture of the export over. A frame
+    /// imports a shared texture only then, so no frame waits on another
+    /// process. It is never ready again on this side when the other process
+    /// exits or loses its device in its turn; the program learns that by its
+    /// own means and destroys the texture.
+    ///
+    /// @param device    The device.
+    /// @param texture   The shared texture.
+    /// @param readyOut  Receives whether it is ready; false on any failure.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument;
+    /// `mrhi_errorStale` for a texture the device no longer has;
+    /// `mrhi_errorState` for a texture neither made with mrhi_textureShared nor
+    /// opened with mrhiImportSharedTexture; `mrhi_errorBusy` for a call from
+    /// inside the device's allocator.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiTexture_IsSharedReady(mrhiDevice* device,
+                                                                 mrhiTextureId texture,
+                                                                 bool* readyOut);
 
     // The part of a texture's texels a view sees.
     typedef int32_t mrhiTextureAspect;

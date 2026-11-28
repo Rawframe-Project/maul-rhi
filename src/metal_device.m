@@ -14,6 +14,7 @@
 #include "metal_device.h"
 
 #include "allocator.h"
+#include "driver_unshared.h"
 #include "invariant.h"
 #include "metal_frame.h"
 #include "metal_lanes.h"
@@ -328,6 +329,9 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .destroyHeap = Never,
     .writeHeapEntry = WriteHeapEntry,
     .writeHeapSampler = WriteHeapSampler,
+    .exportTexture = ExportTexture,
+    .importTexture = ImportTexture,
+    .sharedReady = SharedReady,
 };
 
 // The room a device takes: itself, the pipelines' answers, a frame's

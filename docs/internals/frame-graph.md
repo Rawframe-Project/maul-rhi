@@ -56,6 +56,7 @@ When the first use of a transient lands on memory that resources used earlier in
 - An imported object ends the frame in one state. Parts its passes left in different states are unified at the frame's end, so the next frame starts from a single known state.
 - A surface image begins undefined and ends in `mrhi_statePresent`; a pass that writes it is kept with its store.
 - An image adopted from OpenXR ends every frame in its color or depth target state, whatever its last use, since the runtime takes it back that way.
+- A shared texture ends every frame in `mrhi_stateSampled`, the state the other side's turn begins in, and its first frame clears it as any new texture. A frame imports it only once its side's turn has begun on the GPU, so the frame view names the turn as a value of the texture's timeline already reached, and the value a hand-over signals when the frame finishes ([drivers.md](drivers.md#shared-textures)).
 - A sealed resource ends the frame in `mrhi_stateSealed`, a read-only state any pass may read through a heap without declaring it ([binding.md](binding.md#sealing)).
 
 ## The readable plan

@@ -20,6 +20,7 @@
 #include "d3d12_pipeline.h"
 #include "d3d12_resource.h"
 #include "d3d12_swapchain.h"
+#include "driver_unshared.h"
 #include "invariant.h"
 
 #include <stdalign.h>
@@ -315,6 +316,9 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .destroyHeap = DestroyHeap,
     .writeHeapEntry = WriteHeapEntry,
     .writeHeapSampler = WriteHeapSampler,
+    .exportTexture = ExportTexture,
+    .importTexture = ImportTexture,
+    .sharedReady = SharedReady,
 };
 
 // The room a device takes: itself, and its object, pipeline and frame

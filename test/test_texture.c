@@ -140,7 +140,7 @@ static void TestSamplesAndUsages(void)
           "a depth target");
     CHECK(Make(Def(mrhi_texture2d, mrhi_formatRgba8Unorm, 64, 64, 1, 0)) == mrhi_errorInvalid,
           "no usage");
-    CHECK(Make(Def(mrhi_texture2d, mrhi_formatRgba8Unorm, 64, 64, 1, 0x40)) == mrhi_errorInvalid,
+    CHECK(Make(Def(mrhi_texture2d, mrhi_formatRgba8Unorm, 64, 64, 1, 0x80)) == mrhi_errorInvalid,
           "an unknown usage");
 }
 

@@ -143,6 +143,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/sha256.c
     src/stage_limits.c
     src/shader.c
+    src/shared_texture.c
     src/surface.c
     src/swapchain.c
     src/texture.c
@@ -150,7 +151,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/view.c)
 maul_configure_library(maul-rhi)
 if(MAUL_RHI_TEST_DRIVER)
-    target_sources(maul-rhi PRIVATE src/driver_test.c src/pipeline_walk.c)
+    target_sources(maul-rhi PRIVATE src/driver_test.c src/driver_test_platform.c src/pipeline_walk.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_TEST_DRIVER)
 endif()
 if(MAUL_RHI_VALIDATION)
@@ -363,6 +364,7 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(query WHITEBOX)
         maul_add_test(heap WHITEBOX)
         maul_add_test(seal)
+        maul_add_test(shared_texture)
         maul_add_test(busy)
         maul_add_test(alloc_failure)
         maul_add_test(readback WHITEBOX)

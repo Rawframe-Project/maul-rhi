@@ -8,6 +8,7 @@
 
 #include "allocator.h"
 #include "capabilities_core.h"
+#include "driver_test_platform.h"
 #include "format_caps.h"
 #include "frame_walk.h"
 #include "invariant.h"
@@ -16,21 +17,9 @@
 #include <stdalign.h>
 #include <string.h>
 
-// The surfaces a test driver holds at once; making more fails as the
-// platform's capacity.
-#define TEST_SURFACES 16
-
 // A device's first object handle less one: handles pass 32 bits, so a
 // handle the core cut to 32 bits names nothing.
 #define HANDLE_BASE (UINT64_C(1) << 32)
-
-// A test surface slot.
-typedef struct TestSurface
-{
-    bool used;
-    mrhiSurfaceCaps caps;
-    uint32_t presentingAdapters;
-} TestSurface;
 
 typedef struct TestDriver
 {
@@ -41,10 +30,9 @@ typedef struct TestDriver
     mrhiDriverEvent* pending;
     uint32_t pendingCount;
     uint32_t pendingLimit;
-    // Surfaces not destroyed yet: the core destroys each before the
-    // driver. A surface's handle is its slot's index plus one.
-    TestSurface surfaces[TEST_SURFACES];
-    uint32_t surfaceCount;
+    // What a platform would hold for the instance.
+    TestSurfaces surfaces;
+    TestSharedTable shared;
 } TestDriver;
 
 static mrhiResult CreateSurface(void* self, const mrhiChain* source, const mrhiSurfaceDef* def,
@@ -52,68 +40,20 @@ static mrhiResult CreateSurface(void* self, const mrhiChain* source, const mrhiS
 {
     (void)def;
     TestDriver* driver = self;
-    if (source->type != mrhi_structSurfaceSourceTest)
-    {
-        return mrhi_errorUnsupported;
-    }
-    const mrhiSurfaceSourceTest* test = (const mrhiSurfaceSourceTest*)source;
-    if (test->fail)
-    {
-        return mrhi_errorPlatform;
-    }
-    uint32_t slot = 0;
-    while (slot < TEST_SURFACES && driver->surfaces[slot].used)
-    {
-        ++slot;
-    }
-    if (slot == TEST_SURFACES)
-    {
-        return mrhi_errorCapacity;
-    }
-    driver->surfaces[slot] = (TestSurface){
-        .used = true,
-        .caps = test->caps,
-        .presentingAdapters = test->presentingAdapters,
-    };
-    ++driver->surfaceCount;
-    *handleOut = slot + 1;
-    return mrhi_success;
+    return mrhiTestMakeSurface(&driver->surfaces, source, handleOut);
 }
 
 static void DestroySurface(void* self, uint64_t handle)
 {
     TestDriver* driver = self;
-    MRHI_ASSERT(handle != 0 && handle <= TEST_SURFACES && driver->surfaces[handle - 1].used);
-    driver->surfaces[handle - 1].used = false;
-    --driver->surfaceCount;
+    mrhiTestDestroySurface(&driver->surfaces, handle);
 }
 
-// The surface's caps with the floors added, on the adapters that
-// present to it.
 static void GetSurfaceCaps(const void* self, uint64_t surface, uint64_t adapter,
                            mrhiSurfaceCaps* capsOut)
 {
     const TestDriver* driver = self;
-    MRHI_ASSERT(surface != 0 && surface <= TEST_SURFACES && driver->surfaces[surface - 1].used);
-    const TestSurface* described = &driver->surfaces[surface - 1];
-    if (adapter > 32 || (described->presentingAdapters & (1u << (adapter - 1))) == 0)
-    {
-        *capsOut = (mrhiSurfaceCaps){0};
-        return;
-    }
-    mrhiSurfaceCaps caps = described->caps;
-    caps.presentable = true;
-    if (caps.colorCount == 0 || caps.colorCount > MRHI_SURFACE_COLORS)
-    {
-        caps.colorCount = 1;
-        caps.colors[0] = (mrhiSurfaceColor){.format = mrhi_formatBgra8Unorm};
-    }
-    caps.presentModes |= mrhi_presentFifoBit;
-    caps.alphaModes |= mrhi_alphaOpaqueBit;
-    caps.usages |= mrhi_textureRenderTarget;
-    // The sRGB floor: views of the twin unless the test gives images.
-    caps.twinViews = caps.twinViews || !caps.twinImages;
-    *capsOut = caps;
+    mrhiTestSurfaceCaps(&driver->surfaces, surface, adapter, capsOut);
 }
 
 static mrhiResult RequestAdapters(void* self, uint64_t tag)
@@ -165,11 +105,13 @@ static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t 
 // The pipeline creations a test device holds unanswered.
 #define TEST_PIPELINES 64
 
-// A frame the test device runs, and whether a wait finished it.
+// A frame the test device runs, whether a wait finished it, and the
+// values it signals on shared textures' timelines when it does.
 typedef struct TestFrame
 {
     uint64_t tag;
     bool done;
+    TestSignals signals;
 } TestFrame;
 
 // A pipeline creation the next poll answers.
@@ -196,6 +138,7 @@ typedef struct TestSwapchain
 typedef struct TestDevice
 {
     mrhiAllocator allocator;
+    TestShareSide share;
     uint64_t nextHandle;
     // Objects made so far, and the count after which making fails; 0
     // for no failure.
@@ -345,8 +288,18 @@ static mrhiResult CreateTexture(void* self, const mrhiTextureDef* def, uint64_t*
 {
     TestDevice* device = self;
     Name(device, def->label, def->labelLength);
+    bool shares = (def->usage & mrhi_textureShared) != 0;
+    uint32_t shared = shares ? mrhiTestFreeShared(&device->share) : 0;
+    if (shares && shared == 0)
+    {
+        return mrhi_errorCapacity;
+    }
     mrhiResult status = MakeObject(device, handleOut);
     device->textures += status == mrhi_success ? 1 : 0;
+    if (status == mrhi_success && shares)
+    {
+        mrhiTestHoldNew(&device->share, shared, *handleOut, def);
+    }
     return status;
 }
 
@@ -359,6 +312,41 @@ static void DestroyTexture(void* self, uint64_t handle)
         MRHI_ASSERT(device->views[i].texture != handle);
     }
     --device->textures;
+    mrhiTestRelease(&device->share, handle);
+}
+
+static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
+{
+    TestDevice* device = self;
+    mrhiTestExport(&device->share, texture, sharedOut);
+    return mrhi_success;
+}
+
+static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
+                                const mrhiTextureDef* def, uint64_t* handleOut)
+{
+    TestDevice* device = self;
+    *handleOut = 0;
+    uint32_t record = 0;
+    mrhiResult status = mrhiTestOpen(&device->share, shared, def, &record);
+    if (status != mrhi_success)
+    {
+        return status;
+    }
+    Name(device, def->label, def->labelLength);
+    status = MakeObject(device, handleOut);
+    if (status == mrhi_success)
+    {
+        ++device->textures;
+        mrhiTestHold(&device->share, record, *handleOut);
+    }
+    return status;
+}
+
+MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t value)
+{
+    TestDevice* device = self;
+    return mrhiTestSharedReady(&device->share, texture, value);
 }
 
 static mrhiResult CreateView(void* self, uint64_t texture, const mrhiViewDef* def,
@@ -735,11 +723,20 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
         log.named = device->named;
         *device->frameLog = log;
     }
+    // A frame brings in a shared texture once its turn has begun, and
+    // signals the turns it hands over when it finishes on the GPU: before
+    // the core takes in its end, unless the adapter holds its frames.
+    TestFrame run = {.tag = tag};
+    mrhiTestTakeSignals(&device->share, frame, &run.signals);
     uint64_t handle = 0;
     mrhiResult status = MakeObject(device, &handle);
     if (status == mrhi_success)
     {
-        device->frames[device->frameCount++] = (TestFrame){.tag = tag};
+        device->frames[device->frameCount++] = run;
+        if (!device->holdFrames)
+        {
+            mrhiTestSignal(&device->share, &run.signals);
+        }
     }
     return status;
 }
@@ -788,6 +785,7 @@ static size_t PollDevice(void* self, mrhiDriverEvent* events, size_t capacity)
         }
         events[moved++] =
             (mrhiDriverEvent){.tag = device->frames[i].tag, .outcome = device->frameOutcome};
+        mrhiTestSignal(&device->share, &device->frames[i].signals);
         device->frames[i] = device->frames[--device->frameCount];
     }
     return moved;
@@ -803,6 +801,10 @@ MRHI_NODISCARD static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutN
         if (device->frames[i].tag == tag)
         {
             device->frames[i].done = device->frames[i].done || !device->holdFrames || timeoutNs > 0;
+            if (device->frames[i].done)
+            {
+                mrhiTestSignal(&device->share, &device->frames[i].signals);
+            }
             return device->frames[i].done;
         }
     }
@@ -874,6 +876,9 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .submitFrame = SubmitFrame,
     .poll = PollDevice,
     .waitFrame = WaitFrame,
+    .exportTexture = ExportTexture,
+    .importTexture = ImportTexture,
+    .sharedReady = SharedReady,
 };
 
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
@@ -891,6 +896,7 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
     }
     *device = (TestDevice){
         .allocator = def->allocator,
+        .share = {.table = &driver->shared, .adapter = adapter},
         .nextHandle = HANDLE_BASE,
         .madeBeforeFailure = driver->adapters[adapter - 1].objectsBeforeFailure,
         .limits = def->limits,
@@ -935,7 +941,7 @@ static void GetFormatCaps(const void* self, uint64_t adapter, mrhiFormat format,
 static void Destroy(void* self)
 {
     TestDriver* driver = self;
-    MRHI_ASSERT(driver->surfaceCount == 0);
+    MRHI_ASSERT(driver->surfaces.count == 0);
     mrhiAllocator allocator = driver->allocator;
     mrhiRelease(&allocator, driver, driver->bytes, alignof(TestDriver));
 }
