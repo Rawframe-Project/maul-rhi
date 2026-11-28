@@ -723,12 +723,15 @@ extern "C"
         mrhi_diagnosticTextureShared = 161,
         // A shared texture's description with an unknown driver, format or
         // usage, a zero size or memory size, a texture the shared usage does
-        // not take, or no handle.
+        // not take, no handle, or a turn no export gives (an odd one, or one
+        // past 2^62).
         mrhi_diagnosticSharedTextureDef = 162,
         // A shared texture used while it is not ready: in the other side's
         // turn, or before the other side's work on it finished
         // (mrhiTexture_IsSharedReady).
         mrhi_diagnosticSharedTurn = 163,
+        // A frame resource handed over that is not an imported shared texture.
+        mrhi_diagnosticHandOver = 164,
     };
 
     // A record from an instance's or a device's diagnostic queue.

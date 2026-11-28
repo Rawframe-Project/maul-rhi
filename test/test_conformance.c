@@ -579,6 +579,7 @@ static Case s_cases[] = {
     {"api.pass_timestamps", 0, 0},
     {"api.statistics", 0, 0},
     {"api.notification_wait", 0, 0},
+    {"api.shared_textures", 0, 0},
     {"capabilities.limits", 0, 0},
     {"capabilities.formats", 0, 0},
     {"capabilities.feature_formats", 0, 0},
@@ -4397,6 +4398,120 @@ static void CheckOpened(mrhiDevice* device, const mrhiFeatures* asked)
           "a timestamp period with timestamps");
 }
 
+// A device of the adapter that shares textures.
+static mrhiDevice* SharingDevice(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    def.features.sharedTextures = true;
+    LABEL(def, "conformance");
+    mrhiDevice* device = nullptr;
+    mrhiRequestId request;
+    mrhiInstanceNotification record;
+    CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_success &&
+              NextInstance(instance, &record) == mrhi_success && record.outcome == mrhi_success,
+          "a device sharing textures");
+    return device;
+}
+
+// Whether a shared texture is the device's to use.
+static bool SharedReady(mrhiDevice* device, mrhiTextureId texture)
+{
+    bool ready = false;
+    CHECK(mrhiTexture_IsSharedReady(device, texture, &ready) == mrhi_success, "asked");
+    return ready;
+}
+
+// One turn on a shared texture of 16 by 16 texels: a frame that uploads
+// texels to it, reads it back, or neither, and hands it over; finished.
+static void SharedTurn(mrhiDevice* device, mrhiTextureId texture, const uint8_t* upload,
+                       const uint8_t* expected)
+{
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId t = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiImportTexture(device, texture, &t) == mrhi_success,
+          "imported in its turn");
+    mrhiAccess access =
+        Whole(t, upload != nullptr ? mrhi_accessCopyDestination : mrhi_accessCopySource);
+    mrhiPassId pass =
+        upload != nullptr || expected != nullptr ? CopyPass(device, &access, 1) : (mrhiPassId){0};
+    CHECK(mrhiResource_HandOver(device, t) == mrhi_success &&
+              mrhiDevice_CompileFrame(device) == mrhi_success,
+          "handed over");
+    const mrhiTextureCopy texels = {.resource = t};
+    const mrhiTexelLayout layout = {.bytesPerRow = 64, .rowsPerImage = 16};
+    const mrhiExtent3d extent = {16, 16, 1};
+    mrhiRequestId read = {0};
+    if (upload != nullptr)
+    {
+        CHECK(mrhiPass_Begin(device, pass) == mrhi_success &&
+                  mrhiPass_WriteTexture(device, pass, &texels, upload, 1024, &layout, &extent) ==
+                      mrhi_success &&
+                  mrhiPass_End(device, pass) == mrhi_success,
+              "uploaded");
+    }
+    if (expected != nullptr)
+    {
+        CHECK(mrhiPass_Begin(device, pass) == mrhi_success &&
+                  mrhiPass_ReadTexture(device, pass, &texels, &extent, &read) == mrhi_success &&
+                  mrhiPass_End(device, pass) == mrhi_success,
+              "read");
+    }
+    Finish(device, expected != nullptr ? 1 : 0);
+    CHECK(expected == nullptr || Taken(device, read, expected, 1024), "the other device's texels");
+}
+
+// A texture shared by two devices of the adapter, standing for two
+// processes: each side's turn begins once the frame that handed it over
+// has finished; the opener reads what the maker wrote, hands a turn back
+// without a pass, and reads the maker's next texels. The test driver
+// makes no platform handles; a native driver's are the program's to
+// close.
+static void CheckSharedTextures(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    mrhiDevice* maker = SharingDevice(instance, adapter);
+    mrhiDevice* opener = SharingDevice(instance, adapter);
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = 16;
+    def.height = 16;
+    def.usage = mrhi_textureSampled | mrhi_textureCopyDestination | mrhi_textureShared;
+    mrhiTextureId made = {0};
+    mrhiSharedTexture shared = {0};
+    CHECK(mrhiCreateTexture(maker, &def, &made) == mrhi_success && SharedReady(maker, made) &&
+              mrhiTexture_ExportShared(maker, made, &shared) == mrhi_success,
+          "made and exported in the maker's first turn");
+    mrhiSharedTextureDef open = mrhiDefaultSharedTextureDef();
+    open.shared = shared;
+    mrhiTextureId opened = {0};
+    CHECK(mrhiImportSharedTexture(opener, &open, &opened) == mrhi_success &&
+              !SharedReady(opener, opened),
+          "opened, the maker's turn");
+    static uint8_t texels[3][1024];
+    for (size_t i = 0; i < 1024; ++i)
+    {
+        texels[0][i] = (uint8_t)i;
+        texels[1][i] = (uint8_t)(255 - i);
+        texels[2][i] = (uint8_t)(i * 7);
+    }
+    SharedTurn(maker, made, texels[0], nullptr);
+    CHECK(SharedReady(opener, opened) && !SharedReady(maker, made),
+          "the opener's once the maker's frame finished");
+    SharedTurn(opener, opened, nullptr, texels[0]);
+    CHECK(SharedReady(maker, made) && !SharedReady(opener, opened), "back to the maker");
+    SharedTurn(maker, made, texels[1], nullptr);
+    SharedTurn(opener, opened, nullptr, nullptr);
+    CHECK(SharedReady(maker, made), "handed back without a pass");
+    SharedTurn(maker, made, texels[2], nullptr);
+    SharedTurn(opener, opened, nullptr, texels[2]);
+    CHECK(mrhiDestroyTexture(maker, made) == mrhi_success &&
+              mrhiDestroyTexture(opener, opened) == mrhi_success,
+          "destroyed");
+    mrhiDestroyDevice(opener);
+    mrhiDestroyDevice(maker);
+}
+
 static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, const mrhiFeatures* asked)
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
@@ -4467,6 +4582,14 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, const mrh
     }
     RUN("threads.recording", CheckThreads(device));
     mrhiDestroyDevice(device);
+    if (asked->sharedTextures)
+    {
+        RUN("api.shared_textures", CheckSharedTextures(instance, adapter));
+    }
+    else
+    {
+        Skip("api.shared_textures", "without sharedTextures");
+    }
 }
 
 // An adapter's facts: of the driver, of a known kind, with a name.
@@ -4536,6 +4659,7 @@ static void TestTestDriver(void)
     mrhiTestAdapter adapter = {
         .info = {.driver = mrhi_driverTest, .name = "conformance", .nameLength = 11},
         .limits = mrhiDefaultLimits(),
+        .features = {.sharedTextures = true},
     };
     mrhiTestDriverDef test = {
         .chain = {.type = mrhi_structTestDriver},

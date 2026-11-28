@@ -538,6 +538,27 @@ static void WriteHeapSampler(void* self, uint64_t heap, uint32_t index, uint64_t
     device->inner.vtable->writeHeapSampler(device->inner.self, heap, index, sampler);
 }
 
+static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
+{
+    DeviceLayer* device = self;
+    return device->inner.vtable->exportTexture(device->inner.self, texture, sharedOut);
+}
+
+static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
+                                const mrhiTextureDef* def, uint64_t* handleOut)
+{
+    DeviceLayer* device = self;
+    return Made(device,
+                device->inner.vtable->importTexture(device->inner.self, shared, def, handleOut),
+                handleOut);
+}
+
+static bool SharedReady(void* self, uint64_t texture, uint64_t value)
+{
+    DeviceLayer* device = self;
+    return device->inner.vtable->sharedReady(device->inner.self, texture, value);
+}
+
 static const mrhiDeviceDriverVtable s_deviceVtable = {
     .spiVersion = MRHI_SPI_VERSION,
     .size = sizeof(mrhiDeviceDriverVtable),
@@ -574,6 +595,9 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .destroyHeap = DestroyHeap,
     .writeHeapEntry = WriteHeapEntry,
     .writeHeapSampler = WriteHeapSampler,
+    .exportTexture = ExportTexture,
+    .importTexture = ImportTexture,
+    .sharedReady = SharedReady,
 };
 
 const mrhiInstanceDriver* mrhiInnerDriver(const mrhiInstanceDriver* driver)

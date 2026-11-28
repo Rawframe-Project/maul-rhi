@@ -9,6 +9,7 @@
 - [Shader container format](user/shader-container-format.md): the byte layout, for cooks of other kinds.
 - [Surfaces and presenting](user/surfaces.md): windows, presentation, Maul Window, workers on the web.
 - [Platforms](user/platforms.md): what each platform's driver needs.
+- [Shared textures](user/shared-textures.md): textures shared with a device in another process, and the turns the two sides take.
 - [Native interop](user/native-interop.md): OpenXR and vendor upscalers.
 - [Drivers built outside the library](user/external-drivers.md): consoles and other closed APIs.
 - [Troubleshooting](user/troubleshooting.md): diagnostics, the validation layer, labels, testing without a GPU.

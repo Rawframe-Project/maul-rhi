@@ -41,8 +41,8 @@ MRHI_NODISCARD static bool IsWellFormed(const mrhiSurfaceConfig* config)
     }
     mrhiTextureUsage usage = config->usage;
     return known && usage != 0 && (usage & ~mrhiTextureUsageKnown) == 0 &&
-           (usage & mrhi_textureTransient) == 0 && config->width > 0 && config->height > 0 &&
-           (uint32_t)config->presentMode <= mrhi_presentImmediate &&
+           (usage & (mrhi_textureTransient | mrhi_textureShared)) == 0 && config->width > 0 &&
+           config->height > 0 && (uint32_t)config->presentMode <= mrhi_presentImmediate &&
            (uint32_t)config->alphaMode <= mrhi_alphaPremultiplied;
 }
 

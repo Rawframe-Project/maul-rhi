@@ -129,6 +129,16 @@ typedef struct mrhiBufferSlot
     uint32_t heapRefs;
 } mrhiBufferSlot;
 
+// Whether a texture is shared with another device, and on which side.
+typedef enum mrhiShareRole
+{
+    mrhiShareNone,
+    // Made with mrhi_textureShared here: this side takes the first turn.
+    mrhiShareMade,
+    // Opened with mrhiImportSharedTexture.
+    mrhiShareOpened,
+} mrhiShareRole;
+
 // A texture as its device keeps it: its def (without its chain), its
 // driver handle, and the slot of its newest view, 0 for none.
 typedef struct mrhiTextureSlot
@@ -142,9 +152,16 @@ typedef struct mrhiTextureSlot
     bool fresh;
     mrhiImport import;
     // The state frames leave it in, and the one every frame ends an
-    // adopted image in (undefined for the others).
+    // adopted image or a shared texture in (undefined for the others).
     mrhiResourceState state;
     mrhiResourceState resting;
+    // For a shared texture, its side, and the value of its timeline this
+    // side's next turn begins at: the value the other side signals when it
+    // hands it over, 0 for the maker's first turn. The two sides' turns
+    // alternate, so each counts its own: a hand-over signals the value
+    // after this one, and the side's next turn begins two past it.
+    mrhiShareRole share;
+    uint64_t turn;
 } mrhiTextureSlot;
 
 // A view as its device keeps it: its resolved def (without its chain),
@@ -190,9 +207,15 @@ typedef struct mrhiFrameResource
     // only the reads of the sealed state, and whether it ends sealed.
     bool sealed;
     bool seal;
-    // The state an adopted image ends every frame in, undefined for the
-    // others.
+    // The state an adopted image or a shared texture ends every frame in,
+    // undefined for the others.
     mrhiResourceState resting;
+    // For a shared texture, the value its turn began at, as it was when
+    // imported, and whether the frame hands it over at its end
+    // (mrhiResource_HandOver).
+    bool shared;
+    uint64_t turn;
+    bool handOver;
     // A surface image's driver image; its handle is its swapchain's.
     uint64_t image;
     // Whether a pass declared so far writes it; imports count as written.
@@ -606,6 +629,16 @@ const mrhiDriverAdapter* mrhiCheckDeviceDef(mrhiInstance* instance, const mrhiDe
 // Counts one misuse refused by a check on the device, records it, and
 // returns mrhi_errorInvalid.
 mrhiResult mrhiDeviceMisuse(mrhiDevice* device, mrhiDiagnosticCode code);
+
+// Checks a shared texture def's shape (shared_texture.c): success for a
+// def without mrhi_textureShared, or one sharing takes; the refusal,
+// counted as misuse, for another; mrhi_errorUnsupported without the
+// shared_textures feature.
+mrhiResult mrhiCheckSharedShape(mrhiDevice* device, const mrhiTextureDef* def);
+
+// After a frame is submitted, moves each shared texture it handed over
+// to its side's next turn (shared_texture.c).
+void mrhiPassTurns(mrhiDevice* device);
 
 // Counts one misuse for a call made from inside the device's allocator,
 // records it, and returns mrhi_errorBusy.

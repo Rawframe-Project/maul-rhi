@@ -22,6 +22,8 @@ static mrhiDriverResource ViewResource(const mrhiFrameResource* resource)
         .usage = resource->usage,
         .memoryOffset = resource->memoryOffset,
         .memoryBytes = resource->memoryBytes,
+        .sharedWait = resource->shared ? resource->turn : 0,
+        .sharedSignal = resource->handOver ? resource->turn + 1 : 0,
     };
     switch (resource->kind)
     {

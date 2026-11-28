@@ -240,13 +240,23 @@ static mrhiResult CheckTexture(mrhiDevice* device, const mrhiTextureDef* def)
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticTextureAdopt);
     }
-    return mrhiDeviceUsable(device);
+    // An adopted image rests as a target, a shared texture sampled.
+    if (adopt != nullptr && (def->usage & mrhi_textureShared) != 0)
+    {
+        return mrhiDeviceMisuse(device, mrhi_diagnosticTextureShared);
+    }
+    status = mrhiCheckSharedShape(device, def);
+    return status != mrhi_success ? status : mrhiDeviceUsable(device);
 }
 
-// The state an adopted image rests in between frames: undefined for a
-// texture the library made.
+// The state an adopted image or a shared texture rests in between
+// frames: undefined for another texture the library made.
 static mrhiResourceState RestingOf(const mrhiTextureDef* def)
 {
+    if ((def->usage & mrhi_textureShared) != 0)
+    {
+        return mrhi_stateSampled;
+    }
     if (mrhiFindStruct(def->next, mrhi_structTextureVulkanAdopt) == nullptr)
     {
         return mrhi_stateUndefined;
@@ -296,12 +306,16 @@ mrhiResult mrhiCreateTexture(mrhiDevice* device, const mrhiTextureDef* def,
     }
     mrhiTextureSlot* slot = &device->textureSlots[index1 - 1];
     mrhiResourceState resting = RestingOf(def);
+    // A shared texture is zeroed by its first frame, as any texture the
+    // library makes, and then rests sampled.
+    bool shared = (def->usage & mrhi_textureShared) != 0;
     *slot = (mrhiTextureSlot){.handle = handle,
                               .def = *def,
-                              .fresh = resting == mrhi_stateUndefined &&
+                              .fresh = (resting == mrhi_stateUndefined || shared) &&
                                        (def->usage & mrhi_textureTransient) == 0,
-                              .state = resting,
-                              .resting = resting};
+                              .state = shared ? mrhi_stateUndefined : resting,
+                              .resting = resting,
+                              .share = shared ? mrhiShareMade : mrhiShareNone};
     slot->def.next = nullptr;
     slot->def.label = nullptr;
     slot->def.labelLength = 0;

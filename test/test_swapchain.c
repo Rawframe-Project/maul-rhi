@@ -106,7 +106,8 @@ static void TestInvalid(void)
     bad[count++].color.transfer = 3;
     bad[count++].color.range = 2;
     bad[count++].usage = 0;
-    bad[count++].usage = 0x40;
+    bad[count++].usage = 0x80;
+    bad[count++].usage = mrhi_textureShared | mrhi_textureRenderTarget;
     bad[count++].usage = mrhi_textureTransient | mrhi_textureRenderTarget;
     bad[count++].viewFormats[3] = mrhi_formatRgba8Unorm;
     bad[count++].width = 0;

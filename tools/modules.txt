@@ -80,6 +80,7 @@ notify: instance_core invariant outputs
 pool: invariant
 resources: capabilities_core device_core heap_core label
 texture: capabilities_core chain device_core label
+shared_texture: capabilities_core device_core label outputs
 view: capabilities_core device_core heap_core label
 surface: capabilities_core chain device_core instance_core invariant label outputs
 swapchain: capabilities_core device_core instance_core

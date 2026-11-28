@@ -279,6 +279,34 @@ static void WriteHeapSampler(void* self, uint64_t heap, uint32_t index, uint64_t
     mrhiD3d12WriteHeapSampler(&device->frames, heap, index, sampler);
 }
 
+// Shared textures: the driver does not grant shared_textures yet
+// (#543), so the core never calls these.
+static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
+{
+    (void)self;
+    (void)texture;
+    (void)sharedOut;
+    return mrhi_errorUnsupported;
+}
+
+static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
+                                const mrhiTextureDef* def, uint64_t* handleOut)
+{
+    (void)self;
+    (void)shared;
+    (void)def;
+    *handleOut = 0;
+    return mrhi_errorUnsupported;
+}
+
+static bool SharedReady(void* self, uint64_t texture, uint64_t value)
+{
+    (void)self;
+    (void)texture;
+    (void)value;
+    return false;
+}
+
 static const mrhiDeviceDriverVtable s_vtable = {
     .spiVersion = MRHI_SPI_VERSION,
     .size = sizeof(mrhiDeviceDriverVtable),
@@ -315,6 +343,9 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .destroyHeap = DestroyHeap,
     .writeHeapEntry = WriteHeapEntry,
     .writeHeapSampler = WriteHeapSampler,
+    .exportTexture = ExportTexture,
+    .importTexture = ImportTexture,
+    .sharedReady = SharedReady,
 };
 
 // The room a device takes: itself, and its object, pipeline and frame

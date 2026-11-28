@@ -16,7 +16,7 @@ All GPU work reaches a device as a frame. A frame declares its resources and pas
 
 **Transient resources** live for one frame: `mrhiDeclareBuffer` and `mrhiDeclareTexture` describe them, and the compile places them in the frame's memory, overlapping those whose uses do not overlap. A pass may read a transient only after an earlier pass of the frame wrote it, or `mrhiAddPass` refuses it with `mrhi_errorInvalid`. Only what a pass wrote is defined: after a write to part of a transient, the rest holds whatever its memory held, which differs by backend, so a pass writes all that a later pass reads. A render target that is only written and then discarded stays on chip on tile GPUs, if it is one 2D layer of one mip without view formats, as WebGPU's transient attachments are.
 
-A device object joins a frame through `mrhiImportBuffer` or `mrhiImportTexture`. An imported object carries its state from frame to frame, and is never aliased.
+A device object joins a frame through `mrhiImportBuffer` or `mrhiImportTexture`. An imported object carries its state from frame to frame, and is never aliased. A texture shared with another process joins a frame only in its side's turn ([shared textures](shared-textures.md)).
 
 ## A frame, step by step
 

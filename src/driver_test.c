@@ -24,6 +24,20 @@
 // handle the core cut to 32 bits names nothing.
 #define HANDLE_BASE (UINT64_C(1) << 32)
 
+// The shared textures an instance's devices hold at once, as a platform
+// holds shared memory: a device's shared texture and the textures other
+// devices open from it are one record.
+#define TEST_SHARED 16
+
+// A shared texture's record: the textures that hold it (0 when free),
+// its memory's bytes, and its timeline's value.
+typedef struct TestShared
+{
+    uint32_t holders;
+    uint64_t bytes;
+    uint64_t value;
+} TestShared;
+
 // A test surface slot.
 typedef struct TestSurface
 {
@@ -45,6 +59,7 @@ typedef struct TestDriver
     // driver. A surface's handle is its slot's index plus one.
     TestSurface surfaces[TEST_SURFACES];
     uint32_t surfaceCount;
+    TestShared shared[TEST_SHARED];
 } TestDriver;
 
 static mrhiResult CreateSurface(void* self, const mrhiChain* source, const mrhiSurfaceDef* def,
@@ -165,12 +180,34 @@ static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t 
 // The pipeline creations a test device holds unanswered.
 #define TEST_PIPELINES 64
 
-// A frame the test device runs, and whether a wait finished it.
+// The shared textures one frame hands over at most.
+#define TEST_FRAME_SIGNALS 16
+
+// A value a frame signals on a shared texture's timeline when it
+// finishes: the record's index plus one, and the value.
+typedef struct TestSignal
+{
+    uint32_t shared;
+    uint64_t value;
+} TestSignal;
+
+// A frame the test device runs, whether a wait finished it, and the
+// values it signals when it does.
 typedef struct TestFrame
 {
     uint64_t tag;
     bool done;
+    TestSignal signals[TEST_FRAME_SIGNALS];
+    uint32_t signalCount;
 } TestFrame;
+
+// A device's texture that holds a shared record: the texture's handle
+// and the record's index plus one.
+typedef struct TestShareLink
+{
+    uint64_t texture;
+    uint32_t shared;
+} TestShareLink;
 
 // A pipeline creation the next poll answers.
 typedef struct TestPipeline
@@ -196,6 +233,12 @@ typedef struct TestSwapchain
 typedef struct TestDevice
 {
     mrhiAllocator allocator;
+    // Its instance's driver, which holds the shared records, and its
+    // adapter, which names it in a shared texture's description.
+    TestDriver* driver;
+    uint64_t adapter;
+    TestShareLink links[TEST_SHARED];
+    uint32_t linkCount;
     uint64_t nextHandle;
     // Objects made so far, and the count after which making fails; 0
     // for no failure.
@@ -341,12 +384,57 @@ static void DestroyBuffer(void* self, uint64_t handle)
     --device->buffers;
 }
 
+// The shared record a texture holds, its index plus one; 0 for none.
+static uint32_t SharedOf(const TestDevice* device, uint64_t texture)
+{
+    for (uint32_t i = 0; i < device->linkCount; ++i)
+    {
+        if (device->links[i].texture == texture)
+        {
+            return device->links[i].shared;
+        }
+    }
+    return 0;
+}
+
+// Links a texture to a shared record it now holds.
+static void Hold(TestDevice* device, uint64_t texture, uint32_t shared)
+{
+    MRHI_ASSERT(device->linkCount < TEST_SHARED);
+    ++device->driver->shared[shared - 1].holders;
+    device->links[device->linkCount++] = (TestShareLink){.texture = texture, .shared = shared};
+}
+
+// The bytes a shareable format's texture takes, as a platform would
+// report them.
+static uint64_t SharedBytes(const mrhiTextureDef* def)
+{
+    uint64_t texel = def->format == mrhi_formatRgba16Float ? 8 : 4;
+    return texel * def->width * def->height;
+}
+
 static mrhiResult CreateTexture(void* self, const mrhiTextureDef* def, uint64_t* handleOut)
 {
     TestDevice* device = self;
     Name(device, def->label, def->labelLength);
+    // A shared texture takes a free record, whose timeline starts at 0.
+    uint32_t shared = 0;
+    for (uint32_t i = 0; (def->usage & mrhi_textureShared) != 0 && shared == 0 && i < TEST_SHARED;
+         ++i)
+    {
+        shared = device->driver->shared[i].holders == 0 ? i + 1 : 0;
+    }
+    if ((def->usage & mrhi_textureShared) != 0 && (shared == 0 || device->linkCount == TEST_SHARED))
+    {
+        return mrhi_errorCapacity;
+    }
     mrhiResult status = MakeObject(device, handleOut);
     device->textures += status == mrhi_success ? 1 : 0;
+    if (status == mrhi_success && shared != 0)
+    {
+        device->driver->shared[shared - 1] = (TestShared){.bytes = SharedBytes(def)};
+        Hold(device, *handleOut, shared);
+    }
     return status;
 }
 
@@ -359,6 +447,82 @@ static void DestroyTexture(void* self, uint64_t handle)
         MRHI_ASSERT(device->views[i].texture != handle);
     }
     --device->textures;
+    for (uint32_t i = 0; i < device->linkCount; ++i)
+    {
+        if (device->links[i].texture == handle)
+        {
+            --device->driver->shared[device->links[i].shared - 1].holders;
+            device->links[i] = device->links[--device->linkCount];
+            break;
+        }
+    }
+}
+
+// The adapter's identity in a description: its handle, then its
+// instance's driver, so that another instance's devices refuse it.
+static void Identify(const TestDevice* device, uint8_t adapterOut[MRHI_SHARED_ADAPTER_BYTES])
+{
+    memset(adapterOut, 0, MRHI_SHARED_ADAPTER_BYTES);
+    uint64_t driver = (uint64_t)(uintptr_t)device->driver;
+    memcpy(adapterOut, &device->adapter, sizeof(device->adapter));
+    memcpy(adapterOut + sizeof(device->adapter), &driver, sizeof(driver));
+}
+
+// A shared texture's handles are its record's index plus one: the
+// instance is the test driver's platform, and its records outlive every
+// texture but the last that holds them.
+static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
+{
+    TestDevice* device = self;
+    uint32_t shared = SharedOf(device, texture);
+    MRHI_ASSERT(shared != 0);
+    Identify(device, sharedOut->adapter);
+    sharedOut->bytes = device->driver->shared[shared - 1].bytes;
+    sharedOut->memory = shared;
+    sharedOut->timeline = shared;
+    return mrhi_success;
+}
+
+static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
+                                const mrhiTextureDef* def, uint64_t* handleOut)
+{
+    TestDevice* device = self;
+    *handleOut = 0;
+    uint8_t mine[MRHI_SHARED_ADAPTER_BYTES];
+    Identify(device, mine);
+    if (memcmp(mine, shared->adapter, sizeof(mine)) != 0)
+    {
+        return mrhi_errorUnsupported;
+    }
+    // A handle names a record that some texture still holds, and both name
+    // the same one, as a platform's handles name live objects.
+    if (shared->memory == 0 || shared->memory > TEST_SHARED || shared->timeline != shared->memory ||
+        device->driver->shared[shared->memory - 1].holders == 0)
+    {
+        return mrhi_errorInvalid;
+    }
+    uint32_t record = (uint32_t)shared->memory;
+    if (device->driver->shared[record - 1].bytes != shared->bytes ||
+        SharedBytes(def) != shared->bytes || device->linkCount == TEST_SHARED)
+    {
+        return mrhi_errorPlatform;
+    }
+    Name(device, def->label, def->labelLength);
+    mrhiResult status = MakeObject(device, handleOut);
+    if (status == mrhi_success)
+    {
+        ++device->textures;
+        Hold(device, *handleOut, record);
+    }
+    return status;
+}
+
+static bool SharedReady(void* self, uint64_t texture, uint64_t value)
+{
+    TestDevice* device = self;
+    uint32_t shared = SharedOf(device, texture);
+    MRHI_ASSERT(shared != 0);
+    return device->driver->shared[shared - 1].value >= value;
 }
 
 static mrhiResult CreateView(void* self, uint64_t texture, const mrhiViewDef* def,
@@ -701,6 +865,17 @@ MRHI_NODISCARD static bool IsHandleOf(const void* self, uint64_t handle)
     return IsMade(self, handle);
 }
 
+// Signals the values a finished frame hands over.
+static void Finish(TestDevice* device, const TestFrame* frame)
+{
+    for (uint32_t i = 0; i < frame->signalCount; ++i)
+    {
+        TestShared* shared = &device->driver->shared[frame->signals[i].shared - 1];
+        shared->value =
+            frame->signals[i].value > shared->value ? frame->signals[i].value : shared->value;
+    }
+}
+
 // Walks the frame as a driver would translate it, then runs it at once,
 // unless the adapter makes it run out of a budget.
 static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t tag,
@@ -735,11 +910,35 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
         log.named = device->named;
         *device->frameLog = log;
     }
+    // A shared texture's turn has begun when the core brings it in, and
+    // the frame signals the turns it hands over when it finishes: on the
+    // GPU, before the core takes in its end, unless the adapter holds its
+    // frames.
+    TestFrame run = {.tag = tag};
+    for (uint32_t i = 0; i < frame->resourceCount; ++i)
+    {
+        const mrhiDriverResource* resource = &frame->resources[i];
+        uint32_t shared =
+            resource->kind == mrhiDriverDeviceTexture ? SharedOf(device, resource->handle) : 0;
+        MRHI_ASSERT((resource->sharedWait == 0 && resource->sharedSignal == 0) || shared != 0);
+        MRHI_ASSERT(shared == 0 ||
+                    device->driver->shared[shared - 1].value >= resource->sharedWait);
+        if (resource->sharedSignal != 0)
+        {
+            MRHI_ASSERT(run.signalCount < TEST_FRAME_SIGNALS);
+            run.signals[run.signalCount++] =
+                (TestSignal){.shared = shared, .value = resource->sharedSignal};
+        }
+    }
     uint64_t handle = 0;
     mrhiResult status = MakeObject(device, &handle);
     if (status == mrhi_success)
     {
-        device->frames[device->frameCount++] = (TestFrame){.tag = tag};
+        device->frames[device->frameCount++] = run;
+        if (!device->holdFrames)
+        {
+            Finish(device, &run);
+        }
     }
     return status;
 }
@@ -788,6 +987,7 @@ static size_t PollDevice(void* self, mrhiDriverEvent* events, size_t capacity)
         }
         events[moved++] =
             (mrhiDriverEvent){.tag = device->frames[i].tag, .outcome = device->frameOutcome};
+        Finish(device, &device->frames[i]);
         device->frames[i] = device->frames[--device->frameCount];
     }
     return moved;
@@ -803,6 +1003,10 @@ MRHI_NODISCARD static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutN
         if (device->frames[i].tag == tag)
         {
             device->frames[i].done = device->frames[i].done || !device->holdFrames || timeoutNs > 0;
+            if (device->frames[i].done)
+            {
+                Finish(device, &device->frames[i]);
+            }
             return device->frames[i].done;
         }
     }
@@ -874,6 +1078,9 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .submitFrame = SubmitFrame,
     .poll = PollDevice,
     .waitFrame = WaitFrame,
+    .exportTexture = ExportTexture,
+    .importTexture = ImportTexture,
+    .sharedReady = SharedReady,
 };
 
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
@@ -891,6 +1098,8 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
     }
     *device = (TestDevice){
         .allocator = def->allocator,
+        .driver = driver,
+        .adapter = adapter,
         .nextHandle = HANDLE_BASE,
         .madeBeforeFailure = driver->adapters[adapter - 1].objectsBeforeFailure,
         .limits = def->limits,
