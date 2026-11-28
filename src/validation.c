@@ -553,7 +553,7 @@ static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
                 handleOut);
 }
 
-static bool SharedReady(void* self, uint64_t texture, uint64_t value)
+MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t value)
 {
     DeviceLayer* device = self;
     return device->inner.vtable->sharedReady(device->inner.self, texture, value);

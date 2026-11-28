@@ -123,7 +123,8 @@ mrhiResult mrhiTestOpen(const TestShareSide* side, const mrhiSharedTexture* shar
 void mrhiTestHold(TestShareSide* side, uint32_t shared, uint64_t texture);
 
 // Whether a texture's record's timeline has reached a value.
-bool mrhiTestSharedReady(const TestShareSide* side, uint64_t texture, uint64_t value);
+MRHI_NODISCARD bool mrhiTestSharedReady(const TestShareSide* side, uint64_t texture,
+                                        uint64_t value);
 
 // Reads a submitted frame's shared textures: traps on a frame that
 // brings one in before its turn's value, and gathers the values the

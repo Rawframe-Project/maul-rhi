@@ -343,7 +343,7 @@ static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
     return status;
 }
 
-static bool SharedReady(void* self, uint64_t texture, uint64_t value)
+MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t value)
 {
     TestDevice* device = self;
     return mrhiTestSharedReady(&device->share, texture, value);

@@ -28,7 +28,7 @@ static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
     return mrhi_errorUnsupported;
 }
 
-static bool SharedReady(void* self, uint64_t texture, uint64_t value)
+MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t value)
 {
     (void)self;
     (void)texture;
