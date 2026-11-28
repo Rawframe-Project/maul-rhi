@@ -23,7 +23,7 @@
 #define MRHI_SPI_VERSION 20
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: 025a0e02d91df56a9ae56085e5ea136ae92bbdff7c8cc750f5573afb002080ed
+// SPI digest: 3228f1e3c92a95197d349992fed75855dfc8df1637bc0c17567c1178eb19e591
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -346,10 +346,12 @@ typedef struct mrhiDeviceDriverVtable
                            const mrhiDriverHeapEntry* entry);
     void (*writeHeapSampler)(void* self, uint64_t heap, uint32_t index, uint64_t sampler);
     // Describes a texture made with mrhi_textureShared for another
-    // device: fills the adapter's identity, the memory's bytes and new
+    // device: fills the adapter's identity, the memory's bytes, new
     // handles to the memory and the texture's timeline, which the program
-    // owns; the core fills the rest. mrhi_errorPlatform when the platform
-    // makes no handle. Called only by a device granted shared_textures.
+    // owns, and an id drawn from the platform's random source, never
+    // zero, which no other export shares; the core fills the rest.
+    // mrhi_errorPlatform when the platform makes no handle. Called only
+    // by a device granted shared_textures.
     mrhiResult (*exportTexture)(void* self, uint64_t texture, mrhiSharedTexture* sharedOut);
     // Opens a texture another device shares as a texture of the def,
     // from a description whose driver, format, size, usage and bytes the
@@ -361,8 +363,9 @@ typedef struct mrhiDeviceDriverVtable
     // shared_textures.
     mrhiResult (*importTexture)(void* self, const mrhiSharedTexture* shared,
                                 const mrhiTextureDef* def, uint64_t* handleOut);
-    // Whether a shared texture's timeline has reached a value, read
-    // without waiting.
+    // Whether a shared texture's timeline holds exactly a value, read
+    // without waiting: the value a side's turn begins at, which the
+    // timeline passes when that side hands the texture over.
     bool (*sharedReady)(void* self, uint64_t texture, uint64_t value);
 } mrhiDeviceDriverVtable;
 

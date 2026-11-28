@@ -405,9 +405,10 @@ extern "C"
 
     // A shared texture as mrhiTexture_ExportShared describes it: plain data the
     // program moves to the process that imports it. Its handles are the
-    // program's own, made by each export: it moves them into the other process
-    // (DuplicateHandle, SCM_RIGHTS, a mach message) and closes them after the
-    // import. Every field is hostile input to mrhiImportSharedTexture.
+    // program's own, made by each export: it moves them into one other process
+    // (DuplicateHandle, SCM_RIGHTS, a mach message), which opens the export
+    // once, and closes them after the import. Every field is hostile input to
+    // mrhiImportSharedTexture.
     typedef struct mrhiSharedTexture
     {
         // The exporting device's driver; the importing device's must be the
@@ -437,6 +438,9 @@ extern "C"
         // The turn the export was made in, from which the importer counts its
         // own.
         uint64_t turn;
+        // A number the export draws from the platform's random source, which no
+        // other export shares: a device opens an export once.
+        uint64_t id;
     } mrhiSharedTexture;
 
     // How a texture another process shares is opened. Build it with
@@ -491,8 +495,10 @@ extern "C"
     /// between frames. The two sides take turns on it, the maker's first: in
     /// this side's turn, once mrhiTexture_IsSharedReady says so, a frame may
     /// import it and use it, and mrhiResource_HandOver gives the turn back.
-    /// Destroying either side's texture leaves the other's valid. The program's
-    /// handles stay its own: close them after the call.
+    /// Destroying either side's texture leaves the other's valid. A device
+    /// opens each export once: the texture of an export opened again would take
+    /// turns of its own beside the first. The program's handles stay its own:
+    /// close them after the call.
     ///
     /// @param device      The device.
     /// @param def         The texture to open.
@@ -500,12 +506,13 @@ extern "C"
     /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def
     /// without its cookie, a label that is not UTF-8 without NUL, or a
     /// description with an unknown driver, format or usage, a zero size or
-    /// memory size, a texture the shared usage does not take, no handle, or a
-    /// turn no export gives (an odd one, or one past 2^62); `mrhi_errorLimit`
-    /// for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a
-    /// device without the shared_textures feature, a description of another
-    /// driver or adapter, a size past the device's limits, or a format the
-    /// device cannot sample; `mrhi_errorState` for a device that is not ready;
+    /// memory size, a texture the shared usage does not take, no handle, a turn
+    /// no export gives (an odd one, or one past 2^62), or a zero id;
+    /// `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES;
+    /// `mrhi_errorUnsupported` for a device without the shared_textures
+    /// feature, a description of another driver or adapter, a size past the
+    /// device's limits, or a format the device cannot sample; `mrhi_errorState`
+    /// for a device that is not ready, or an export it has open already;
     /// `mrhi_errorCapacity` when the device's texture limit is reached;
     /// `mrhi_errorPlatform` for handles the platform refuses, or memory that
     /// does not match the description; `mrhi_errorBusy` for a call from inside
@@ -517,11 +524,13 @@ extern "C"
                                                                mrhiTextureId* textureOut);
 
     /// Reads, without waiting, whether a shared texture is this side's to use:
-    /// its turn is this side's and the other side's work on it has finished. A
-    /// frame imports a shared texture only then, so no frame waits on another
-    /// process. It is never ready again on this side when the other process
-    /// exits or loses its device in its turn; the program learns that by its
-    /// own means and destroys the texture.
+    /// its turn is this side's and the other side's work on it has finished,
+    /// which the texture's timeline says by holding exactly the value this
+    /// side's turn began at. A texture opened from an export whose turn has
+    /// passed is therefore never ready. A frame imports a shared texture only
+    /// then, so no frame waits on another process. It is never ready again on
+    /// this side when the other process exits or loses its device in its turn;
+    /// the program learns that by its own means and destroys the texture.
     ///
     /// @param device    The device.
     /// @param texture   The shared texture.

@@ -144,7 +144,7 @@ void mrhiTestRelease(TestShareSide* side, uint64_t texture)
     }
 }
 
-void mrhiTestExport(const TestShareSide* side, uint64_t texture, mrhiSharedTexture* sharedOut)
+void mrhiTestExport(TestShareSide* side, uint64_t texture, mrhiSharedTexture* sharedOut)
 {
     uint32_t shared = SharedOf(side, texture);
     MRHI_ASSERT(shared != 0);
@@ -152,6 +152,7 @@ void mrhiTestExport(const TestShareSide* side, uint64_t texture, mrhiSharedTextu
     sharedOut->bytes = side->table->records[shared - 1].bytes;
     sharedOut->memory = shared;
     sharedOut->timeline = shared;
+    sharedOut->id = ++side->table->exports;
 }
 
 mrhiResult mrhiTestOpen(const TestShareSide* side, const mrhiSharedTexture* shared,
@@ -185,7 +186,7 @@ bool mrhiTestSharedReady(const TestShareSide* side, uint64_t texture, uint64_t v
 {
     uint32_t shared = SharedOf(side, texture);
     MRHI_ASSERT(shared != 0);
-    return side->table->records[shared - 1].value >= value;
+    return side->table->records[shared - 1].value == value;
 }
 
 void mrhiTestTakeSignals(const TestShareSide* side, const mrhiDriverFrame* frame,
@@ -198,7 +199,7 @@ void mrhiTestTakeSignals(const TestShareSide* side, const mrhiDriverFrame* frame
         uint32_t shared =
             resource->kind == mrhiDriverDeviceTexture ? SharedOf(side, resource->handle) : 0;
         MRHI_ASSERT((resource->sharedWait == 0 && resource->sharedSignal == 0) || shared != 0);
-        MRHI_ASSERT(shared == 0 || side->table->records[shared - 1].value >= resource->sharedWait);
+        MRHI_ASSERT(shared == 0 || side->table->records[shared - 1].value == resource->sharedWait);
         if (resource->sharedSignal != 0)
         {
             MRHI_ASSERT(signalsOut->count < TEST_SHARED);

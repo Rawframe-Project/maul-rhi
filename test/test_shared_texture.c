@@ -10,7 +10,8 @@
 // not an imported shared texture, and a dropped one changing nothing; a
 // consumer handing back a texture it never drew; a producer at twice the
 // consumer's rate never waiting on a ring of three or four, and waiting
-// on a ring of two; and either side's texture outliving the other's.
+// on a ring of two; either side's texture outliving the other's; and an
+// export opened once at a time, never ready again once its turn passed.
 
 #include "test_harness.h"
 
@@ -146,12 +147,16 @@ static bool Ready(mrhiDevice* device, mrhiTextureId texture)
     return ready;
 }
 
-// Whether the device's newest diagnostic is a code, taking it.
+// Whether the device's newest diagnostic is a code, taking them all.
 static bool Diagnosed(mrhiDevice* device, mrhiDiagnosticCode code)
 {
     mrhiDiagnostic diagnostic = {0};
-    return mrhiDevice_TakeDiagnostic(device, &diagnostic) == mrhi_success &&
-           diagnostic.code == code;
+    mrhiDiagnosticCode newest = 0;
+    while (mrhiDevice_TakeDiagnostic(device, &diagnostic) == mrhi_success)
+    {
+        newest = diagnostic.code;
+    }
+    return newest == code;
 }
 
 static void Begin(mrhiDevice* device)
@@ -379,6 +384,9 @@ static mrhiSharedTexture Changed(mrhiSharedTexture shared, int field)
     case 13:
         shared.turn = (UINT64_C(1) << 62) + 2;
         break;
+    case 14:
+        shared.id = 0;
+        break;
     default:
         shared.turn = UINT64_MAX - 1;
         break;
@@ -397,7 +405,7 @@ static void TestHostileDescriptions(void)
     mrhiTextureId texture = MakeShared(maker);
     const mrhiSharedTexture shared = Export(maker, texture);
     mrhiTextureId opened = {0};
-    for (int field = 0; field <= 14; ++field)
+    for (int field = 0; field <= 15; ++field)
     {
         mrhiSharedTexture bad = Changed(shared, field);
         CHECK(Import(opener, &bad, &opened) == mrhi_errorInvalid &&
@@ -438,9 +446,17 @@ static void TestHostileDescriptions(void)
     CHECK(mrhiImportSharedTexture(opener, &def, &opened) == mrhi_errorInvalid,
           "a def without its cookie");
     opened = Opened(opener, &shared);
-    mrhiTextureId twice = Opened(opener, &shared);
-    CHECK(mrhiDestroyTexture(opener, twice) == mrhi_success,
-          "a well-formed description opened, twice");
+    mrhiTextureId twice = {0};
+    CHECK(Import(opener, &shared, &twice) == mrhi_errorState &&
+              Diagnosed(opener, mrhi_diagnosticSharedOpen),
+          "an export the device has open already");
+    CHECK(Import(elsewhere, &shared, &twice) == mrhi_errorUnsupported, "still another adapter's");
+    mrhiSharedTexture next = Export(maker, texture);
+    CHECK(next.id != shared.id && mrhiDestroyTexture(opener, Opened(opener, &next)) == mrhi_success,
+          "another export of the same texture");
+    CHECK(mrhiDestroyTexture(opener, opened) == mrhi_success &&
+              mrhiDestroyTexture(opener, Opened(opener, &shared)) == mrhi_success,
+          "the export again once its texture is gone");
     mrhiDestroyDevice(elsewhere);
     mrhiDestroyDevice(bare);
     mrhiDestroyDevice(opener);
@@ -731,6 +747,39 @@ static void TestLifetime(void)
     DestroyInstances();
 }
 
+// An export opened again once its first texture is gone: it takes up the
+// turn the first left, and once that turn has passed it is never ready,
+// so that no stale texture takes a turn beside the live one.
+static void TestReopened(void)
+{
+    MakeInstance(0, true, false);
+    MakeInstance(1, true, false);
+    mrhiDevice* maker = Open(0, true);
+    mrhiDevice* opener = Open(0, true);
+    mrhiTextureId texture = MakeShared(maker);
+    const mrhiSharedTexture shared = Export(maker, texture);
+    mrhiTextureId first = Opened(opener, &shared);
+    (void)Turn(maker, texture, mrhi_accessCopyDestination);
+    CHECK(Ready(opener, first) && mrhiDestroyTexture(opener, first) == mrhi_success,
+          "the opener's turn, its texture gone");
+    mrhiTextureId again = Opened(opener, &shared);
+    CHECK(Ready(opener, again), "taken up by the export opened again");
+    (void)Turn(opener, again, mrhi_accessCopySource);
+    CHECK(Ready(maker, texture) && mrhiDestroyTexture(opener, again) == mrhi_success,
+          "handed back");
+    mrhiTextureId stale = Opened(opener, &shared);
+    CHECK(!Ready(opener, stale), "not in the maker's turn");
+    (void)Turn(maker, texture, mrhi_accessCopyDestination);
+    mrhiResourceId resource = {0};
+    Begin(opener);
+    CHECK(!Ready(opener, stale) && mrhiImportTexture(opener, stale, &resource) == mrhi_errorState,
+          "never in a later turn");
+    CHECK(mrhiDevice_DropFrame(opener) == mrhi_success, "dropped");
+    mrhiDestroyDevice(opener);
+    mrhiDestroyDevice(maker);
+    DestroyInstances();
+}
+
 int main(void)
 {
     TestCreation();
@@ -741,5 +790,6 @@ int main(void)
     TestHandBackUndrawn();
     TestRing();
     TestLifetime();
+    TestReopened();
     return s_failures == 0 ? 0 : 1;
 }

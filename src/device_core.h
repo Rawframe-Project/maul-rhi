@@ -162,6 +162,9 @@ typedef struct mrhiTextureSlot
     // after this one, and the side's next turn begins two past it.
     mrhiShareRole share;
     uint64_t turn;
+    // For a texture opened from an export, the export's id, which the
+    // device opens once.
+    uint64_t exportId;
 } mrhiTextureSlot;
 
 // A view as its device keeps it: its resolved def (without its chain),

@@ -201,6 +201,7 @@ static inline void mrhiOutSharedTexture(
     out->memory = value.memory;
     out->timeline = value.timeline;
     out->turn = value.turn;
+    out->id = value.id;
 }
 
 static inline void mrhiOutSurfaceColor(

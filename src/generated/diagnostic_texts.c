@@ -299,11 +299,13 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
     case mrhi_diagnosticTextureShared:
         return "A shared texture def that is not 2D, of one mip, layer and sample, in a format sharing takes, or that is transient.";
     case mrhi_diagnosticSharedTextureDef:
-        return "A shared texture's description with an unknown driver, format or usage, a zero size or memory size, a texture the shared usage does not take, no handle, or a turn no export gives (an odd one, or one past 2^62).";
+        return "A shared texture's description with an unknown driver, format or usage, a zero size or memory size, a texture the shared usage does not take, no handle, a turn no export gives (an odd one, or one past 2^62), or a zero id.";
     case mrhi_diagnosticSharedTurn:
         return "A shared texture used while it is not ready: in the other side's turn, or before the other side's work on it finished (mrhiTexture_IsSharedReady).";
     case mrhi_diagnosticHandOver:
         return "A frame resource handed over that is not an imported shared texture.";
+    case mrhi_diagnosticSharedOpen:
+        return "A shared texture's export opened on a device that has it open already.";
     default:
         return "An unknown diagnostic code.";
     }

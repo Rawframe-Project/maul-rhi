@@ -61,9 +61,12 @@ typedef struct TestShared
 } TestShared;
 
 // An instance's records.
+// An instance's records, and the id its next export takes: the
+// instance stands for the platform, whose random source never repeats.
 typedef struct TestSharedTable
 {
     TestShared records[TEST_SHARED];
+    uint64_t exports;
 } TestSharedTable;
 
 // A device's texture that holds a record: the texture's handle and the
@@ -108,8 +111,8 @@ void mrhiTestHoldNew(TestShareSide* side, uint32_t shared, uint64_t texture,
 void mrhiTestRelease(TestShareSide* side, uint64_t texture);
 
 // Describes a texture made with mrhi_textureShared: its handles are its
-// record's index plus one.
-void mrhiTestExport(const TestShareSide* side, uint64_t texture, mrhiSharedTexture* sharedOut);
+// record's index plus one, its id the instance's next.
+void mrhiTestExport(TestShareSide* side, uint64_t texture, mrhiSharedTexture* sharedOut);
 
 // Checks a description against the side's adapter and the records:
 // mrhi_errorUnsupported for another adapter, mrhi_errorInvalid for
@@ -122,7 +125,7 @@ mrhiResult mrhiTestOpen(const TestShareSide* side, const mrhiSharedTexture* shar
 // Links an opened texture to its record.
 void mrhiTestHold(TestShareSide* side, uint32_t shared, uint64_t texture);
 
-// Whether a texture's record's timeline has reached a value.
+// Whether a texture's record's timeline holds exactly a value.
 MRHI_NODISCARD bool mrhiTestSharedReady(const TestShareSide* side, uint64_t texture,
                                         uint64_t value);
 

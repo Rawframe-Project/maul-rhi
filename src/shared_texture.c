@@ -9,12 +9,18 @@
 // them: the maker's turns begin at even values, 0 the first, the
 // opener's at odd ones, and a hand-over signals the value after its
 // turn's. A frame imports a shared texture only once its turn has begun
-// on the GPU, so no frame waits on another device.
+// on the GPU, so no frame waits on another device. A side's turn has
+// begun when the timeline holds exactly its value, so a texture opened
+// from an export whose turn has passed is never ready, and a device
+// opens each export once, by its id, so that no two of its textures
+// take the opener's turns at once.
 
 #include "capabilities_core.h"
 #include "device_core.h"
 #include "label.h"
 #include "outputs.h"
+
+#include "generated/out_copies.h"
 
 #define SHARED_TEXTURE_DEF_COOKIE 0x6D727374u
 
@@ -139,7 +145,7 @@ mrhiResult mrhiTexture_ExportShared(mrhiDevice* device, mrhiTextureId texture,
     shared.height = slot->def.height;
     shared.usage = slot->def.usage;
     shared.turn = slot->turn;
-    *sharedOut = shared;
+    mrhiOutSharedTexture(sharedOut, &shared);
     return mrhi_success;
 }
 
@@ -161,7 +167,7 @@ static mrhiResult CheckDescription(mrhiDevice* device, const mrhiSharedTexture* 
     // wrap the timeline.
     bool turn = shared->turn % 2 == 0 && shared->turn <= MAX_EXPORTED_TURN;
     if (!known || !turn || shared->width == 0 || shared->height == 0 || shared->bytes == 0 ||
-        shared->memory == 0 || shared->timeline == 0 || !IsShareShape(&def))
+        shared->memory == 0 || shared->timeline == 0 || shared->id == 0 || !IsShareShape(&def))
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticSharedTextureDef);
     }
@@ -178,6 +184,21 @@ static mrhiResult CheckDescription(mrhiDevice* device, const mrhiSharedTexture* 
         return mrhi_errorUnsupported;
     }
     return mrhi_success;
+}
+
+// Whether the device has a texture open from an export.
+MRHI_NODISCARD static bool IsOpen(const mrhiDevice* device, uint64_t id)
+{
+    for (uint32_t i = 1; i <= device->textures.capacity; ++i)
+    {
+        const mrhiTextureSlot* slot = &device->textureSlots[i - 1];
+        if (mrhiPoolIsLive(&device->textures, i, device->textures.generations[i - 1]) &&
+            slot->share == mrhiShareOpened && slot->exportId == id)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 mrhiResult mrhiImportSharedTexture(mrhiDevice* device, const mrhiSharedTextureDef* def,
@@ -207,6 +228,11 @@ mrhiResult mrhiImportSharedTexture(mrhiDevice* device, const mrhiSharedTextureDe
     if (status == mrhi_success)
     {
         status = mrhiDeviceUsable(device);
+    }
+    if (status == mrhi_success && IsOpen(device, def->shared.id))
+    {
+        (void)mrhiDeviceMisuse(device, mrhi_diagnosticSharedOpen);
+        status = mrhi_errorState;
     }
     if (status != mrhi_success)
     {
@@ -246,6 +272,7 @@ mrhiResult mrhiImportSharedTexture(mrhiDevice* device, const mrhiSharedTextureDe
         // The opener's first turn begins when the maker hands over the
         // turn it exported in.
         .turn = def->shared.turn + 1,
+        .exportId = def->shared.id,
     };
     slot->def.label = nullptr;
     slot->def.labelLength = 0;
