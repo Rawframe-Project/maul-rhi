@@ -5,7 +5,7 @@
 // from test/shaders/conformance.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:9e5d8383d6f10359fbf0fc38fa2c8bc856a9426346e6ec9efad40195adffacf8
+// inputs sha256:fed3c8751d3790db9f515040cd70a9cbade237de6dfd82a8d010aa81ea90f11b
 // tool glslang 15.1.0
 // tool SPIRV-Tools v2025.1
 // tool spirv-cross 2021.01.15+1.3.239.0

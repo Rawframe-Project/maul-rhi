@@ -5,7 +5,7 @@
 // from samples/shaders/shadow_scene.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:7cfc2613705691b13b5eda5158f21a8d0f2e1687c67fe9895d980121d59e5877
+// inputs sha256:5e00d65e058f122df2acbb81013b44619527212ff71511441a96a4cdc492f3fe
 // tool glslang 15.1.0
 // tool SPIRV-Tools v2025.1
 // tool spirv-cross 2021.01.15+1.3.239.0
