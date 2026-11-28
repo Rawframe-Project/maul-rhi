@@ -24,6 +24,7 @@
 
 #include "maul-rhi/encoder.h"
 
+#include <stddef.h>
 #include <string.h>
 
 void mrhiD3d12SetState(const mrhiD3d12Recorder* recorder, const mrhiCommand* command)
@@ -167,6 +168,7 @@ static void GuardedDispatch(mrhiD3d12Recorder* recorder, uint32_t object, uint64
     {
         return;
     }
+    mrhiD3d12OrderDispatch(recorder);
     mrhiD3d12Use(recorder, object, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     MoveScratch(recorder, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     mrhiD3d12FlushBarriers(recorder);
@@ -273,6 +275,7 @@ void mrhiD3d12Draw(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         break;
     }
     case mrhiCommandDispatch:
+        mrhiD3d12OrderDispatch(recorder);
         mrhiD3d12Ready(recorder);
         ID3D12GraphicsCommandList_Dispatch(list, command->a, (UINT)command->b, (UINT)command->c);
         break;
@@ -326,6 +329,47 @@ MRHI_NODISCARD static bool IsWritten(const mrhiD3d12Recorder* recorder,
     return set->serial == recorder->serial && (set->written[query / 64] >> (query % 64) & 1u) != 0;
 }
 
+// Zeros the geometry and tessellation counters of a run of resolved
+// pipeline statistics, after the resolve: the library's pipelines run no
+// such stage and the contract gives 0, but a driver may count one (an
+// AMD Radeon integrated GPU counts a geometry invocation per draw).
+static void ZeroUnranStages(const mrhiD3d12Recorder* recorder, ID3D12Resource* buffer,
+                            uint64_t offset, uint32_t run, uint64_t stride)
+{
+    ID3D12GraphicsCommandList2* list = nullptr;
+    if (FAILED(ID3D12GraphicsCommandList_QueryInterface(
+            recorder->list, &IID_ID3D12GraphicsCommandList2, (void**)&list)))
+    {
+        return;
+    }
+    static const size_t kCounters[] = {
+        offsetof(D3D12_QUERY_DATA_PIPELINE_STATISTICS, GSInvocations),
+        offsetof(D3D12_QUERY_DATA_PIPELINE_STATISTICS, GSPrimitives),
+        offsetof(D3D12_QUERY_DATA_PIPELINE_STATISTICS, HSInvocations),
+        offsetof(D3D12_QUERY_DATA_PIPELINE_STATISTICS, DSInvocations),
+    };
+    enum
+    {
+        WORDS = 2 * (sizeof(kCounters) / sizeof(kCounters[0])),
+    };
+    D3D12_WRITEBUFFERIMMEDIATE_PARAMETER words[WORDS];
+    D3D12_WRITEBUFFERIMMEDIATE_MODE modes[WORDS];
+    D3D12_GPU_VIRTUAL_ADDRESS base = ID3D12Resource_GetGPUVirtualAddress(buffer) + offset;
+    for (uint32_t query = 0; query < run; ++query)
+    {
+        for (uint32_t w = 0; w < WORDS; ++w)
+        {
+            // After the resolve has written the counters.
+            words[w] = (D3D12_WRITEBUFFERIMMEDIATE_PARAMETER){
+                .Dest = base + query * stride + kCounters[w / 2] + (w % 2) * sizeof(uint32_t),
+                .Value = 0};
+            modes[w] = D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT;
+        }
+        ID3D12GraphicsCommandList2_WriteBufferImmediate(list, WORDS, words, modes);
+    }
+    ID3D12GraphicsCommandList2_Release(list);
+}
+
 // Resolves the queries the frame wrote and copies zeros for the others,
 // in runs of either.
 static void Resolve(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
@@ -352,6 +396,10 @@ static void Resolve(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         {
             ID3D12GraphicsCommandList_ResolveQueryData(recorder->list, set->heap, set->type,
                                                        first + i, run, buffer, offset);
+            if (set->type == D3D12_QUERY_TYPE_PIPELINE_STATISTICS)
+            {
+                ZeroUnranStages(recorder, buffer, offset, run, stride);
+            }
         }
         else
         {

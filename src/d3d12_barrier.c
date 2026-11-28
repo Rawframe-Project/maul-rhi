@@ -84,6 +84,15 @@ static void QueueUav(mrhiD3d12Recorder* recorder, ID3D12Resource* resource)
     Queue(recorder, &barrier);
 }
 
+void mrhiD3d12OrderDispatch(mrhiD3d12Recorder* recorder)
+{
+    if (recorder->dispatched)
+    {
+        QueueUav(recorder, nullptr);
+    }
+    recorder->dispatched = true;
+}
+
 // Makes a placed resource the one its memory holds, after whatever the
 // frame placed there before.
 static void QueueAliasing(mrhiD3d12Recorder* recorder, ID3D12Resource* resource)

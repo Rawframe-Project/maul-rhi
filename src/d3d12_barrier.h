@@ -36,4 +36,10 @@ void mrhiD3d12Transition(mrhiD3d12Recorder* recorder, ID3D12Resource* resource, 
                          D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
 void mrhiD3d12FlushBarriers(mrhiD3d12Recorder* recorder);
 
+// Orders a pass's dispatch after the one before it, as WebGPU's each
+// dispatch is a usage scope of its own: a UAV barrier on every resource
+// when the pass has dispatched, since D3D12 lets dispatches on a
+// resource that stays in the unordered access state overlap.
+void mrhiD3d12OrderDispatch(mrhiD3d12Recorder* recorder);
+
 #endif // MAUL_RHI_SRC_D3D12_BARRIER_H

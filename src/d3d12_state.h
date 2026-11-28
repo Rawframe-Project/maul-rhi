@@ -165,6 +165,9 @@ typedef struct mrhiD3d12Recorder
     // run between a compute pipeline's dispatches sets again after it.
     D3D12_GPU_DESCRIPTOR_HANDLE computeTables[MRHI_D3D12_ROOT_PARAMETERS];
     uint32_t computeTablesSet;
+    // Whether the pass has dispatched, so that its next dispatch waits for
+    // what that one wrote.
+    bool dispatched;
     // The buffers each table bound for graphics (0) and compute (1) uses.
     mrhiD3d12Bound bound[2][MRHI_D3D12_TABLES][MRHI_MAX_TABLE_BINDINGS];
     uint32_t boundCounts[2][MRHI_D3D12_TABLES];
