@@ -297,12 +297,33 @@ D3D12_RESOURCE_STATES mrhiD3d12BufferState(mrhiResourceState state)
     }
 }
 
+// Moves a shared texture to the state a pass's access needs, as the plan
+// puts no barrier before a use in the state the texture rests in, which
+// here is the common state: left to D3D12's implicit promotion, its
+// state would differ from the one the barriers track.
+static void UseShared(mrhiD3d12Recorder* recorder, mrhiD3d12Object* object, mrhiResourceState state)
+{
+    D3D12_RESOURCE_STATES needed = mrhiD3d12TextureState(state) & recorder->laneStates;
+    if (needed != D3D12_RESOURCE_STATE_COMMON && needed != object->shared)
+    {
+        mrhiD3d12Transition(recorder, object->resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                            object->shared, needed);
+        object->shared = needed;
+    }
+}
+
 void mrhiD3d12UseDeclared(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)
 {
     for (uint32_t i = 0; i < pass->accessCount; ++i)
     {
         const mrhiDriverAccess* access = &pass->accesses[i];
-        const mrhiD3d12Object* object = &recorder->table[access->resource - 1];
+        mrhiD3d12Object* object = &recorder->table[access->resource - 1];
+        if (object->resource != nullptr && object->texture != nullptr &&
+            (object->texture->usage & mrhi_textureShared) != 0)
+        {
+            UseShared(recorder, object, access->state);
+            continue;
+        }
         D3D12_RESOURCE_STATES state = mrhiD3d12BufferState(access->state);
         if (object->resource != nullptr && object->texture == nullptr &&
             state != D3D12_RESOURCE_STATE_COMMON)
