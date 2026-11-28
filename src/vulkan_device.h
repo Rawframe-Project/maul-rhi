@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// A Vulkan device: one queue with graphics and compute, a timeline
-// semaphore whose values are the frames, the floor's features and the
-// granted ones enabled.
+// A Vulkan device: a queue with graphics and compute, and one of a
+// compute family and of a transfer family where the adapter has them, a
+// timeline semaphore whose values are the frames, the floor's features
+// and the granted ones enabled.
 
 #ifndef MAUL_RHI_SRC_VULKAN_DEVICE_H
 #define MAUL_RHI_SRC_VULKAN_DEVICE_H

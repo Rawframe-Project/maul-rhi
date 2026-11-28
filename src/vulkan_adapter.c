@@ -264,6 +264,46 @@ uint32_t mrhiVulkanQueueFamily(const mrhiVulkan* vulkan, VkPhysicalDevice device
     return facts.family;
 }
 
+void mrhiVulkanQueueFamilies(const mrhiVulkan* vulkan, VkPhysicalDevice device,
+                             uint32_t familiesOut[MRHI_PASS_CLASSES])
+{
+    mrhiVulkanFacts facts;
+    FindFamily(vulkan, device, &facts);
+    familiesOut[mrhi_passGraphics] = facts.family;
+    familiesOut[mrhi_passAsyncCompute] = UINT32_MAX;
+    familiesOut[mrhi_passTransfer] = UINT32_MAX;
+    VkQueueFamilyProperties families[16];
+    uint32_t count = 16;
+    vulkan->vkGetPhysicalDeviceQueueFamilyProperties(device, &count, families);
+    const VkQueueFlags work = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+    for (uint32_t i = 0; i < count && facts.family != UINT32_MAX; ++i)
+    {
+        const VkQueueFamilyProperties* family = &families[i];
+        // A pass's times keep the bits of the graphics family's, and a
+        // transfer pass copies any part of an image.
+        const VkExtent3D* granule = &family->minImageTransferGranularity;
+        bool timed = family->timestampValidBits >= facts.familyTimestampBits;
+        bool texels = granule->width == 1 && granule->height == 1 && granule->depth == 1;
+        VkQueueFlags flags = family->queueFlags & work;
+        if (flags == (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT) && timed &&
+            familiesOut[mrhi_passAsyncCompute] == UINT32_MAX)
+        {
+            familiesOut[mrhi_passAsyncCompute] = i;
+        }
+        // A transfer family that also decodes or encodes video, or does
+        // other work, is the engine of that work: one that only
+        // transfers is the copy engine.
+        bool only = (family->queueFlags &
+                     ~(VkQueueFlags)(VK_QUEUE_TRANSFER_BIT | VK_QUEUE_SPARSE_BINDING_BIT |
+                                     VK_QUEUE_PROTECTED_BIT)) == 0;
+        if (flags == VK_QUEUE_TRANSFER_BIT && only && timed && texels &&
+            familiesOut[mrhi_passTransfer] == UINT32_MAX)
+        {
+            familiesOut[mrhi_passTransfer] = i;
+        }
+    }
+}
+
 // The sample counts an optimal 2D image of the format has for a usage,
 // as the contract's mask: 1, 2 and 4.
 static mrhiSampleCounts SampleCounts(const mrhiVulkan* vulkan, VkPhysicalDevice device,

@@ -24,12 +24,7 @@ static VkResult MakeMapped(mrhiVulkanFrames* frames, VkDeviceSize size, VkBuffer
                            VkBuffer* bufferOut, VkDeviceMemory* memoryOut, uint8_t** bytesOut,
                            VkMemoryPropertyFlags* flagsOut)
 {
-    const VkBufferCreateInfo info = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = size,
-        .usage = usage,
-        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-    };
+    const VkBufferCreateInfo info = mrhiVulkanBufferInfo(size, usage, frames->sharing);
     VkResult result = frames->api->vkCreateBuffer(frames->device, &info, nullptr, bufferOut);
     if (result != VK_SUCCESS)
     {
@@ -69,13 +64,11 @@ static VkResult MakeMapped(mrhiVulkanFrames* frames, VkDeviceSize size, VkBuffer
 // reaches by its address.
 static VkResult MakeGuards(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot)
 {
-    const VkBufferCreateInfo info = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = frames->guardBytes,
-        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                 VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-    };
+    const VkBufferCreateInfo info = mrhiVulkanBufferInfo(
+        frames->guardBytes,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        frames->sharing);
     VkResult result = frames->api->vkCreateBuffer(frames->device, &info, nullptr, &slot->guards);
     if (result != VK_SUCCESS)
     {
@@ -165,27 +158,39 @@ static VkResult MakeGuard(mrhiVulkanFrames* frames)
     return result;
 }
 
-static VkResult MakeSlot(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot, uint32_t family,
+// Makes a slot's command pool on each of the lanes' families, with its
+// command buffers.
+static VkResult MakePools(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot)
+{
+    VkResult result = VK_SUCCESS;
+    for (uint32_t p = 0; p < frames->poolCount && result == VK_SUCCESS; ++p)
+    {
+        const VkCommandPoolCreateInfo pool = {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+            .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
+            .queueFamilyIndex = frames->poolFamilies[p],
+        };
+        result = frames->api->vkCreateCommandPool(frames->device, &pool, nullptr,
+                                                  &slot->commandPools[p]);
+        const VkCommandBufferAllocateInfo buffer = {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .commandPool = slot->commandPools[p],
+            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            .commandBufferCount = frames->partLimit,
+        };
+        if (result == VK_SUCCESS)
+        {
+            result = frames->api->vkAllocateCommandBuffers(frames->device, &buffer, slot->parts[p]);
+        }
+    }
+    slot->commands = slot->parts[0][0];
+    return result;
+}
+
+static VkResult MakeSlot(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot,
                          const mrhiDeviceBudgets* limits)
 {
-    const VkCommandPoolCreateInfo pool = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-        .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-        .queueFamilyIndex = family,
-    };
-    VkResult result = frames->api->vkCreateCommandPool(frames->device, &pool, nullptr, &slot->pool);
-    if (result != VK_SUCCESS)
-    {
-        return result;
-    }
-    const VkCommandBufferAllocateInfo buffer = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-        .commandPool = slot->pool,
-        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-        .commandBufferCount = frames->partLimit,
-    };
-    result = frames->api->vkAllocateCommandBuffers(frames->device, &buffer, slot->parts);
-    slot->commands = slot->parts[0];
+    VkResult result = MakePools(frames, slot);
     if (result == VK_SUCCESS)
     {
         result = MakeGuards(frames, slot);
@@ -200,6 +205,40 @@ static VkResult MakeSlot(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot, uint32_
                       &slot->staging, &slot->stagingMemory, &slot->stagingBytes, &flags);
 }
 
+void mrhiVulkanFramesLanes(mrhiVulkanFrames* frames, const uint32_t families[MRHI_PASS_CLASSES])
+{
+    bool compute = families[mrhi_passAsyncCompute] != UINT32_MAX;
+    bool transfer = families[mrhi_passTransfer] != UINT32_MAX;
+    // A class without a queue of its own runs on the graphics lane, a
+    // transfer pass on the compute lane where that is a queue of its own;
+    // a split build gives each class its lane anyway, on the graphics
+    // queue.
+    frames->classLanes[mrhi_passGraphics] = 0;
+    frames->classLanes[mrhi_passAsyncCompute] = compute || MRHI_VULKAN_SPLIT ? 1 : 0;
+    frames->classLanes[mrhi_passTransfer] = transfer || MRHI_VULKAN_SPLIT ? 2 : compute ? 1 : 0;
+    frames->laned = false;
+    frames->poolCount = 0;
+    for (uint32_t l = 0; l < MRHI_VULKAN_LANES; ++l)
+    {
+        uint32_t family = families[l] != UINT32_MAX ? families[l] : families[mrhi_passGraphics];
+        frames->takes[l] = l == mrhi_passTransfer && transfer      ? mrhiVulkanTakesTransfer
+                           : l == mrhi_passAsyncCompute && compute ? mrhiVulkanTakesCompute
+                                                                   : mrhiVulkanTakesGraphics;
+        frames->laned = frames->laned || frames->classLanes[l] != 0;
+        // The lanes on one family share a pool.
+        uint32_t pool = 0;
+        while (pool < frames->poolCount && frames->poolFamilies[pool] != family)
+        {
+            ++pool;
+        }
+        if (pool == frames->poolCount)
+        {
+            frames->poolFamilies[frames->poolCount++] = family;
+        }
+        frames->lanePools[l] = pool;
+    }
+}
+
 // Makes each lane's timeline semaphore, with more than one lane.
 static VkResult MakeLanes(mrhiVulkanFrames* frames)
 {
@@ -212,15 +251,15 @@ static VkResult MakeLanes(mrhiVulkanFrames* frames)
         .pNext = &timeline,
     };
     VkResult result = VK_SUCCESS;
-    for (uint32_t l = 0; MRHI_VULKAN_SPLIT && l < MRHI_VULKAN_LANES && result == VK_SUCCESS; ++l)
+    for (uint32_t l = 0; frames->laned && l < MRHI_VULKAN_LANES && result == VK_SUCCESS; ++l)
     {
         result = frames->api->vkCreateSemaphore(frames->device, &info, nullptr, &frames->lanes[l]);
     }
     return result;
 }
 
-mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, uint32_t family,
-                                const mrhiDeviceBudgets* limits, uint32_t widest)
+mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, const mrhiDeviceBudgets* limits,
+                                uint32_t widest)
 {
     // Each indirect dispatch is a command record of the frame's.
     uint64_t dispatches = limits->frameCommandBytes / sizeof(mrhiCommand);
@@ -232,7 +271,7 @@ mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, uint32_t family,
     }
     for (uint32_t i = 0; i < frames->slotCount && result == VK_SUCCESS; ++i)
     {
-        result = MakeSlot(frames, &frames->slots[i], family, limits);
+        result = MakeSlot(frames, &frames->slots[i], limits);
     }
     if (result == VK_SUCCESS)
     {
@@ -354,7 +393,10 @@ void mrhiVulkanFramesDestroy(mrhiVulkanFrames* frames)
         frames->api->vkFreeMemory(frames->device, slot->stagingMemory, nullptr);
         frames->api->vkDestroyBuffer(frames->device, slot->guards, nullptr);
         frames->api->vkFreeMemory(frames->device, slot->guardMemory, nullptr);
-        frames->api->vkDestroyCommandPool(frames->device, slot->pool, nullptr);
+        for (uint32_t p = 0; p < frames->poolCount; ++p)
+        {
+            frames->api->vkDestroyCommandPool(frames->device, slot->commandPools[p], nullptr);
+        }
         for (uint32_t p = 0; p < slot->poolCount; ++p)
         {
             frames->api->vkDestroyDescriptorPool(frames->device, slot->pools[p], nullptr);
@@ -382,7 +424,7 @@ static VkResult MakeTransient(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot, ui
     if (resource->kind == mrhiDriverTransientBuffer)
     {
         const mrhiBufferDef def = {.size = resource->size, .usage = resource->usage};
-        const VkBufferCreateInfo info = mrhiVulkanBufferOf(&def);
+        const VkBufferCreateInfo info = mrhiVulkanBufferOf(&def, frames->sharing);
         result = frames->api->vkCreateBuffer(frames->device, &info, nullptr, &slot->buffers[index]);
         const VkBufferMemoryRequirementsInfo2 query = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2,
@@ -397,7 +439,7 @@ static VkResult MakeTransient(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot, ui
         mrhiTextureDef def = *resource->texture;
         def.usage = resource->usage;
         mrhiVulkanImage image;
-        mrhiVulkanImageOf(&def, frames->depthStencil, &image);
+        mrhiVulkanImageOf(&def, frames->depthStencil, frames->sharing, &image);
         result =
             frames->api->vkCreateImage(frames->device, &image.info, nullptr, &slot->images[index]);
         const VkImageMemoryRequirementsInfo2 query = {
@@ -581,45 +623,82 @@ MRHI_NODISCARD [[maybe_unused]] static bool WaitsOn(const VkSubmitInfo2* info,
 }
 
 // Whether the submissions hold every edge of the frame view between
-// lanes: a pass that follows a pass of another lane is in a batch that
-// waits for the value the followed pass's batch, submitted before it,
-// signals. Worked out again from the passes' waitFor and the submissions
+// lanes: a pass that follows a pass of another lane, by its waitFor or as
+// the pass of its class before it, is in a batch that waits for the value
+// the followed pass's batch, submitted before it, signals. Worked out
+// again from the passes' waitFor, their lanes and the submissions
 // themselves, apart from the batches' own waits; only an assertion calls
 // it.
 MRHI_NODISCARD [[maybe_unused]] static bool HoldsFollows(const mrhiVulkanFrames* frames,
                                                          const mrhiVulkanSlot* slot,
                                                          const mrhiDriverFrame* frame)
 {
+    uint32_t lastOf[MRHI_PASS_CLASSES] = {0};
     for (uint32_t p = 0; p < frame->passCount; ++p)
     {
         const mrhiDriverPass* pass = &frame->passes[p];
         uint32_t held = frames->passBatches[pass->id.index1];
-        for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
+        for (uint32_t c = 0; c <= MRHI_PASS_CLASSES; ++c)
         {
-            uint32_t followed = pass->waitFor[c].index1;
-            uint32_t lane = mrhiVulkanLaneOf((mrhiPassClass)c);
-            if (followed == 0 || lane == mrhiVulkanLaneOf(pass->passClass))
+            uint32_t followed =
+                c < MRHI_PASS_CLASSES ? pass->waitFor[c].index1 : lastOf[pass->passClass];
+            if (followed == 0 || frames->passLanes[followed] == frames->passLanes[pass->id.index1])
             {
                 continue;
             }
+            VkSemaphore lane = frames->lanes[frames->passLanes[followed]];
             uint32_t earlier = frames->passBatches[followed];
-            uint64_t value =
-                earlier == 0 ? 0 : SignalOn(&slot->infos[earlier - 1], frames->lanes[lane]);
-            if (earlier >= held || value == 0 ||
-                !WaitsOn(&slot->infos[held - 1], frames->lanes[lane], value))
+            uint64_t value = earlier == 0 ? 0 : SignalOn(&slot->infos[earlier - 1], lane);
+            if (earlier >= held || value == 0 || !WaitsOn(&slot->infos[held - 1], lane, value))
             {
                 return false;
             }
         }
+        lastOf[pass->passClass] = pass->id.index1;
     }
     return true;
 }
 
-// Submits a recorded frame's batches in one call. The first waits for its
-// surface images' acquires, and for the frame that used its slot before
-// it: the host saw that frame finish before reusing the slot's memory, so
-// the wait costs the GPU nothing, but it puts the reuse in the queue's own
-// order, where synchronization validation sees it. The last signals the
+// Submits the batches in order, each run of batches on one queue in one
+// call. Should a call fail after others were accepted, waits for the
+// queues that took them before answering, so that the frame's objects
+// may go: those batches wait only for batches submitted before them, so
+// they finish.
+static VkResult SubmitRuns(mrhiVulkanFrames* frames, const mrhiVulkanSlot* slot)
+{
+    VkResult result = VK_SUCCESS;
+    bool took[MRHI_VULKAN_LANES] = {false};
+    uint32_t first = 0;
+    while (first < slot->batchCount && result == VK_SUCCESS)
+    {
+        VkQueue queue = frames->queues[slot->batches[first].lane];
+        uint32_t end = first + 1;
+        while (end < slot->batchCount && frames->queues[slot->batches[end].lane] == queue)
+        {
+            ++end;
+        }
+        result =
+            frames->api->vkQueueSubmit2(queue, end - first, &slot->infos[first], VK_NULL_HANDLE);
+        uint32_t lane = slot->batches[first].lane;
+        took[lane] = took[lane] || result == VK_SUCCESS;
+        first = end;
+    }
+    for (uint32_t l = 0; result != VK_SUCCESS && l < MRHI_VULKAN_LANES; ++l)
+    {
+        if (took[l])
+        {
+            (void)frames->api->vkQueueWaitIdle(frames->queues[l]);
+        }
+    }
+    return result;
+}
+
+// Submits a recorded frame's batches to their lanes' queues. The first,
+// on the graphics queue, waits for its surface images' acquires, and for
+// the frame that used its slot before it: the host saw that frame finish
+// before reusing the slot's memory, so the wait costs the GPU nothing,
+// but it puts the reuse in the queue's own order, where synchronization
+// validation sees it. The last, on the graphics queue too, signals the
 // frame's serial and its images' presents. Each also waits for and
 // signals its lanes' values.
 static VkResult SubmitBatches(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot,
@@ -646,8 +725,7 @@ static VkResult SubmitBatches(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot,
     last->signalSemaphoreInfoCount = images + 1;
     last->pSignalSemaphoreInfos = swapchains->signals;
     MRHI_ASSERT(HoldsFollows(frames, slot, frame));
-    return frames->api->vkQueueSubmit2(frames->queue, slot->batchCount, slot->infos,
-                                       VK_NULL_HANDLE);
+    return SubmitRuns(frames, slot);
 }
 
 // Records a frame into its slot's batches and submits them, the last
@@ -655,8 +733,13 @@ static VkResult SubmitBatches(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot,
 static VkResult Run(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot, const mrhiDriverFrame* frame,
                     mrhiResult* statusOut, mrhiDiagnosticCode* budgetOut)
 {
-    VkResult result = frames->api->vkResetCommandPool(frames->device, slot->pool, 0);
-    slot->partsUsed = 0;
+    VkResult result = VK_SUCCESS;
+    for (uint32_t p = 0; p < frames->poolCount; ++p)
+    {
+        VkResult reset = frames->api->vkResetCommandPool(frames->device, slot->commandPools[p], 0);
+        result = result == VK_SUCCESS ? reset : result;
+        slot->partsUsed[p] = 0;
+    }
     slot->submitCount = 0;
     slot->batchCount = 0;
     *statusOut = mrhi_success;

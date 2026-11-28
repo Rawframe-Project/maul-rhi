@@ -12614,9 +12614,8 @@
               "doc": "Compute beside the graphics work; no targets, vertices or indices.",
               "mapping": {
                 "vulkan": {
-                  "class": "emulated",
-                  "note": "the graphics queue, in frame order",
-                  "cost": "no overlap: the pass runs in order with the graphics work"
+                  "class": "restricted",
+                  "note": "a queue of a compute family without graphics, after the passes it follows through timeline semaphores; the graphics queue where the adapter has no such family, on an adopted device, and for a pass using a depth or stencil texture, a surface image or an adopted texture"
                 },
                 "d3d12": {
                   "class": "restricted",
@@ -12639,9 +12638,8 @@
               "doc": "Copies only.",
               "mapping": {
                 "vulkan": {
-                  "class": "emulated",
-                  "note": "the graphics queue, in frame order",
-                  "cost": "no overlap: the pass runs in order with the graphics work"
+                  "class": "restricted",
+                  "note": "a queue of a family that only transfers, copying images texel by texel, after the passes it follows through timeline semaphores; the compute queue where there is no such family, or for a pass clearing a texture or copying with a buffer offset off 4 bytes; the graphics queue where neither queue is, on an adopted device, and for a pass using a depth or stencil texture, a surface image or an adopted texture"
                 },
                 "d3d12": {
                   "class": "restricted",

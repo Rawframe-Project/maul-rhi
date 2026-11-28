@@ -9,15 +9,19 @@
 // failure under the command lists budget, and the device runs its next
 // frame. A command pool that fails to reset is refused the same way. Each begin a frame makes
 // fails in turn: the frame's first, the one after its native pass, and
-// with a lane per class each lane's batches'. Skipped
-// where there is no Vulkan 1.3 adapter, unless MAUL_RHI_REQUIRE_VULKAN is
-// set.
+// with a lane per class each lane's batches'. Each pass class's batches
+// go to the queue of its family where the adapter has one
+// (mrhiVulkanQueueFamilies), the frame's first and last to the graphics
+// queue; and a submission refused after others were taken refuses the
+// frame, and the next one runs. Skipped where there is no Vulkan 1.3
+// adapter, unless MAUL_RHI_REQUIRE_VULKAN is set.
 
 #ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 
 #include "test_harness.h"
+#include "vulkan_adapter.h"
 #include "vulkan_api.h"
 
 #include "maul-rhi/encoder.h"
@@ -49,6 +53,11 @@ static VkCommandBuffer s_failed;
 static uint32_t s_misuses;
 // Whether the next reset of a command pool fails.
 static bool s_failReset;
+// The submissions of the frame so far, the one that fails (0 for none),
+// and the queue each went to.
+static uint32_t s_submits;
+static uint32_t s_failSubmitAt;
+static VkQueue s_queues[16];
 
 static VKAPI_ATTR VkResult VKAPI_CALL Begin(VkCommandBuffer commands,
                                             const VkCommandBufferBeginInfo* info)
@@ -105,7 +114,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL Submit(VkQueue queue, uint32_t count,
                                              const VkSubmitInfo2* submits, VkFence fence)
 {
     s_misuses += s_failed != VK_NULL_HANDLE ? 1 : 0;
-    return s_failed != VK_NULL_HANDLE ? VK_SUCCESS : s_submit(queue, count, submits, fence);
+    if (s_failed != VK_NULL_HANDLE)
+    {
+        return VK_SUCCESS;
+    }
+    if (++s_submits == s_failSubmitAt)
+    {
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+    s_queues[(s_submits - 1) % 16] = queue;
+    return s_submit(queue, count, submits, fence);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL Reset(VkDevice device, VkCommandPool pool,
@@ -363,6 +381,89 @@ static void CheckFailedBegins(mrhiDevice* device, bool timestamps)
     CHECK(!timestamps || mrhiDestroyQuerySet(device, times) == mrhi_success, "destroyed");
 }
 
+// The device's queue of each pass class: its family's where the adapter
+// has one, else the graphics queue; and whether any class has its own.
+static bool ClassQueues(mrhiDevice* device, VkInstance made, VkQueue queuesOut[MRHI_PASS_CLASSES])
+{
+    void* instance = nullptr;
+    void* physical = nullptr;
+    void* native = nullptr;
+    void* getInstance = nullptr;
+    void* getDevice = nullptr;
+    uint32_t family = 0;
+    uint32_t index = 0;
+    CHECK(mrhiDevice_GetVulkanDevice(device, &instance, &physical, &native, &getInstance,
+                                     &getDevice) == mrhi_success &&
+              mrhiDevice_GetVulkanQueue(device, &family, &index) == mrhi_success,
+          "the device's objects and queue");
+    mrhiVulkan vulkan = {0};
+    vulkan.vkGetPhysicalDeviceQueueFamilyProperties =
+        (PFN_vkGetPhysicalDeviceQueueFamilyProperties)s_vulkan.vkGetInstanceProcAddr(
+            made, "vkGetPhysicalDeviceQueueFamilyProperties");
+    PFN_vkGetDeviceQueue getQueue =
+        (PFN_vkGetDeviceQueue)s_getDevice((VkDevice)native, "vkGetDeviceQueue");
+    uint32_t families[MRHI_PASS_CLASSES];
+    mrhiVulkanQueueFamilies(&vulkan, (VkPhysicalDevice)physical, families);
+    printf("families by class: %u %u %u\n", families[0], families[1], families[2]);
+    CHECK(families[mrhi_passGraphics] == family && index == 0, "the graphics queue");
+    bool own = false;
+    for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
+    {
+        bool apart = c != mrhi_passGraphics && families[c] != UINT32_MAX;
+        getQueue((VkDevice)native, apart ? families[c] : family, 0, &queuesOut[c]);
+        own = own || apart;
+    }
+    return own;
+}
+
+// Submits a frame and checks the queues its batches went to: the first
+// and the last to the graphics queue, and with queues of the classes'
+// own, a batch to each of them and none elsewhere; else every batch to
+// the graphics queue, in one submission.
+static void CheckQueues(mrhiDevice* device, VkInstance made)
+{
+    VkQueue queues[MRHI_PASS_CLASSES];
+    bool own = ClassQueues(device, made, queues);
+    s_submits = 0;
+    CHECK(SubmitFrame(device, (mrhiQuerySetId){0}) == mrhi_success, "a frame");
+    uint32_t submits = s_submits;
+    CHECK(submits >= 1 && submits <= 16, "submitted");
+    CHECK(s_queues[0] == queues[mrhi_passGraphics] &&
+              s_queues[submits - 1] == queues[mrhi_passGraphics],
+          "the first and last batches on the graphics queue");
+    CHECK(own || submits == 1, "one submission on one queue");
+    for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
+    {
+        bool used = false;
+        for (uint32_t i = 0; i < submits; ++i)
+        {
+            used = used || s_queues[i] == queues[c];
+        }
+        CHECK(used, "each class's queue used");
+    }
+    for (uint32_t i = 0; i < submits; ++i)
+    {
+        bool known = false;
+        for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
+        {
+            known = known || s_queues[i] == queues[c];
+        }
+        CHECK(known, "no other queue");
+    }
+    // Each submission fails in turn: the frame is refused, waiting for
+    // what the queues took before it, and the next one runs.
+    for (uint32_t n = 1; n <= submits; ++n)
+    {
+        s_submits = 0;
+        s_failSubmitAt = n;
+        CHECK(SubmitFrame(device, (mrhiQuerySetId){0}) == mrhi_errorCapacity,
+              "a refused submission refuses the frame");
+        CHECK(LastDiagnostic(device) == mrhi_diagnosticSubmitMemory, "the memory budget named");
+        s_failSubmitAt = 0;
+        CHECK(SubmitFrame(device, (mrhiQuerySetId){0}) == mrhi_success, "the next frame runs");
+    }
+}
+
 int main(void)
 {
     VkInstance made = MakeInstance();
@@ -393,6 +494,7 @@ int main(void)
     if (device != nullptr)
     {
         CheckFailedBegins(device, timestamps);
+        CheckQueues(device, made);
         mrhiDestroyDevice(device);
     }
     mrhiDestroyInstance(instance);

@@ -35,6 +35,11 @@ typedef struct mrhiVulkanRecording
     // Whether the pass has dispatched, so that its next dispatch waits for
     // what that one wrote.
     bool dispatched;
+    // Whether the frame uses more than one lane, the lane recording, and
+    // by class the last pass entered.
+    bool several;
+    uint32_t lane;
+    uint32_t lastOf[MRHI_PASS_CLASSES];
     // By lane: whether the frame opened a batch on it, the value its last
     // closed batch signals, the batch it records into (an index plus one,
     // 0 for none), the command buffer it records into now, and the ones

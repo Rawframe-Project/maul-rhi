@@ -186,6 +186,45 @@ static Use NativeUse(const Use* use)
     return (Use){s_native.stages, s_native.access, use->layout};
 }
 
+// The stages a lane's queue runs (beside all commands, the top and
+// bottom of the pipe and the host's), and the accesses those make.
+#define TRANSFER_STAGES                                                                            \
+    (VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT |                                \
+     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT)
+#define COMPUTE_STAGES                                                                             \
+    (TRANSFER_STAGES | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |                                    \
+     VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT)
+#define TRANSFER_ACCESSES                                                                          \
+    (VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT |                              \
+     VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT)
+#define COMPUTE_ACCESSES                                                                           \
+    (TRANSFER_ACCESSES | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_UNIFORM_READ_BIT |      \
+     VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |                  \
+     VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT)
+
+// A scope of a barrier on the lane recording. A queue without graphics
+// runs only some stages, and what the stages it lacks did ran on another
+// queue, which the lane's semaphore wait at all commands orders before
+// the batch and makes visible. So the scope keeps the stages and the
+// accesses the queue has; a first scope left with none, which must still
+// chain with that wait for its layout transition, waits for all
+// commands, and a second scope left with none takes all commands too.
+static Use Fit(const mrhiVulkanRecording* recording, const Use* use)
+{
+    mrhiVulkanTakes takes = recording->frames->takes[recording->lane];
+    if (takes == mrhiVulkanTakesGraphics || use->stages == VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
+    {
+        return *use;
+    }
+    bool compute = takes == mrhiVulkanTakesCompute;
+    VkPipelineStageFlags2 stages = use->stages & (compute ? COMPUTE_STAGES : TRANSFER_STAGES);
+    return (Use){
+        .stages = stages != 0 || use->stages == 0 ? stages : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+        .access = use->access & (compute ? COMPUTE_ACCESSES : TRANSFER_ACCESSES),
+        .layout = use->layout,
+    };
+}
+
 static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* barrier,
                        bool native, Batch* batch)
 {
@@ -198,12 +237,14 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
         before = barrier->aliasing ? &s_aliased : BufferUse(barrier->before);
         into = NativeUse(BufferUse(barrier->after));
         after = native ? &into : BufferUse(barrier->after);
+        Use from = Fit(recording, before);
+        Use to = Fit(recording, after);
         batch->buffers[batch->bufferCount++] = (VkBufferMemoryBarrier2){
             .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-            .srcStageMask = before->stages,
-            .srcAccessMask = before->access,
-            .dstStageMask = after->stages,
-            .dstAccessMask = after->access,
+            .srcStageMask = from.stages,
+            .srcAccessMask = from.access,
+            .dstStageMask = to.stages,
+            .dstAccessMask = to.access,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .buffer = mrhiVulkanFrameBuffer(recording, index1),
@@ -218,12 +259,14 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
         // semaphore the frame waits on at all commands.
         bool acquired = barrier->before == mrhi_stateUndefined &&
                         recording->frame->resources[index1 - 1].kind == mrhiDriverSurfaceImage;
+        Use from = Fit(recording, before);
+        Use to = Fit(recording, after);
         batch->images[batch->imageCount++] = (VkImageMemoryBarrier2){
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .srcStageMask = acquired ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : before->stages,
-            .srcAccessMask = before->access,
-            .dstStageMask = after->stages,
-            .dstAccessMask = after->access,
+            .srcStageMask = acquired ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : from.stages,
+            .srcAccessMask = from.access,
+            .dstStageMask = to.stages,
+            .dstAccessMask = to.access,
             .oldLayout = before->layout,
             .newLayout = after->layout,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
