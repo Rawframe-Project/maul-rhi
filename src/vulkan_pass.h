@@ -32,6 +32,9 @@ typedef struct mrhiVulkanRecording
     // empty layout the current one has for a table it lacks.
     VkDescriptorSet tables[MRHI_VULKAN_TABLES];
     uint32_t tablesBound;
+    // Whether the pass has dispatched, so that its next dispatch waits for
+    // what that one wrote.
+    bool dispatched;
     // By lane: whether the frame opened a batch on it, the value its last
     // closed batch signals, the batch it records into (an index plus one,
     // 0 for none), the command buffer it records into now, and the ones

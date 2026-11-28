@@ -541,6 +541,31 @@ static void Depend(mrhiVulkanRecording* recording, VkBuffer buffer, VkDeviceSize
     recording->frames->api->vkCmdPipelineBarrier2(recording->slot->commands, &dependency);
 }
 
+// Orders a pass's dispatch after the one before it, as WebGPU's each
+// dispatch is a usage scope of its own: a memory dependency from the
+// compute shader's writes to its reads and writes, since Vulkan lets
+// dispatches of one command buffer overlap.
+static void OrderDispatch(mrhiVulkanRecording* recording)
+{
+    if (recording->dispatched)
+    {
+        const VkMemoryBarrier2 barrier = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+            .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+        };
+        const VkDependencyInfo dependency = {
+            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .memoryBarrierCount = 1,
+            .pMemoryBarriers = &barrier,
+        };
+        recording->frames->api->vkCmdPipelineBarrier2(recording->slot->commands, &dependency);
+    }
+    recording->dispatched = true;
+}
+
 // An indirect dispatch, as WebGPU's: its counts copied into the slot's
 // guard buffer, where the library's kernel zeroes them when one passes
 // workgroupsPerDimension, since Vulkan leaves such a dispatch undefined,
@@ -552,6 +577,7 @@ static void Depend(mrhiVulkanRecording* recording, VkBuffer buffer, VkDeviceSize
 // each of those for the pipeline's container first.
 static void GuardedDispatch(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
+    OrderDispatch(recording);
     mrhiVulkanFrames* frames = recording->frames;
     mrhiVulkanSlot* slot = recording->slot;
     const mrhiVulkanDevice* api = frames->api;
@@ -689,6 +715,7 @@ static void Draw(mrhiVulkanRecording* recording, const mrhiCommand* command)
                               (int32_t)(uint32_t)(command->c >> 32), (uint32_t)command->d);
         break;
     case mrhiCommandDispatch:
+        OrderDispatch(recording);
         api->vkCmdDispatch(commands, command->a, (uint32_t)command->b, (uint32_t)command->c);
         break;
     case mrhiCommandDrawIndirect:
