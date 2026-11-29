@@ -200,7 +200,7 @@ if(MAUL_RHI_METAL_DRIVER)
 endif()
 if(MAUL_RHI_D3D12_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_d3d12.c src/d3d12_api.c src/d3d12_device.c
-                                   src/d3d12_names.c src/d3d12_resource.c src/d3d12_slots.c
+                                   src/d3d12_names.c src/d3d12_resource.c src/d3d12_shared.c src/d3d12_slots.c
                                    src/d3d12_view.c src/d3d12_pipeline.c src/d3d12_root.c
                                    src/d3d12_graphics.c src/d3d12_frame.c src/d3d12_lanes.c
                                    src/d3d12_record.c src/d3d12_barrier.c src/d3d12_copy.c

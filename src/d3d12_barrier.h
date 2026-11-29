@@ -19,8 +19,15 @@ D3D12_RESOURCE_STATES mrhiD3d12TextureState(mrhiResourceState state);
 D3D12_RESOURCE_STATES mrhiD3d12BufferState(mrhiResourceState state);
 
 // Moves the buffers a pass declares to the states it declares them in,
-// since a heap may reach them unbound, and records the moves.
+// since a heap may reach them unbound, and the shared textures, which
+// rest in the common state, and records the moves.
 void mrhiD3d12UseDeclared(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass);
+
+// Moves only the shared textures a pass declares to the states it
+// declares them in, for a native pass, which finds its textures in their
+// accesses' states and its buffers where the plan left them, and records
+// the moves.
+void mrhiD3d12UseShared(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass);
 
 // Records the frame's barriers that come before a pass, or with a null
 // id those at the frame's end.

@@ -2304,8 +2304,8 @@
                   "note": "VK_KHR_external_memory_win32 or _fd, and a timeline semaphore exported through VK_KHR_external_semaphore_win32 or _fd"
                 },
                 "d3d12": {
-                  "class": "restricted",
-                  "note": "a shared heap and a shared fence, opened from NT handles, on an adapter that opens them (not granted yet)"
+                  "class": "direct",
+                  "note": "a shared heap and a shared fence, opened from NT handles; every device grants it"
                 },
                 "metal": {
                   "class": "restricted",
@@ -8922,8 +8922,8 @@
                   "note": "VkExternalMemoryImageCreateInfo, in dedicated memory it exports"
                 },
                 "d3d12": {
-                  "class": "restricted",
-                  "note": "a committed resource on a shared heap (D3D12_HEAP_FLAG_SHARED)"
+                  "class": "direct",
+                  "note": "a committed resource on a shared heap (D3D12_HEAP_FLAG_SHARED), with a fence made D3D12_FENCE_FLAG_SHARED"
                 },
                 "metal": {
                   "class": "restricted",
@@ -9395,8 +9395,8 @@
               "note": "vkGetMemoryWin32HandleKHR or vkGetMemoryFdKHR, and vkGetSemaphoreWin32HandleKHR or vkGetSemaphoreFdKHR; VkPhysicalDeviceIDProperties' UUIDs"
             },
             "d3d12": {
-              "class": "restricted",
-              "note": "ID3D12Device::CreateSharedHandle of the resource and of the fence; the adapter's LUID"
+              "class": "direct",
+              "note": "ID3D12Device::CreateSharedHandle of the resource and of the fence; the adapter's LUID; an id from BCryptGenRandom"
             },
             "metal": {
               "class": "restricted",
@@ -9539,8 +9539,8 @@
               "note": "vkGetMemoryWin32HandleKHR or vkGetMemoryFdKHR, and vkGetSemaphoreWin32HandleKHR or vkGetSemaphoreFdKHR"
             },
             "d3d12": {
-              "class": "restricted",
-              "note": "ID3D12Device::CreateSharedHandle, twice (not granted yet)"
+              "class": "direct",
+              "note": "ID3D12Device::CreateSharedHandle, twice"
             },
             "metal": {
               "class": "restricted",
@@ -9590,8 +9590,8 @@
               "note": "vkCreateImage with VkExternalMemoryImageCreateInfo, its memory imported (VkImportMemoryWin32HandleInfoKHR or VkImportMemoryFdInfoKHR), and a timeline semaphore imported"
             },
             "d3d12": {
-              "class": "restricted",
-              "note": "OpenSharedHandle of the resource and the fence (not granted yet)"
+              "class": "direct",
+              "note": "ID3D12Device::OpenSharedHandle of the resource and the fence, the resource's desc and allocation size checked"
             },
             "metal": {
               "class": "restricted",
@@ -9641,8 +9641,8 @@
               "note": "vkGetSemaphoreCounterValue of the texture's timeline"
             },
             "d3d12": {
-              "class": "restricted",
-              "note": "ID3D12Fence::GetCompletedValue of the shared fence (not granted yet)"
+              "class": "direct",
+              "note": "ID3D12Fence::GetCompletedValue of the shared fence"
             },
             "metal": {
               "class": "restricted",
@@ -13009,8 +13009,8 @@
               "note": "after the frame's barriers, a release to VK_QUEUE_FAMILY_EXTERNAL and a signal of the texture's timeline semaphore"
             },
             "d3d12": {
-              "class": "restricted",
-              "note": "the common state, then ID3D12CommandQueue::Signal of the shared fence (not granted yet)"
+              "class": "direct",
+              "note": "a transition to the common state at the frame's end, then ID3D12CommandQueue::Signal of the shared fence after the frame's work"
             },
             "metal": {
               "class": "restricted",

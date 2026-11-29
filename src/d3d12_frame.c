@@ -707,7 +707,7 @@ static void RunNative(mrhiD3d12Frames* frames, const mrhiDriverPass* pass)
 {
     mrhiD3d12Recorder* recorder = &frames->recorder;
     mrhiD3d12RecordBarriers(recorder, pass->id);
-    mrhiD3d12FlushBarriers(recorder);
+    mrhiD3d12UseShared(recorder, pass);
     mrhiD3d12NextPart(&frames->lanes, pass->nativeCommands);
 }
 

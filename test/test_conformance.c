@@ -4462,16 +4462,90 @@ static void SharedTurn(mrhiDevice* device, mrhiTextureId texture, const uint8_t*
     CHECK(expected == nullptr || Taken(device, read, expected, 1024), "the other device's texels");
 }
 
+// Closes the program's handles of a description once it is imported:
+// NT handles on Windows. The test driver's are no platform's.
+static void CloseShared(const mrhiSharedTexture* shared)
+{
+#ifdef _WIN32
+    if (shared->driver != mrhi_driverTest)
+    {
+        CloseHandle((HANDLE)(uintptr_t)shared->memory);
+        CloseHandle((HANDLE)(uintptr_t)shared->timeline);
+    }
+#else
+    (void)shared;
+#endif
+}
+
+// A turn whose frame samples a shared texture of 16 by 16 texels in a
+// draw, then copies it for a readback, and hands it over. The plan puts
+// no barrier before the draw, as the texture rests in the state it
+// samples in, so a driver whose API rests it otherwise moves it at that
+// first use.
+static void SampledTurn(Scene* scene, mrhiTextureId texture, const uint8_t* expected)
+{
+    mrhiDevice* device = scene->device;
+    BeginScene(scene);
+    mrhiResourceId s = {0};
+    CHECK(mrhiImportTexture(device, texture, &s) == mrhi_success, "imported in its turn");
+    mrhiAccess upload = Whole(scene->u, mrhi_accessCopyDestination);
+    mrhiPassId copy = CopyPass(device, &upload, 1);
+    mrhiAccess draws[3] = {Whole(scene->u, mrhi_accessUniform),
+                           Whole(scene->d, mrhi_accessStorageReadWrite),
+                           Whole(s, mrhi_accessSampled)};
+    mrhiPassId draw = DrawPass(scene, draws);
+    mrhiAccess reads = Whole(s, mrhi_accessCopySource);
+    mrhiPassId read = CopyPass(device, &reads, 1);
+    CHECK(mrhiResource_HandOver(device, s) == mrhi_success &&
+              mrhiDevice_CompileFrame(device) == mrhi_success,
+          "handed over");
+    CHECK(mrhiPass_Begin(device, copy) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, copy, scene->u, 0, kColor, sizeof(kColor)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, copy) == mrhi_success,
+          "the color uploaded");
+    const float tint[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    CHECK(mrhiPass_Begin(device, draw) == mrhi_success &&
+              mrhiPass_SetGraphicsPipeline(device, draw, scene->draw) == mrhi_success &&
+              mrhiPass_SetRootBlock(device, draw, 0, tint, sizeof(tint)) == mrhi_success,
+          "a pipeline set");
+    const mrhiBinding buffers[2] = {
+        {.slot = 0, .resource = scene->u, .size = MRHI_WHOLE_SIZE},
+        {.slot = 1, .resource = scene->d, .size = MRHI_WHOLE_SIZE},
+    };
+    const mrhiBinding sampled[2] = {
+        {.slot = 0,
+         .resource = s,
+         .range = {.mipCount = MRHI_REMAINING, .layerCount = MRHI_REMAINING}},
+        {.slot = 1, .sampler = scene->sampler},
+    };
+    const mrhiTextureCopy texels = {.resource = s};
+    const mrhiExtent3d extent = {16, 16, 1};
+    mrhiRequestId request = {0};
+    CHECK(mrhiPass_SetBindings(device, draw, 0, buffers, 2) == mrhi_success &&
+              mrhiPass_SetBindings(device, draw, 1, sampled, 2) == mrhi_success &&
+              mrhiPass_Draw(device, draw, 3, 1, 2, 0) == mrhi_success &&
+              mrhiPass_End(device, draw) == mrhi_success,
+          "the shared texture sampled");
+    CHECK(mrhiPass_Begin(device, read) == mrhi_success &&
+              mrhiPass_ReadTexture(device, read, &texels, &extent, &request) == mrhi_success &&
+              mrhiPass_End(device, read) == mrhi_success,
+          "then copied");
+    Finish(device, 1);
+    CHECK(Taken(device, request, expected, 1024), "the maker's texels, after a draw sampled them");
+}
+
 // A texture shared by two devices of the adapter, standing for two
 // processes: each side's turn begins once the frame that handed it over
 // has finished; the opener reads what the maker wrote, hands a turn back
-// without a pass, and reads the maker's next texels. The test driver
-// makes no platform handles; a native driver's are the program's to
-// close.
+// without a pass, and samples the maker's next texels in a draw before
+// it reads them.
 static void CheckSharedTextures(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiDevice* maker = SharingDevice(instance, adapter);
     mrhiDevice* opener = SharingDevice(instance, adapter);
+    Scene scene = {.device = opener};
+    MakeScene(&scene);
     mrhiTextureDef def = mrhiDefaultTextureDef();
     def.format = mrhi_formatRgba8Unorm;
     def.width = 16;
@@ -4488,6 +4562,7 @@ static void CheckSharedTextures(mrhiInstance* instance, mrhiAdapterId adapter)
     CHECK(mrhiImportSharedTexture(opener, &open, &opened) == mrhi_success &&
               !SharedReady(opener, opened),
           "opened, the maker's turn");
+    CloseShared(&shared);
     static uint8_t texels[3][1024];
     for (size_t i = 0; i < 1024; ++i)
     {
@@ -4504,7 +4579,7 @@ static void CheckSharedTextures(mrhiInstance* instance, mrhiAdapterId adapter)
     SharedTurn(opener, opened, nullptr, nullptr);
     CHECK(SharedReady(maker, made), "handed back without a pass");
     SharedTurn(maker, made, texels[2], nullptr);
-    SharedTurn(opener, opened, nullptr, texels[2]);
+    SampledTurn(&scene, opened, texels[2]);
     CHECK(mrhiDestroyTexture(maker, made) == mrhi_success &&
               mrhiDestroyTexture(opener, opened) == mrhi_success,
           "destroyed");

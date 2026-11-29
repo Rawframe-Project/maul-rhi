@@ -54,6 +54,9 @@ typedef struct mrhiD3d12Object
     D3D12_RESOURCE_STATES state[mrhiD3d12LaneCount];
     D3D12_RESOURCE_STATES initial;
     bool discard;
+    // A shared texture's state so far, which begins and ends each frame
+    // common (d3d12_barrier.c).
+    D3D12_RESOURCE_STATES shared;
 } mrhiD3d12Object;
 
 // A range of the readback ring a frame fills.

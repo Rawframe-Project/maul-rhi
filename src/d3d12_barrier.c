@@ -13,6 +13,12 @@
 // state is kept for each lane, and its reads take only the states the
 // lane's lists take: on the compute queue no pixel shader or index
 // buffer state, on the copy queue only the copy states.
+//
+// A shared texture rests sampled in the core's plan, but in the common
+// state between frames here: another device may open it only so, as it
+// lays a texture out alike only in that state. Its first transition
+// leaves the common state, whatever the plan's before, and the frame's
+// end returns it there.
 
 #include "d3d12_barrier.h"
 
@@ -166,6 +172,14 @@ static void TextureBarrier(mrhiD3d12Recorder* recorder, mrhiD3d12Object* object,
     D3D12_RESOURCE_STATES before =
         undefined ? object->initial : mrhiD3d12TextureState(barrier->before);
     D3D12_RESOURCE_STATES after = mrhiD3d12TextureState(barrier->after);
+    // A shared texture is one subresource, whose state is tracked.
+    if ((def->usage & mrhi_textureShared) != 0)
+    {
+        mrhiD3d12Transition(recorder, object->resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                            object->shared, after);
+        object->shared = after;
+        return;
+    }
     uint32_t layers = def->kind == mrhi_texture3d ? 1 : def->depthOrLayers;
     uint32_t firstPlane = 0;
     uint32_t planes = 0;
@@ -234,6 +248,16 @@ void mrhiD3d12RecordBarriers(mrhiD3d12Recorder* recorder, mrhiPassId pass)
             QueueUav(recorder, object->resource);
         }
     }
+    for (uint32_t i = 0; pass.index1 == 0 && i < frame->resourceCount; ++i)
+    {
+        mrhiD3d12Object* object = &recorder->table[i];
+        if (object->resource != nullptr && object->texture != nullptr &&
+            (object->texture->usage & mrhi_textureShared) != 0)
+        {
+            mrhiD3d12Transition(recorder, object->resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                object->shared, D3D12_RESOURCE_STATE_COMMON);
+        }
+    }
     mrhiD3d12FlushBarriers(recorder);
 }
 
@@ -273,12 +297,49 @@ D3D12_RESOURCE_STATES mrhiD3d12BufferState(mrhiResourceState state)
     }
 }
 
+// Moves a shared texture to the state a pass's access needs, as the plan
+// puts no barrier before a use in the state the texture rests in, which
+// here is the common state: left to D3D12's implicit promotion, its
+// state would differ from the one the barriers track.
+static void MoveShared(mrhiD3d12Recorder* recorder, mrhiD3d12Object* object,
+                       mrhiResourceState state)
+{
+    D3D12_RESOURCE_STATES needed = mrhiD3d12TextureState(state) & recorder->laneStates;
+    if (needed != D3D12_RESOURCE_STATE_COMMON && needed != object->shared)
+    {
+        mrhiD3d12Transition(recorder, object->resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                            object->shared, needed);
+        object->shared = needed;
+    }
+}
+
+void mrhiD3d12UseShared(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)
+{
+    for (uint32_t i = 0; i < pass->accessCount; ++i)
+    {
+        const mrhiDriverAccess* access = &pass->accesses[i];
+        mrhiD3d12Object* object = &recorder->table[access->resource - 1];
+        if (object->resource != nullptr && object->texture != nullptr &&
+            (object->texture->usage & mrhi_textureShared) != 0)
+        {
+            MoveShared(recorder, object, access->state);
+        }
+    }
+    mrhiD3d12FlushBarriers(recorder);
+}
+
 void mrhiD3d12UseDeclared(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)
 {
     for (uint32_t i = 0; i < pass->accessCount; ++i)
     {
         const mrhiDriverAccess* access = &pass->accesses[i];
-        const mrhiD3d12Object* object = &recorder->table[access->resource - 1];
+        mrhiD3d12Object* object = &recorder->table[access->resource - 1];
+        if (object->resource != nullptr && object->texture != nullptr &&
+            (object->texture->usage & mrhi_textureShared) != 0)
+        {
+            MoveShared(recorder, object, access->state);
+            continue;
+        }
         D3D12_RESOURCE_STATES state = mrhiD3d12BufferState(access->state);
         if (object->resource != nullptr && object->texture == nullptr &&
             state != D3D12_RESOURCE_STATE_COMMON)
