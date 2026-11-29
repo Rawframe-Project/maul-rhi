@@ -5133,7 +5133,7 @@ static void CheckForeignSources(mrhiInstance* instance)
 }
 
 #if defined(MRHI_TEST_XCB) || defined(MRHI_TEST_WEB) || defined(MAUL_RHI_METAL_DRIVER) ||          \
-    defined(MAUL_RHI_D3D12_DRIVER) || defined(MRHI_TEST_ANDROID) || defined(MRHI_TEST_EXTERNAL)
+    defined(_WIN32) || defined(MRHI_TEST_ANDROID) || defined(MRHI_TEST_EXTERNAL)
 // Whether caps meet the floors and offer 8-bit sRGB in Rec. 709, each
 // color listed once.
 static bool MeetsFloors(const mrhiSurfaceCaps* caps)
@@ -5509,11 +5509,19 @@ static void CheckAndroidSurface(mrhiInstance* instance, const mrhiAdapterId* ids
 }
 #endif
 
-#ifdef MAUL_RHI_D3D12_DRIVER
+#ifdef _WIN32
 // A Win32 window whose client area is 64 by 48, which every adapter
-// presents to; a swapchain of another size stretches to it.
+// presents to, through D3D12 or Vulkan.
 static void CheckWin32Surface(mrhiInstance* instance, const mrhiAdapterId* ids, size_t count)
 {
+    // Vulkan's swapchain takes the window's own size, D3D12's stretches
+    // to it. A popup window has no smallest size, which a window with a
+    // title bar has, wider than 64.
+#ifdef MAUL_RHI_D3D12_DRIVER
+    bool fixedSize = false;
+#else
+    bool fixedSize = true;
+#endif
     HINSTANCE module = GetModuleHandleW(nullptr);
     const WNDCLASSW windowClass = {
         .lpfnWndProc = DefWindowProcW,
@@ -5522,8 +5530,8 @@ static void CheckWin32Surface(mrhiInstance* instance, const mrhiAdapterId* ids, 
     };
     CHECK(RegisterClassW(&windowClass) != 0, "a window class");
     RECT rect = {0, 0, 64, 48};
-    (void)AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-    HWND window = CreateWindowExW(0, L"mrhiConformance", L"conformance", WS_OVERLAPPEDWINDOW, 0, 0,
+    (void)AdjustWindowRect(&rect, WS_POPUP, FALSE);
+    HWND window = CreateWindowExW(0, L"mrhiConformance", L"conformance", WS_POPUP, 0, 0,
                                   rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr,
                                   module, nullptr);
     CHECK(window != nullptr, "a window");
@@ -5543,7 +5551,7 @@ static void CheckWin32Surface(mrhiInstance* instance, const mrhiAdapterId* ids, 
         CHECK(!caps.presentable || MeetsFloors(&caps), "the floors where it presents");
         if (caps.presentable)
         {
-            CheckPresenting(instance, ids[i], surface, &caps, false);
+            CheckPresenting(instance, ids[i], surface, &caps, fixedSize);
         }
         presenting += caps.presentable ? 1 : 0;
     }
@@ -5695,7 +5703,7 @@ static void CheckWindow(mrhiInstance* instance, const mrhiAdapterId* ids, size_t
     RUN(name, CheckCanvasSurface(instance, ids, count));
 #elif defined(MAUL_RHI_METAL_DRIVER)
     RUN(name, CheckMetalSurface(instance, ids, count));
-#elif defined(MAUL_RHI_D3D12_DRIVER)
+#elif defined(_WIN32)
     RUN(name, CheckWin32Surface(instance, ids, count));
 #else
     (void)name;
