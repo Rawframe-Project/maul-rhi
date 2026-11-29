@@ -499,8 +499,11 @@ bool mrhiMetalWaitFrame(mrhiMetalFrames* frames, uint64_t tag, uint64_t timeoutN
         {
             return false;
         }
-        // Signalled again, so that later waits for the frame pass.
+        // Signalled again, so that later waits for the frame pass; and
+        // settled, which the completion marks just after the signal, so
+        // that the poll that follows reports the frame.
         dispatch_semaphore_signal(slot->commits.done);
+        Settle(&slot->commits);
         return true;
     }
     return true;
