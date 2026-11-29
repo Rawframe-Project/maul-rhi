@@ -4787,18 +4787,29 @@ static uint64_t HostNs(void)
 #endif
 }
 
-// The frames whose present times the case asks for, and the frames it
-// presents after them at most while answers are still owed.
+// The frames whose present times the case asks for.
 #define TIMED_FRAMES 16
-#define LATE_FRAMES  64
+
+// The contract's bound on an answer: a second after the driver first
+// sees the frame finished. From the frame's submission, each answer is
+// checked against that second plus BOUND_ROOM_NS, the time the frame
+// takes to finish behind the frames in flight and for the answer to be
+// polled. The case waits for answers ANSWER_WAIT_NS from the last
+// submission at most, so that one later than the bound is seen and
+// failed rather than given up on.
+#define BOUND_NS       UINT64_C(1000000000)
+#define BOUND_ROOM_NS  UINT64_C(250000000)
+#define ANSWER_WAIT_NS UINT64_C(2500000000)
 
 // What the case has asked and been answered: each timed frame's request,
-// the host time just before its submission, its answers and its time.
+// the host time just before its submission, its answers, the host time
+// its answer was taken, and its time.
 typedef struct Timings
 {
     mrhiRequestId requests[TIMED_FRAMES];
     uint64_t submittedNs[TIMED_FRAMES];
     uint32_t answers[TIMED_FRAMES];
+    uint64_t answeredNs[TIMED_FRAMES];
     mrhiPresentTime times[TIMED_FRAMES];
     uint32_t answered;
 } Timings;
@@ -4827,6 +4838,7 @@ static void TakeTimings(mrhiDevice* device, Timings* timings)
             continue;
         }
         timings->answers[i] += 1;
+        timings->answeredNs[i] = HostNs();
         timings->answered += 1;
         mrhiPresentTime again;
         CHECK(mrhiRequest_TakePresentTime(device, record.request, &timings->times[i]) ==
@@ -4892,11 +4904,12 @@ static void PresentTimed(mrhiDevice* device, mrhiSurfaceId surface, uint32_t fra
 // Checks the times of a driver that runs work: a shown image comes after
 // its frame was submitted, later than the image shown before it by at
 // least half the refresh period the display gives, which is under a
-// second; and some image is shown.
+// second. A display may report nothing (D3D12's statistics, zero on some
+// runs of a windowed swapchain), and every image then is rightly
+// unknown.
 static void CheckShownTimes(const Timings* timings)
 {
     uint64_t last = 0;
-    uint32_t shown = 0;
     for (uint32_t i = 0; i < TIMED_FRAMES; ++i)
     {
         const mrhiPresentTime* time = &timings->times[i];
@@ -4905,14 +4918,12 @@ static void CheckShownTimes(const Timings* timings)
             CHECK(time->shownNs == 0 && time->refreshNs == 0, "no time for an image not shown");
             continue;
         }
-        shown += 1;
         CHECK(time->shownNs >= timings->submittedNs[i], "shown after its submission");
         CHECK(time->refreshNs < UINT64_C(1000000000), "a refresh period under a second");
         CHECK(last == 0 || (time->shownNs > last && time->shownNs - last >= time->refreshNs / 2),
               "shown after the image before, a refresh on");
         last = time->shownNs;
     }
-    CHECK(shown > 0, "an image shown");
 }
 
 // A program that presents once and then stops: the time is answered
@@ -4925,13 +4936,15 @@ static void CheckIdle(mrhiDevice* device, mrhiSurfaceId surface)
     timings = (Timings){0};
     PresentTimed(device, surface, 0, &timings);
     uint64_t submitted = timings.submittedNs[0];
-    while (timings.answered == 0 && HostNs() - submitted < UINT64_C(3000000000))
+    bool waited = true;
+    while (waited && timings.answered == 0 && HostNs() - submitted < UINT64_C(3000000000))
     {
-        mrhiResult waited = mrhiDevice_WaitNotification(device, UINT64_C(10000000));
-        CHECK(waited == mrhi_success || waited == mrhi_timeout, "waited");
+        mrhiResult result = mrhiDevice_WaitNotification(device, UINT64_C(10000000));
+        waited = result == mrhi_success || result == mrhi_timeout;
+        CHECK(waited, "waited");
         TakeTimings(device, &timings);
     }
-    CHECK(timings.answered == 1 && HostNs() - submitted < UINT64_C(2500000000),
+    CHECK(timings.answered == 1 && timings.answeredNs[0] - submitted < BOUND_NS + BOUND_ROOM_NS,
           "an idle present answered within the bound");
     CHECK(s_runs || timings.times[0].outcome == mrhi_presentUnknown,
           "unknown where the display never reports it");
@@ -5001,12 +5014,12 @@ static void CheckUngranted(mrhiInstance* instance, mrhiAdapterId adapter, mrhiSu
 }
 
 // Presents frames asking when each image reaches the screen, on a device
-// granted present_timing, and as many more as it takes for every answer
-// to come, since a display reports late: each request is answered once,
-// after its frame, and taking its time frees it. Where the driver runs
-// work, the times are checked against the host's clock. A present left
-// alone is answered within the bound. Left out on an adapter without
-// the feature.
+// granted present_timing, and more, untimed, until every answer comes,
+// since a display reports late: each request is answered once, after its
+// frame, within the bound, and taking its time frees it. Where the
+// driver runs work, the times are checked against the host's clock. A
+// present left alone is answered within the bound. Left out on an
+// adapter without the feature.
 static void CheckPresentTiming(mrhiInstance* instance, mrhiAdapterId adapter, mrhiSurfaceId surface)
 {
     mrhiFeatures features;
@@ -5023,13 +5036,21 @@ static void CheckPresentTiming(mrhiInstance* instance, mrhiAdapterId adapter, mr
     mrhiDevice* device = OpenPresenting(instance, adapter, surface, true, false);
     static Timings timings;
     timings = (Timings){0};
-    for (uint32_t frame = 0; frame < TIMED_FRAMES || (timings.answered < TIMED_FRAMES &&
-                                                      frame < TIMED_FRAMES + LATE_FRAMES);
-         ++frame)
+    uint32_t frame = 0;
+    while (frame < TIMED_FRAMES ||
+           (timings.answered < TIMED_FRAMES &&
+            HostNs() - timings.submittedNs[TIMED_FRAMES - 1] < ANSWER_WAIT_NS))
     {
         PresentTimed(device, surface, frame, &timings);
+        frame += frame < TIMED_FRAMES ? 1 : 0;
     }
     CHECK(timings.answered == TIMED_FRAMES, "every time answered");
+    for (uint32_t i = 0; i < TIMED_FRAMES; ++i)
+    {
+        CHECK(timings.answers[i] == 0 ||
+                  timings.answeredNs[i] - timings.submittedNs[i] < BOUND_NS + BOUND_ROOM_NS,
+              "each time answered within the bound");
+    }
     if (s_runs)
     {
         CheckShownTimes(&timings);
