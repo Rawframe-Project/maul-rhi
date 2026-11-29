@@ -389,10 +389,11 @@ extern "C"
 
     /// Asks when a surface image of the open frame reaches the screen. The
     /// answer comes once, as a mrhi_devicePresentTimed record after the frame's
-    /// mrhi_deviceFrameDone, often a few frames later, and
-    /// mrhiRequest_TakePresentTime reads it. A request of a frame dropped, or
-    /// refused at its submission, is never answered. Needs the present_timing
-    /// feature.
+    /// mrhi_deviceFrameDone, often a few frames later and at most a second
+    /// after it, unknown when the display has not reported the image by then,
+    /// whether the program presents again or not; mrhiRequest_TakePresentTime
+    /// reads it. A request of a frame dropped, or refused at its submission, is
+    /// never answered. Needs the present_timing feature.
     ///
     /// @param device      The device.
     /// @param resource    The surface image.

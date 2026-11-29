@@ -14,6 +14,43 @@
 #include <stdalign.h>
 #include <string.h>
 
+#if defined(__APPLE__)
+#include <mach/mach_time.h>
+#elif defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
+// How long after its frame finished a report is given up on, in
+// nanoseconds.
+#define TEST_GIVE_UP_NS UINT64_C(1000000000)
+
+// The host's monotonic clock in nanoseconds, the one present times are
+// in.
+static uint64_t HostNs(void)
+{
+#if defined(__APPLE__)
+    mach_timebase_info_data_t timebase;
+    (void)mach_timebase_info(&timebase);
+    return mach_absolute_time() * timebase.numer / timebase.denom;
+#elif defined(_WIN32)
+    LARGE_INTEGER count;
+    LARGE_INTEGER frequency;
+    (void)QueryPerformanceCounter(&count);
+    (void)QueryPerformanceFrequency(&frequency);
+    uint64_t ticks = (uint64_t)count.QuadPart;
+    uint64_t perSecond = (uint64_t)frequency.QuadPart;
+    return ticks / perSecond * UINT64_C(1000000000) +
+           ticks % perSecond * UINT64_C(1000000000) / perSecond;
+#else
+    struct timespec now;
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+#endif
+}
+
 mrhiResult mrhiTestMakeSurface(TestSurfaces* surfaces, const mrhiChain* source, uint64_t* handleOut)
 {
     if (source->type != mrhi_structSurfaceSourceTest)
@@ -280,6 +317,7 @@ void mrhiTestFinished(TestDisplay* display, uint64_t tag, bool failed)
         if (timed->tag == tag)
         {
             timed->finished = true;
+            timed->finishedNs = HostNs();
             timed->wait = display->delay;
         }
         ++i;
@@ -299,16 +337,18 @@ size_t mrhiTestReport(TestDisplay* display, mrhiDriverPresentTime* times, size_t
 {
     size_t moved = 0;
     uint32_t i = 0;
+    uint64_t now = HostNs();
     while (i < display->count && moved < capacity)
     {
         const TestTimed* timed = &display->timed[i];
-        if (!timed->finished || timed->wait > 0)
+        bool given = timed->finished && now - timed->finishedNs >= TEST_GIVE_UP_NS;
+        if (!timed->finished || (timed->wait > 0 && !given))
         {
             ++i;
             continue;
         }
         mrhiPresentTime time = {.outcome = mrhi_presentUnknown};
-        if (display->time != nullptr && !timed->ended)
+        if (display->time != nullptr && !timed->ended && timed->wait == 0)
         {
             time = *display->time;
         }

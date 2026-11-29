@@ -50,14 +50,16 @@ void mrhiTestSurfaceCaps(const TestSurfaces* surfaces, uint64_t surface, uint64_
 
 // A timed surface image the display will report: its frame's tag, its
 // slot in that frame plus one, its swapchain, whether its frame has
-// finished and the frames still to be submitted before the report, and
-// whether its swapchain ended first, which loses the report.
+// finished, when, in the host's nanoseconds, and the frames still to be
+// submitted before the report, and whether its swapchain ended first,
+// which loses the report.
 typedef struct TestTimed
 {
     uint64_t tag;
     uint32_t resource;
     uint64_t swapchain;
     bool finished;
+    uint64_t finishedNs;
     uint32_t wait;
     bool ended;
 } TestTimed;
@@ -95,7 +97,9 @@ void mrhiTestFinished(TestDisplay* display, uint64_t tag, bool failed);
 void mrhiTestEndDisplay(TestDisplay* display, uint64_t swapchain);
 
 // Moves up to capacity reports due into times and returns how many it
-// moved.
+// moved. A report still waiting a second after its frame finished, the
+// bound drivers.md sets, is given up on as unknown, as a native driver's
+// is when the display never reports it.
 size_t mrhiTestReport(TestDisplay* display, mrhiDriverPresentTime* times, size_t capacity);
 
 // A test pipeline cache: a magic, then the pipelines made by the devices

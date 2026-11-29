@@ -56,13 +56,13 @@ The same answer holds for the rest of the frame. The image begins undefined, so 
 
 On a device granted `presentTiming`, a frame asks when one of its surface images reaches the screen with `mrhiResource_RequestPresentTime`, once per image, before it compiles. The answer comes once, as a `mrhi_devicePresentTimed` record after the frame's `mrhi_deviceFrameDone`. A display reports late, often a few frames after the image was shown, so the program keeps presenting and takes the records as they come. `mrhiRequest_TakePresentTime` then reads an `mrhiPresentTime`:
 
-- `outcome`: `mrhi_presentShown`; `mrhi_presentSkipped` when a later image replaced it before it was shown; or `mrhi_presentUnknown` when the platform kept no report of it, or its surface was configured again or ended first. An image not shown is an outcome, not an error.
+- `outcome`: `mrhi_presentShown`; `mrhi_presentSkipped` when a later image replaced it before it was shown; or `mrhi_presentUnknown` when the platform kept no report of it, or its surface was configured again or ended first. A time the display has not reported a second after its frame finished is answered unknown, so a program that stops presenting still gets every answer. An image not shown is an outcome, not an error.
 - `shownNs`: when the image began to reach the screen, in nanoseconds of the host's monotonic clock: `QueryPerformanceCounter` on Windows, `CLOCK_MONOTONIC` on Linux and Android, `mach_absolute_time` on Apple systems. A program lines presentation up with audio and input in the same clock. It is 0 unless the image was shown.
 - `refreshNs`: the display's refresh period then, or 0 where it varies or is not known.
 
 A frame that fails answers its times with its error, and a lost device with `mrhi_errorDeviceLost`; taking one frees it either way. A request of a frame dropped, or refused at its submission, is never answered. Times requested and not yet taken count against the `presentTimings` budget, 16 by default, and each holds room for its answer in the device's queue. `mrhiDevice_WaitNotification` cannot wait for a display's report: while only present times are owed, it answers `mrhi_timeout` at once.
 
-No driver grants the feature yet: D3D12, Vulkan and Metal follow. No adapter grants it in a build for the web, whatever its driver, since the browser paces presentation and reports nothing: there a request is refused as `mrhi_errorUnsupported` and no time is there to take, as on any adapter without the feature, and the library carries only those refusals.
+D3D12 grants the feature on an adapter that drives a display, where a time comes a frame or two after the image was shown, and `refreshNs` is 0 on a display of variable refresh. Vulkan and Metal follow. No adapter grants it in a build for the web, whatever its driver, since the browser paces presentation and reports nothing: there a request is refused as `mrhi_errorUnsupported` and no time is there to take, as on any adapter without the feature, and the library carries only those refusals.
 
 ## Maul Window
 

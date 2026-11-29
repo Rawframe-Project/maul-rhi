@@ -4909,6 +4909,28 @@ static void CheckShownTimes(const Timings* timings)
     CHECK(shown > 0, "an image shown");
 }
 
+// A program that presents once and then stops: the time is answered
+// within the second the contract bounds an answer by, with room for a
+// slow host; on the test driver, whose display reports only as frames
+// follow, as unknown.
+static void CheckIdle(mrhiDevice* device, mrhiSurfaceId surface)
+{
+    static Timings timings;
+    timings = (Timings){0};
+    PresentTimed(device, surface, 0, &timings);
+    uint64_t submitted = timings.submittedNs[0];
+    while (timings.answered == 0 && HostNs() - submitted < UINT64_C(3000000000))
+    {
+        mrhiResult waited = mrhiDevice_WaitNotification(device, UINT64_C(10000000));
+        CHECK(waited == mrhi_success || waited == mrhi_timeout, "waited");
+        TakeTimings(device, &timings);
+    }
+    CHECK(timings.answered == 1 && HostNs() - submitted < UINT64_C(2500000000),
+          "an idle present answered within the bound");
+    CHECK(s_runs || timings.times[0].outcome == mrhi_presentUnknown,
+          "unknown where the display never reports it");
+}
+
 // Opens a device on an adapter and configures the surface for it: the
 // device, or NULL.
 static mrhiDevice* OpenPresenting(mrhiInstance* instance, mrhiAdapterId adapter,
@@ -4975,8 +4997,9 @@ static void CheckUngranted(mrhiInstance* instance, mrhiAdapterId adapter, mrhiSu
 // granted present_timing, and as many more as it takes for every answer
 // to come, since a display reports late: each request is answered once,
 // after its frame, and taking its time frees it. Where the driver runs
-// work, the times are checked against the host's clock. Left out on an
-// adapter without the feature.
+// work, the times are checked against the host's clock. A present left
+// alone is answered within the bound. Left out on an adapter without
+// the feature.
 static void CheckPresentTiming(mrhiInstance* instance, mrhiAdapterId adapter, mrhiSurfaceId surface)
 {
     mrhiFeatures features;
@@ -5004,6 +5027,7 @@ static void CheckPresentTiming(mrhiInstance* instance, mrhiAdapterId adapter, mr
     {
         CheckShownTimes(&timings);
     }
+    CheckIdle(device, surface);
     CHECK(mrhiSurface_Unconfigure(device, surface) == mrhi_success, "unconfigured");
     mrhiDestroyDevice(device);
 }
