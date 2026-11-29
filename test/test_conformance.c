@@ -100,6 +100,10 @@ static void ResizeCanvas(int width)
 #include <pthread.h>
 #include <unistd.h>
 #endif
+// The deallocation of a shared texture's mach ports.
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 
 // A label from a string literal, for a def's label and labelLength.
 #define LABEL(def, text) ((def).label = (text), (def).labelLength = sizeof(text) - 1)
@@ -4464,8 +4468,9 @@ static void SharedTurn(mrhiDevice* device, mrhiTextureId texture, const uint8_t*
 }
 
 // Closes the program's handles of a description once it is imported:
-// NT handles on Windows, Vulkan's file descriptors elsewhere. The test
-// driver's are no platform's.
+// NT handles on Windows, Vulkan's file descriptors elsewhere, and Metal's
+// mach ports' send rights on Apple systems. The test driver's are no
+// platform's.
 static void CloseShared(const mrhiSharedTexture* shared)
 {
 #ifdef _WIN32
@@ -4480,6 +4485,13 @@ static void CloseShared(const mrhiSharedTexture* shared)
         (void)close((int)shared->memory);
         (void)close((int)shared->timeline);
     }
+#ifdef __APPLE__
+    if (shared->driver == mrhi_driverMetal)
+    {
+        (void)mach_port_deallocate(mach_task_self(), (mach_port_t)shared->memory);
+        (void)mach_port_deallocate(mach_task_self(), (mach_port_t)shared->timeline);
+    }
+#endif
 #else
     (void)shared;
 #endif

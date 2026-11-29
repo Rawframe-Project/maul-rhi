@@ -190,7 +190,7 @@ if(MAUL_RHI_METAL_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_metal.m src/metal_device.m src/metal_names.m
                                    src/metal_copy.m src/metal_encode.m src/metal_frame.m
                                    src/metal_graphics.m src/metal_lanes.m src/metal_pipeline.m
-                                   src/metal_resource.m src/metal_surface.m)
+                                   src/metal_resource.m src/metal_shared.m src/metal_surface.m)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_METAL_DRIVER)
     # The family's C23 for Objective-C, with manual retain and release so
     # that Metal objects sit in plain C structs.
@@ -202,7 +202,8 @@ if(MAUL_RHI_METAL_DRIVER)
     target_compile_options(maul-rhi PRIVATE
         $<$<COMPILE_LANGUAGE:OBJC>:-fno-objc-arc -Wmissing-prototypes>)
     target_link_libraries(maul-rhi PRIVATE "-framework CoreGraphics" "-framework Foundation"
-                                           "-framework Metal" "-framework QuartzCore")
+                                           "-framework IOSurface" "-framework Metal"
+                                           "-framework QuartzCore")
 endif()
 if(MAUL_RHI_D3D12_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_d3d12.c src/d3d12_api.c src/d3d12_device.c

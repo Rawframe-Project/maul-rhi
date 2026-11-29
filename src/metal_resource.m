@@ -57,7 +57,7 @@ static bool IsMemoryless(id<MTLDevice> device, const mrhiTextureDef* def)
     return (def->usage & mrhi_textureTransient) != 0 && [device supportsFamily:MTLGPUFamilyApple1];
 }
 
-static MTLTextureUsage UsageOf(const mrhiTextureDef* def)
+MTLTextureUsage mrhiMetalTextureUsage(const mrhiTextureDef* def)
 {
     MTLTextureUsage usage = MTLTextureUsageUnknown;
     usage |= (def->usage & mrhi_textureSampled) != 0 ? MTLTextureUsageShaderRead : 0;
@@ -97,7 +97,7 @@ static MTLTextureDescriptor* Describe(const mrhiTextureDef* def)
     descriptor.arrayLength = volume ? 1 : cube ? def->depthOrLayers / 6 : def->depthOrLayers;
     descriptor.mipmapLevelCount = def->mipLevels;
     descriptor.sampleCount = def->sampleCount;
-    descriptor.usage = UsageOf(def);
+    descriptor.usage = mrhiMetalTextureUsage(def);
     descriptor.storageMode = MTLStorageModePrivate;
     return descriptor;
 }
