@@ -177,7 +177,7 @@ if(MAUL_RHI_VULKAN_DRIVER)
                                    src/vulkan_memory.c src/vulkan_object.c src/vulkan_pass.c src/vulkan_pipeline.c
                                    src/vulkan_query.c src/vulkan_recipe.c src/vulkan_record.c
                                    src/vulkan_resource.c src/vulkan_shared.c
-                                   src/vulkan_surface.c src/vulkan_swapchain.c)
+                                   src/vulkan_surface.c src/vulkan_swapchain.c src/vulkan_timing.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_VULKAN_DRIVER)
     if(MAUL_RHI_VULKAN_SPLIT_LANES)
         target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_VULKAN_SPLIT_LANES)
@@ -189,6 +189,9 @@ if(MAUL_RHI_VULKAN_DRIVER)
     # which strict C hides.
     if(NOT WIN32)
         set_source_files_properties(src/vulkan_shared.c PROPERTIES COMPILE_DEFINITIONS
+                                                                   _POSIX_C_SOURCE=200809L)
+        # Present times' host clock, CLOCK_MONOTONIC: POSIX too.
+        set_source_files_properties(src/vulkan_timing.c PROPERTIES COMPILE_DEFINITIONS
                                                                    _POSIX_C_SOURCE=200809L)
     endif()
 endif()
