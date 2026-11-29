@@ -8,8 +8,9 @@
 // native pass, after which the library records into a list of its own; new
 // textures filled with ones through the device's queue before their first
 // frame reading as zeros in it, whichever clear D3D12 takes; indirect
-// dispatches past the workgroup limit doing nothing, as in WebGPU; the device's
-// native objects, and the refusals. Under the
+// dispatches past the workgroup limit doing nothing, as in WebGPU; a native
+// pass finding a shared texture it samples first in its access's states; the
+// device's native objects, and the refusals. Under the
 // debug layer, whose errors fail the suite. Skipped where there is no
 // D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
 
@@ -198,6 +199,101 @@ static void CheckFrame(mrhiDevice* device, mrhiTextureId texture, ID3D12Graphics
         copied = taken[i] == 0 && taken[i + 1] == 255 && taken[i + 2] == 0 && taken[i + 3] == 255;
     }
     CHECK(copied, "the program's texels, after the upload and before the readback");
+}
+
+// Submits the open frame and waits for it, taking in its answers.
+static void Finish(mrhiDevice* device)
+{
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success &&
+              mrhiRequest_WaitFrame(device, token, UINT64_C(10000000000)) == mrhi_success,
+          "finished");
+    mrhiDeviceNotification record;
+    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+    {
+    }
+}
+
+// A native pass whose first use of a shared texture in a frame samples
+// it: the plan puts no barrier before it, as the texture rests in the
+// state it samples in, yet the program's list, which moves it to a copy
+// source and back, finds it in the shader resource states its access
+// names, out of the common state D3D12 shares it in.
+static void CheckSharedNative(mrhiDevice* device, ID3D12Device* native)
+{
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = SIZE;
+    def.height = SIZE;
+    def.usage = mrhi_textureSampled | mrhi_textureCopyDestination | mrhi_textureShared;
+    mrhiTextureId texture = {0};
+    void* resource = nullptr;
+    CHECK(mrhiCreateTexture(device, &def, &texture) == mrhi_success &&
+              mrhiTexture_GetD3d12Texture(device, texture, &resource) == mrhi_success,
+          "a shared texture");
+    ID3D12CommandAllocator* allocator = nullptr;
+    ID3D12GraphicsCommandList* list = nullptr;
+    bool made =
+        SUCCEEDED(ID3D12Device_CreateCommandAllocator(native, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                      &IID_ID3D12CommandAllocator,
+                                                      (void**)&allocator)) &&
+        SUCCEEDED(ID3D12Device_CreateCommandList(native, 0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                 allocator, nullptr, &IID_ID3D12GraphicsCommandList,
+                                                 (void**)&list));
+    const D3D12_RESOURCE_STATES read =
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    D3D12_RESOURCE_BARRIER moves[2] = {
+        {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+         .Transition = {.pResource = resource,
+                        .Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                        .StateBefore = read,
+                        .StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE}},
+        {.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+         .Transition = {.pResource = resource,
+                        .Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                        .StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE,
+                        .StateAfter = read}},
+    };
+    if (made)
+    {
+        ID3D12GraphicsCommandList_ResourceBarrier(list, 2, moves);
+        made = SUCCEEDED(ID3D12GraphicsCommandList_Close(list));
+    }
+    CHECK(made && resource != nullptr, "the program's list");
+    // The first frame clears the new texture; the second samples it first.
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId imported = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiImportTexture(device, texture, &imported) == mrhi_success,
+          "cleared");
+    Finish(device);
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiImportTexture(device, texture, &imported) == mrhi_success,
+          "imported again");
+    mrhiAccess sampled = Whole(imported, mrhi_accessSampled);
+    mrhiPassDef pass = mrhiDefaultPassDef();
+    pass.native = true;
+    pass.neverCull = true;
+    pass.accesses = &sampled;
+    pass.accessCount = 1;
+    mrhiPassId sampling = {0};
+    CHECK(mrhiAddPass(device, &pass, &sampling) == mrhi_success &&
+              mrhiDevice_CompileFrame(device) == mrhi_success,
+          "a native pass sampling it first");
+    CHECK(made && mrhiPass_Begin(device, sampling) == mrhi_success &&
+              mrhiPass_SetD3d12Commands(device, sampling, list) == mrhi_success &&
+              mrhiPass_End(device, sampling) == mrhi_success,
+          "the program's list, from the sampled states");
+    Finish(device);
+    if (list != nullptr)
+    {
+        ID3D12GraphicsCommandList_Release(list);
+    }
+    if (allocator != nullptr)
+    {
+        ID3D12CommandAllocator_Release(allocator);
+    }
+    CHECK(mrhiDestroyTexture(device, texture) == mrhi_success, "the shared texture ended");
 }
 
 // Fills every subresource of a new texture with ones bytes through the
@@ -455,6 +551,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     deviceDef.features.textureCompressionBc = granted.textureCompressionBc;
     deviceDef.features.textureCompressionEtc2 = granted.textureCompressionEtc2;
     deviceDef.features.textureCompressionAstc = granted.textureCompressionAstc;
+    deviceDef.features.sharedTextures = granted.sharedTextures;
     mrhiDevice* device = nullptr;
     mrhiRequestId opened = {0};
     mrhiInstanceNotification record;
@@ -493,6 +590,10 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     if (made)
     {
         CheckFrame(device, texture, recorded.list);
+    }
+    if (native != nullptr && granted.sharedTextures)
+    {
+        CheckSharedNative(device, (ID3D12Device*)native);
     }
     CheckRoots(device);
     CheckGuardedDispatch(device);
