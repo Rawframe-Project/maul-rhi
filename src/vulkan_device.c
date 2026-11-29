@@ -14,7 +14,6 @@
 
 #include "allocator.h"
 #include "command.h"
-#include "driver_untimed.h"
 #include "invariant.h"
 #include "vulkan_adapter.h"
 #include "vulkan_frame.h"
@@ -27,6 +26,7 @@
 #include "vulkan_resource.h"
 #include "vulkan_shared.h"
 #include "vulkan_swapchain.h"
+#include "vulkan_timing.h"
 
 #include "maul-rhi/vulkan.h"
 
@@ -73,6 +73,8 @@ typedef struct VulkanDevice
     mrhiVulkanSwapchains swapchains;
     // Its sharing, read when it is granted shared_textures.
     mrhiVulkanShares shares;
+    // Its timed presents, none unless it is granted present_timing.
+    mrhiVulkanTiming timing;
 } VulkanDevice;
 
 static mrhiResult StatusOf(VkResult result)
@@ -319,12 +321,20 @@ static mrhiResult ConfigureSurface(void* self, uint64_t surface, const mrhiSurfa
     static_assert(sizeof(VkSurfaceKHR) == sizeof(uint64_t), "a handle holds a surface");
     VkSurfaceKHR handle;
     memcpy((void*)&handle, &surface, sizeof(surface));
-    return mrhiVulkanConfigure(&device->swapchains, handle, config, oldSwapchain, swapchainOut);
+    mrhiResult status =
+        mrhiVulkanConfigure(&device->swapchains, handle, config, oldSwapchain, swapchainOut);
+    // The old swapchain's presents are never reported once it retires.
+    if (oldSwapchain != 0 && *swapchainOut != oldSwapchain)
+    {
+        mrhiVulkanEndTiming(&device->timing, oldSwapchain);
+    }
+    return status;
 }
 
 static void UnconfigureSurface(void* self, uint64_t swapchain)
 {
     VulkanDevice* device = self;
+    mrhiVulkanEndTiming(&device->timing, swapchain);
     mrhiVulkanUnconfigure(&device->swapchains, swapchain);
 }
 
@@ -398,7 +408,21 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
                               mrhiDiagnosticCode* budgetOut)
 {
     VulkanDevice* device = self;
-    return mrhiVulkanSubmit(&device->frames, frame, tag, budgetOut);
+    mrhiResult status = mrhiVulkanSubmit(&device->frames, frame, tag, budgetOut);
+    if (status == mrhi_success)
+    {
+        mrhiVulkanKeepTimed(&device->timing, frame, tag, device->frames.submitted);
+    }
+    return status;
+}
+
+static size_t PresentTimes(void* self, mrhiDriverPresentTime* times, size_t capacity)
+{
+    VulkanDevice* device = self;
+    // A lost device's times are the core's to answer.
+    return device->frames.lost
+               ? 0
+               : mrhiVulkanAnswerTimed(&device->timing, device->frames.finished, times, capacity);
 }
 
 MRHI_NODISCARD static bool WaitFrame(void* self, uint64_t tag, uint64_t timeoutNs)
@@ -521,7 +545,8 @@ static VkResult Open(VulkanDevice* device, const mrhiDeviceDef* def)
         return result;
     }
     bool shares = def->features.sharedTextures;
-    if (!mrhiLoadVulkanDevice(device->vulkan, device->device, swapchain, &device->api) ||
+    bool timing = def->features.presentTiming;
+    if (!mrhiLoadVulkanDevice(device->vulkan, device->device, swapchain, timing, &device->api) ||
         (shares &&
          !mrhiVulkanLoadSharing(device->vulkan, device->physical, device->device, &device->shares)))
     {
@@ -638,6 +663,8 @@ static void PlaceSwapchains(VulkanDevice* device, const mrhiVulkanLayout* at, ui
         .presentWaits = (VkSemaphore*)(block + at->presentWaits),
         .presentResults = (VkResult*)(block + at->presentResults),
         .presentSlots = (uint32_t*)(block + at->presentSlots),
+        .presentIds = (uint64_t*)(block + at->presentIds),
+        .presentTimings = (VkPresentTimingInfoEXT*)(block + at->presentTimings),
     };
 }
 
@@ -776,6 +803,12 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
     }
     PlaceTables(device, &at, &def->budgets, &properties);
     PlaceSwapchains(device, &at, def->budgets.surfaces);
+    // A swapchain's queue holds reports of presents given up on until
+    // they come, beside those owed.
+    uint32_t timed = def->features.presentTiming ? def->budgets.presentTimings : 0;
+    device->swapchains.timingQueue = timed * 2;
+    mrhiVulkanLayTiming(&device->timing, (mrhiVulkanTimed*)((unsigned char*)device + at.timed),
+                        timed, &device->swapchains);
     PlaceFrames(device, &at, def);
     // A device without bindless sampling has no heap layout.
     bool sampling = def->features.bindlessSampling;

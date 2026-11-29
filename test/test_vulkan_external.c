@@ -988,7 +988,7 @@ static void CheckDeviceAdoption(mrhiInstance* instance, mrhiAdapterId adapter)
               family == created->pQueueCreateInfos[0].queueFamilyIndex && index == 0,
           "the queue the session binds");
     CheckRuns(device);
-    CHECK(mrhiLoadVulkanDevice(&s_made, made, false, &s_device), "the device's functions");
+    CHECK(mrhiLoadVulkanDevice(&s_made, made, false, false, &s_device), "the device's functions");
     CheckNativePass(device, made, s_instance, (VkPhysicalDevice)physical, family);
     CheckImageAdoption(device, made, (VkPhysicalDevice)physical, family,
                        def.features.bindlessSampling);
