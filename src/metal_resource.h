@@ -30,9 +30,20 @@ mrhiResult mrhiMetalCreateView(uint64_t texture, const mrhiViewDef* def, uint64_
 mrhiResult mrhiMetalCreateSampler(id<MTLDevice> device, const mrhiSamplerDef* def,
                                   uint64_t* handleOut);
 // An occlusion query set is a buffer of 8 bytes per query, which render
-// passes take as their visibility results.
+// passes take as their visibility results; a timestamp query set is a
+// counter sample buffer of the timestamp counter set, a sample per
+// query. Metal makes at most MRHI_METAL_SAMPLE_BUFFERS of those on a
+// device; past them the maker answers mrhi_errorCapacity.
+#define MRHI_METAL_SAMPLE_BUFFERS 32
 mrhiResult mrhiMetalCreateQuerySet(id<MTLDevice> device, const mrhiQuerySetDef* def,
                                    uint64_t* handleOut);
+
+// Whether a query set's handle holds a timestamp set's counter sample
+// buffer.
+MRHI_NODISCARD bool mrhiMetalIsTimestamps(uint64_t set);
+
+// The device's timestamp counter set, or nil for a device without one.
+id<MTLCounterSet> mrhiMetalTimestampCounters(id<MTLDevice> device);
 
 // The Metal usage a texture's def asks for.
 MTLTextureUsage mrhiMetalTextureUsage(const mrhiTextureDef* def);

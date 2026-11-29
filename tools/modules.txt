@@ -63,14 +63,15 @@ d3d12_slots: invariant
 d3d12_view: d3d12_names d3d12_resource d3d12_slots driver invariant
 d3d12_names: capabilities_core d3d12_api driver invariant
 d3d12_api:
-driver_metal: allocator driver format_caps invariant metal_device metal_frame metal_shared metal_surface
+driver_metal: allocator driver format_caps invariant metal_device metal_frame metal_resource metal_shared metal_surface
 metal_device: allocator driver driver_untimed invariant metal_frame metal_lanes metal_native metal_pipeline metal_resource metal_shared metal_surface
 metal_shared: driver invariant metal_names metal_resource
 metal_surface: allocator driver invariant metal_names
-metal_frame: invariant metal_encode metal_lanes metal_pipeline metal_resource metal_shared metal_state metal_surface
+metal_frame: invariant metal_encode metal_guard metal_lanes metal_pipeline metal_resource metal_shared metal_state metal_surface
 metal_lanes: driver invariant
-metal_encode: capabilities_core invariant metal_copy metal_names metal_resource metal_state
+metal_encode: capabilities_core invariant metal_copy metal_guard metal_names metal_resource metal_state
 metal_copy: capabilities_core invariant metal_resource metal_state
+metal_guard: invariant metal_state
 metal_state: driver metal_pipeline
 metal_pipeline: allocator container driver invariant metal_graphics metal_names reflection
 metal_graphics: capabilities_core invariant metal_names

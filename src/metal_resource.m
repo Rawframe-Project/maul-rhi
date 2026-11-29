@@ -189,12 +189,54 @@ mrhiResult mrhiMetalCreateSampler(id<MTLDevice> device, const mrhiSamplerDef* de
     return mrhi_success;
 }
 
+id<MTLCounterSet> mrhiMetalTimestampCounters(id<MTLDevice> device)
+{
+    for (id<MTLCounterSet> set in device.counterSets)
+    {
+        if ([set.name isEqualToString:MTLCommonCounterSetTimestamp])
+        {
+            return set;
+        }
+    }
+    return nil;
+}
+
+bool mrhiMetalIsTimestamps(uint64_t set)
+{
+    return [mrhiMetalObject(set) conformsToProtocol:@protocol(MTLCounterSampleBuffer)];
+}
+
+// A timestamp set: a sample per query, one for a set of none, since
+// Metal takes no empty sample buffer.
+static mrhiResult CreateTimestamps(id<MTLDevice> device, const mrhiQuerySetDef* def,
+                                   uint64_t* handleOut)
+{
+    MRHI_ASSERT(def->count <= MRHI_MAX_QUERY_SET_QUERIES);
+    MTLCounterSampleBufferDescriptor* describe =
+        [[MTLCounterSampleBufferDescriptor new] autorelease];
+    describe.counterSet = mrhiMetalTimestampCounters(device);
+    describe.sampleCount = def->count > 0 ? def->count : 1;
+    describe.storageMode = MTLStorageModeShared;
+    if (def->labelLength > 0)
+    {
+        describe.label = mrhiMetalLabel(def->label, def->labelLength);
+    }
+    id<MTLCounterSampleBuffer> samples = [device newCounterSampleBufferWithDescriptor:describe
+                                                                                error:nil];
+    *handleOut = HandleOf(samples);
+    return samples != nil ? mrhi_success : mrhi_errorCapacity;
+}
+
 mrhiResult mrhiMetalCreateQuerySet(id<MTLDevice> device, const mrhiQuerySetDef* def,
                                    uint64_t* handleOut)
 {
-    MRHI_ASSERT(def->kind == mrhi_queryOcclusion);
+    MRHI_ASSERT(def->kind == mrhi_queryOcclusion || def->kind == mrhi_queryTimestamp);
     @autoreleasepool
     {
+        if (def->kind == mrhi_queryTimestamp)
+        {
+            return CreateTimestamps(device, def, handleOut);
+        }
         id<MTLBuffer> results = [device newBufferWithLength:(NSUInteger)def->count * 8
                                                     options:MTLResourceStorageModePrivate];
         *handleOut = HandleOf(results);

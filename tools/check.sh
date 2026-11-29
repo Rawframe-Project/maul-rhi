@@ -12,7 +12,11 @@
 #                            changed), and the linux-clang-20-asan preset's
 #                            tests without the integration label (the test
 #                            driver, no GPU). Under two minutes; run it
-#                            before every push.
+#                            before every push. When the Metal driver or
+#                            the conformance suite changed, it also runs
+#                            the conformance suite and the Metal suites on
+#                            a Mac through the workspace's tools/mac.sh
+#                            (mac_gate below).
 #   tools/check.sh pr        what the pull request check runs on Linux:
 #                            every check, clang-tidy, the linux-clang-20-asan
 #                            and linux-gcc-14 presets with their integration
@@ -133,6 +137,45 @@ tidy() { # files
     done
 }
 
+# The Metal driver's proof: CI's macOS runner has a paravirtual device
+# without the features the Metal driver grants on real Macs (timestamps
+# among them), so a change to the driver or to the conformance suite
+# runs the conformance suite and the Metal suites on a Mac, through the
+# workspace's tools/mac.sh, under Metal's API and shader validation. A
+# Mac that cannot be reached, is asleep or is on battery (mac.sh exits
+# 255 or 75), or a checkout outside the workspace, does not stop the
+# push: the check says the run is owed, and the pull request must say so.
+mac_gate() { # changed files
+    # A here-string, not a pipe: grep -q stopping early would fail the
+    # pipe under pipefail.
+    if ! grep -qE '^src/(metal_|driver_metal)|^test/test_(conformance\.c|metal_)|^conformance/' \
+        <<<"$(printf '%s\n' "$@")"; then
+        return 0
+    fi
+    step "the conformance suite and the Metal suites on the Mac"
+    local mac=$root/../../tools/mac.sh
+    if [ ! -x "$mac" ]; then
+        echo "no tools/mac.sh in a workspace above the checkout: the Mac run is owed; say so in the pull request"
+        return 0
+    fi
+    local status=0
+    "$mac" sh -c 'cmake --preset macos-clang-debug -DMAUL_RHI_SEAM=OFF >/dev/null &&
+        cmake --build --preset macos-clang-debug >/dev/null &&
+        perl -e "alarm 1800; exec @ARGV" ctest --preset macos-clang-debug \
+            -L "^(conformance|metal_native|metal_queues)\$"' || status=$?
+    case $status in
+    0) ;;
+    255 | 75)
+        echo "the Mac did not run it (tools/mac.sh exited $status: unreachable, asleep or on battery)"
+        echo "the push goes on; the Mac run is owed, and the pull request must say so"
+        ;;
+    *)
+        echo "the Metal run failed (exit $status)"
+        return 1
+        ;;
+    esac
+}
+
 if [ "$tier" = changed ]; then
     base=$(git merge-base HEAD origin/main 2>/dev/null || echo HEAD)
     mapfile -t changed < <({
@@ -170,6 +213,7 @@ if [ "$tier" = changed ]; then
         exit 0
     fi
     preset linux-clang-20-asan -LE integration
+    mac_gate "${changed[@]}"
     exit 0
 fi
 

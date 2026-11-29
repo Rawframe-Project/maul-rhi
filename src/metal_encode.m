@@ -12,21 +12,26 @@
 // encoders of private resources, so the core's barriers need no
 // commands. A texture binding is a view of its texture unless it sees
 // the whole of it as it is.
+//
+// A pass's timestamps are its encoders' stage-boundary samples: the
+// start on the first of its encoders that does work, the end on its
+// last. An encoder that does no work writes no sample, so a blit
+// encoder carrying one fills 4 bytes of the zeros with zeros, and a
+// compute encoder carrying the end without work is followed by such a
+// blit encoder, which carries it instead.
 
 #include "metal_encode.h"
 
 #include "capabilities_core.h"
 #include "invariant.h"
 #include "metal_copy.h"
+#include "metal_guard.h"
 #include "metal_names.h"
 #include "metal_resource.h"
 
 #include "maul-rhi/encoder.h"
 
 #include <string.h>
-
-// The bytes an indirect dispatch's guarded counts take.
-#define GUARDED_BYTES 12
 
 // Where a pass's commands go.
 typedef enum Work
@@ -55,13 +60,42 @@ static id<MTLCommandEncoder> Current(const mrhiMetalEncoder* encoder)
     return encoder->compute != nil ? (id<MTLCommandEncoder>)encoder->compute : encoder->blit;
 }
 
-// Ends the open encoder, closing the debug groups the next one opens.
+// The least work a blit encoder can do, so that its samples are written.
+static void Fill(const mrhiMetalEncoder* encoder, id<MTLBlitCommandEncoder> blit)
+{
+    [blit fillBuffer:encoder->zeros range:NSMakeRange(0, 4) value:0];
+}
+
+// A blit encoder of the library's that writes the pass's end sample, and
+// its start while no encoder has, after a last encoder that did no work.
+static void StampAfter(mrhiMetalEncoder* encoder)
+{
+    MTLBlitPassDescriptor* descriptor = [MTLBlitPassDescriptor blitPassDescriptor];
+    MTLBlitPassSampleBufferAttachmentDescriptor* samples = descriptor.sampleBufferAttachments[0];
+    samples.sampleBuffer = encoder->stamps;
+    samples.startOfEncoderSampleIndex = encoder->begun ? MTLCounterDontSample : encoder->stampBegin;
+    samples.endOfEncoderSampleIndex = encoder->stampEnd;
+    id<MTLBlitCommandEncoder> blit =
+        [encoder->commands blitCommandEncoderWithDescriptor:descriptor];
+    Fill(encoder, blit);
+    [blit endEncoding];
+    encoder->begun = true;
+}
+
+// Ends the open encoder, closing the debug groups the next one opens,
+// and seeing that the samples it carries are written.
 static void EndEncoder(mrhiMetalEncoder* encoder)
 {
     id<MTLCommandEncoder> current = Current(encoder);
     if (current == nil)
     {
         return;
+    }
+    bool carries = encoder->carriesBegin || encoder->carriesEnd;
+    if (carries && !encoder->worked && encoder->blit != nil)
+    {
+        Fill(encoder, encoder->blit);
+        encoder->worked = true;
     }
     for (uint32_t i = 0; i < encoder->labelCount; ++i)
     {
@@ -71,6 +105,27 @@ static void EndEncoder(mrhiMetalEncoder* encoder)
     encoder->render = nil;
     encoder->compute = nil;
     encoder->blit = nil;
+    encoder->begun = encoder->begun || (encoder->carriesBegin && encoder->worked);
+    if (encoder->carriesEnd && !encoder->worked)
+    {
+        StampAfter(encoder);
+    }
+    encoder->carriesBegin = false;
+    encoder->carriesEnd = false;
+}
+
+// The samples the pass's next encoder carries: the start while no
+// encoder that did work has written it, and the end on the pass's last.
+static void NextSamples(mrhiMetalEncoder* encoder, NSUInteger* beginOut, NSUInteger* endOut)
+{
+    encoder->started += 1;
+    bool stamped = encoder->stamps != nil;
+    *beginOut = stamped && !encoder->begun ? encoder->stampBegin : MTLCounterDontSample;
+    *endOut =
+        stamped && encoder->started == encoder->starts ? encoder->stampEnd : MTLCounterDontSample;
+    encoder->carriesBegin = *beginOut != MTLCounterDontSample;
+    encoder->carriesEnd = *endOut != MTLCounterDontSample;
+    encoder->worked = false;
 }
 
 // Names a new encoder for its pass and opens the pass's debug groups.
@@ -89,13 +144,45 @@ static void Opened(const mrhiMetalEncoder* encoder, id<MTLCommandEncoder> opened
 
 static void StartBlit(mrhiMetalEncoder* encoder)
 {
-    encoder->blit = [encoder->commands blitCommandEncoder];
+    NSUInteger begin = 0;
+    NSUInteger end = 0;
+    NextSamples(encoder, &begin, &end);
+    if (!encoder->carriesBegin && !encoder->carriesEnd)
+    {
+        encoder->blit = [encoder->commands blitCommandEncoder];
+    }
+    else
+    {
+        MTLBlitPassDescriptor* descriptor = [MTLBlitPassDescriptor blitPassDescriptor];
+        MTLBlitPassSampleBufferAttachmentDescriptor* samples =
+            descriptor.sampleBufferAttachments[0];
+        samples.sampleBuffer = encoder->stamps;
+        samples.startOfEncoderSampleIndex = begin;
+        samples.endOfEncoderSampleIndex = end;
+        encoder->blit = [encoder->commands blitCommandEncoderWithDescriptor:descriptor];
+    }
     Opened(encoder, encoder->blit);
 }
 
 static void StartCompute(mrhiMetalEncoder* encoder)
 {
-    encoder->compute = [encoder->commands computeCommandEncoder];
+    NSUInteger begin = 0;
+    NSUInteger end = 0;
+    NextSamples(encoder, &begin, &end);
+    if (!encoder->carriesBegin && !encoder->carriesEnd)
+    {
+        encoder->compute = [encoder->commands computeCommandEncoder];
+    }
+    else
+    {
+        MTLComputePassDescriptor* descriptor = [MTLComputePassDescriptor computePassDescriptor];
+        MTLComputePassSampleBufferAttachmentDescriptor* samples =
+            descriptor.sampleBufferAttachments[0];
+        samples.sampleBuffer = encoder->stamps;
+        samples.startOfEncoderSampleIndex = begin;
+        samples.endOfEncoderSampleIndex = end;
+        encoder->compute = [encoder->commands computeCommandEncoderWithDescriptor:descriptor];
+    }
     Opened(encoder, encoder->compute);
     if (encoder->pipeline != nullptr)
     {
@@ -227,6 +314,22 @@ static void StartRender(mrhiMetalEncoder* encoder)
     if (pass->occlusionSet != 0)
     {
         descriptor.visibilityResultBuffer = mrhiMetalObject(pass->occlusionSet);
+    }
+    // A render pass does work, its loads and stores, even without draws:
+    // its start is the vertex stage's, its end the fragment stage's.
+    NSUInteger begin = 0;
+    NSUInteger end = 0;
+    NextSamples(encoder, &begin, &end);
+    encoder->worked = true;
+    if (encoder->carriesBegin || encoder->carriesEnd)
+    {
+        MTLRenderPassSampleBufferAttachmentDescriptor* samples =
+            descriptor.sampleBufferAttachments[0];
+        samples.sampleBuffer = encoder->stamps;
+        samples.startOfVertexSampleIndex = begin;
+        samples.endOfVertexSampleIndex = MTLCounterDontSample;
+        samples.startOfFragmentSampleIndex = MTLCounterDontSample;
+        samples.endOfFragmentSampleIndex = end;
     }
     encoder->render = [encoder->commands renderCommandEncoderWithDescriptor:descriptor];
     Opened(encoder, encoder->render);
@@ -556,140 +659,14 @@ static void Indirect(mrhiMetalEncoder* encoder, const mrhiCommand* command)
                           indirectBufferOffset:offset];
         break;
     default:
-        // The counts GuardPass copied, or zeros past the limit.
+        // The counts mrhiMetalGuardPass copied, or zeros past the limit.
         MRHI_ASSERT(command->type == mrhiCommandDispatchIndirect);
         [encoder->compute dispatchThreadgroupsWithIndirectBuffer:encoder->clamped
                                             indirectBufferOffset:(NSUInteger)encoder->clampedAt
                                            threadsPerThreadgroup:encoder->pipeline->workgroup];
-        encoder->clampedAt += GUARDED_BYTES;
+        encoder->clampedAt += MRHI_METAL_GUARDED_BYTES;
         break;
     }
-}
-
-// Whether a command is a counted multi-draw, and its records' bytes.
-static bool IsCounted(const mrhiCommand* command)
-{
-    return command->type == mrhiCommandDrawIndirectCount ||
-           command->type == mrhiCommandDrawIndexedIndirectCount;
-}
-
-static uint64_t RecordBytesOf(const mrhiCommand* command)
-{
-    return command->type == mrhiCommandDrawIndexedIndirectCount ? 20 : 16;
-}
-
-uint64_t mrhiMetalClampedBytes(const mrhiDriverFrame* frame)
-{
-    uint64_t bytes = 0;
-    for (uint32_t p = 0; p < frame->passCount; ++p)
-    {
-        for (uint32_t chunk = frame->passes[p].firstChunk; chunk != 0;
-             chunk = frame->chunks[chunk - 1].next)
-        {
-            const mrhiCommandChunk* at = &frame->chunks[chunk - 1];
-            for (uint32_t i = 0; i < at->count; i += 1u + at->commands[i].payload)
-            {
-                if (IsCounted(&at->commands[i]))
-                {
-                    bytes += (at->commands[i].b >> 32) * RecordBytesOf(&at->commands[i]);
-                }
-                bytes += at->commands[i].type == mrhiCommandDispatchIndirect ? GUARDED_BYTES : 0;
-            }
-        }
-    }
-    return bytes;
-}
-
-// Clamps the records of the pass's counted multi-draws into the clamped
-// buffer, in a compute encoder before the pass's render encoder, so that
-// each record past its draw's count draws no instances. Metal orders the
-// render encoder's indirect reads after the writes.
-static void ClampPass(const mrhiMetalEncoder* encoder)
-{
-    id<MTLComputeCommandEncoder> compute = nil;
-    uint64_t clampedAt = encoder->clampedAt;
-    for (uint32_t chunk = encoder->pass->firstChunk; chunk != 0;
-         chunk = encoder->frame->chunks[chunk - 1].next)
-    {
-        const mrhiCommandChunk* at = &encoder->frame->chunks[chunk - 1];
-        for (uint32_t i = 0; i < at->count; i += 1u + at->commands[i].payload)
-        {
-            const mrhiCommand* command = &at->commands[i];
-            if (!IsCounted(command))
-            {
-                continue;
-            }
-            if (compute == nil)
-            {
-                compute = [encoder->commands computeCommandEncoder];
-                [compute setComputePipelineState:encoder->clamp];
-            }
-            uint32_t most = (uint32_t)(command->b >> 32);
-            const uint32_t shape[2] = {most, (uint32_t)(RecordBytesOf(command) / 4)};
-            [compute setBuffer:encoder->objects[command->a - 1]
-                        offset:(NSUInteger)command->c
-                       atIndex:0];
-            [compute setBuffer:encoder->objects[(uint32_t)command->b - 1]
-                        offset:(NSUInteger)command->d
-                       atIndex:1];
-            [compute setBuffer:encoder->clamped offset:(NSUInteger)clampedAt atIndex:2];
-            [compute setBytes:shape length:sizeof(shape) atIndex:3];
-            [compute dispatchThreadgroups:MTLSizeMake((most + 63) / 64, 1, 1)
-                    threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
-            clampedAt += most * RecordBytesOf(command);
-        }
-    }
-    [compute endEncoding];
-}
-
-// Guards the counts of the pass's indirect dispatches into the clamped
-// buffer, in a compute encoder before the pass's own, as WebGPU's
-// dispatchWorkgroupsIndirect does: zeros for a dispatch past the
-// workgroup limit, which Metal leaves undefined, or past 2^32 - 1
-// workgroups, or invocations, for a pipeline reading a flattened index,
-// each dispatch's the last set before it. A pass never writes a
-// buffer it reads counts from, so they are final here; Metal orders the
-// pass's indirect reads after the writes.
-static void GuardPass(const mrhiMetalEncoder* encoder)
-{
-    id<MTLComputeCommandEncoder> compute = nil;
-    uint64_t guardedAt = encoder->clampedAt;
-    // The pipeline each dispatch runs: the last one set before it.
-    const mrhiMetalPipeline* pipeline = nullptr;
-    for (uint32_t chunk = encoder->pass->firstChunk; chunk != 0;
-         chunk = encoder->frame->chunks[chunk - 1].next)
-    {
-        const mrhiCommandChunk* at = &encoder->frame->chunks[chunk - 1];
-        for (uint32_t i = 0; i < at->count; i += 1u + at->commands[i].payload)
-        {
-            const mrhiCommand* command = &at->commands[i];
-            if (command->type == mrhiCommandComputePipeline)
-            {
-                pipeline = (const mrhiMetalPipeline*)(uintptr_t)command->b;
-            }
-            if (command->type != mrhiCommandDispatchIndirect)
-            {
-                continue;
-            }
-            MRHI_ASSERT(pipeline != nullptr);
-            if (compute == nil)
-            {
-                compute = [encoder->commands computeCommandEncoder];
-                [compute setComputePipelineState:encoder->guard];
-            }
-            const uint32_t shape[3] = {encoder->workgroupsPerDimension, pipeline->flatIndices,
-                                       pipeline->invocations};
-            [compute setBuffer:encoder->objects[command->a - 1]
-                        offset:(NSUInteger)command->c
-                       atIndex:0];
-            [compute setBuffer:encoder->clamped offset:(NSUInteger)guardedAt atIndex:1];
-            [compute setBytes:shape length:sizeof(shape) atIndex:2];
-            [compute dispatchThreadgroups:MTLSizeMake(1, 1, 1)
-                    threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
-            guardedAt += GUARDED_BYTES;
-        }
-    }
-    [compute endEncoding];
 }
 
 // A counted multi-draw: as many indirect draws as its most, from its
@@ -697,7 +674,7 @@ static void GuardPass(const mrhiMetalEncoder* encoder)
 static void Counted(mrhiMetalEncoder* encoder, const mrhiCommand* command)
 {
     uint32_t most = (uint32_t)(command->b >> 32);
-    uint64_t bytes = RecordBytesOf(command);
+    uint64_t bytes = mrhiMetalRecordBytes(command);
     Flush(encoder);
     for (uint32_t draw = 0; draw < most; ++draw)
     {
@@ -777,14 +754,22 @@ static void Occlusion(const mrhiMetalEncoder* encoder, const mrhiCommand* comman
 // passes that clear each mip and layer, faster than copies; any other by
 // copies of zeros, which take no usage. The pass's blit encoder is open
 // after.
+// Whether a texture is cleared by render passes rather than copies.
+static bool ClearedByPasses(const mrhiTextureDef* def)
+{
+    bool depth = mrhiFormatHasDepth(def->format);
+    bool target = (def->usage & mrhi_textureRenderTarget) != 0 && def->kind != mrhi_texture3d &&
+                  def->depthOrLayers == 1;
+    return depth || target;
+}
+
 static void ClearTexture(mrhiMetalEncoder* encoder, const mrhiCommand* command)
 {
     const mrhiTextureDef* def = encoder->frame->resources[command->a - 1].texture;
     bool depth = mrhiFormatHasDepth(def->format);
-    bool target = (def->usage & mrhi_textureRenderTarget) != 0 && def->kind != mrhi_texture3d &&
-                  def->depthOrLayers == 1;
-    if (!depth && !target)
+    if (!ClearedByPasses(def))
     {
+        encoder->worked = true;
         mrhiMetalCopyZeros(encoder, command);
         return;
     }
@@ -837,11 +822,56 @@ static void Switch(mrhiMetalEncoder* encoder, const mrhiCommand* command)
     }
 }
 
+// The encoders of its own a pass opens, as Switch and ClearTexture open
+// them: its first, and one each where its commands move between compute
+// and blit work or a texture is cleared by render passes.
+static uint32_t Starts(const mrhiMetalEncoder* encoder, const mrhiDriverPass* pass, Work work)
+{
+    uint32_t starts = 1;
+    bool blit = work == WORK_TRANSFER;
+    for (uint32_t chunk = pass->firstChunk; chunk != 0;
+         chunk = encoder->frame->chunks[chunk - 1].next)
+    {
+        const mrhiCommandChunk* at = &encoder->frame->chunks[chunk - 1];
+        for (uint32_t i = 0; i < at->count; i += 1u + at->commands[i].payload)
+        {
+            const mrhiCommand* command = &at->commands[i];
+            bool outside = command->type >= mrhiCommandResolveQueries;
+            if (work == WORK_COMPUTE && outside != blit && (outside || !IsLabel(command)))
+            {
+                starts += 1;
+                blit = outside;
+            }
+            if (command->type == mrhiCommandClearTexture &&
+                ClearedByPasses(encoder->frame->resources[command->a - 1].texture))
+            {
+                starts += 1;
+                blit = true;
+            }
+        }
+    }
+    return starts;
+}
+
+// Whether a command is work an encoder does, which writes its samples.
+static bool IsWork(const mrhiCommand* command)
+{
+    return (command->type >= mrhiCommandDraw &&
+            command->type <= mrhiCommandDrawIndexedIndirectCount) ||
+           command->type >= mrhiCommandResolveQueries;
+}
+
 static void Encode(mrhiMetalEncoder* encoder, Work work, const mrhiCommand* command)
 {
     if (work == WORK_COMPUTE)
     {
         Switch(encoder, command);
+    }
+    // A texture cleared by render passes is no work of the open encoder,
+    // which they end.
+    if (command->type != mrhiCommandClearTexture)
+    {
+        encoder->worked = encoder->worked || IsWork(command);
     }
     switch (command->type)
     {
@@ -889,10 +919,18 @@ static void Encode(mrhiMetalEncoder* encoder, Work work, const mrhiCommand* comm
 
 void mrhiMetalEncodePass(mrhiMetalEncoder* encoder, const mrhiDriverPass* pass)
 {
-    // Heaps and timestamps are not granted on Metal yet, so no pass names
-    // one.
-    MRHI_ASSERT(pass->heap == 0 && pass->timestampSet == 0);
+    // Heaps are not granted on Metal yet, so no pass names one.
+    MRHI_ASSERT(pass->heap == 0);
     encoder->pass = pass;
+    encoder->stamps = pass->timestampSet != 0 ? mrhiMetalObject(pass->timestampSet) : nil;
+    encoder->stampBegin =
+        pass->timestampBegin != MRHI_NO_QUERY ? pass->timestampBegin : MTLCounterDontSample;
+    encoder->stampEnd =
+        pass->timestampEnd != MRHI_NO_QUERY ? pass->timestampEnd : MTLCounterDontSample;
+    encoder->started = 0;
+    encoder->begun = false;
+    encoder->carriesBegin = false;
+    encoder->carriesEnd = false;
     encoder->pipeline = nullptr;
     // Each pass starts with its root block zeroed, not the last pass's.
     memset(encoder->root, 0, sizeof(encoder->root));
@@ -901,17 +939,18 @@ void mrhiMetalEncodePass(mrhiMetalEncoder* encoder, const mrhiDriverPass* pass)
     encoder->labelCount = 0;
     memset(encoder->tableCounts, 0, sizeof(encoder->tableCounts));
     Work work = WorkOf(pass);
+    encoder->starts = encoder->stamps != nil ? Starts(encoder, pass, work) : 0;
     if (work == WORK_RENDER)
     {
         if (encoder->clamp != nil)
         {
-            ClampPass(encoder);
+            mrhiMetalClampPass(encoder);
         }
         StartRender(encoder);
     }
     else if (work == WORK_COMPUTE)
     {
-        GuardPass(encoder);
+        mrhiMetalGuardPass(encoder);
         StartCompute(encoder);
     }
     else
