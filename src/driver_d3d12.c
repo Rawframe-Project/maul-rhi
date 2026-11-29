@@ -185,6 +185,20 @@ static mrhiFeatures FeaturesOf(ID3D12Device* device)
     return features;
 }
 
+// Whether an adapter drives a display, where DXGI's frame statistics
+// tell when a present reached it: WARP, and a GPU without a screen, have
+// no output.
+MRHI_NODISCARD static bool DrivesDisplay(IDXGIAdapter1* adapter)
+{
+    IDXGIOutput* output = nullptr;
+    if (IDXGIAdapter1_EnumOutputs(adapter, 0, &output) != S_OK)
+    {
+        return false;
+    }
+    IDXGIOutput_Release(output);
+    return true;
+}
+
 // WebGPU's floor, raised to what every feature level 12_0 device takes,
 // with heaps where the features grant them.
 static mrhiLimits LimitsOf(const mrhiFeatures* features)
@@ -243,6 +257,7 @@ static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t 
             if (found < capacity)
             {
                 mrhiFeatures features = FeaturesOf(device);
+                features.presentTiming = DrivesDisplay(adapter);
                 adapters[found] = (mrhiDriverAdapter){
                     .handle = HandleOf(&desc, i),
                     .info = InfoOf(&desc, device),
