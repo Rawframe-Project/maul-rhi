@@ -5,8 +5,10 @@
 // image and the refusals, the image handed to the driver timed, the
 // answer once after the frame's, late answers, the outcomes as the
 // program reads them, a dropped frame, a frame that failed, a lost
-// device, a swapchain configured again, the budget, and a display that
-// never reports once the program stops presenting.
+// device, a swapchain configured again, the budget, a display that
+// never reports once the program stops presenting, and target times:
+// their refusals, the display honoring them, and the bound counted from
+// a target.
 
 #include "test_device_setup.h"
 
@@ -58,21 +60,23 @@ static void Configure(mrhiSurfaceId surface)
     CHECK(mrhiDevice_ConfigureSurface(s_device, &config) == mrhi_success, "configured");
 }
 
-// Opens a device asking for present timing, on an adapter that grants it
-// when granted is set, with two configured surfaces; its displays answer
-// s_time, delay frames late.
+// Opens a device asking for present timing and target times, on an
+// adapter that grants both when granted is set, with two configured
+// surfaces; its displays answer s_time, delay frames late.
 static void OpenTimed(bool granted, mrhiDeviceBudgets budgets, uint32_t delay)
 {
     s_log = (mrhiTestFrameLog){0};
     s_time = (mrhiPresentTime){.outcome = mrhi_presentShown, .shownNs = 1000, .refreshNs = 4166};
     s_lose = false;
     s_adapter.features.presentTiming = granted;
+    s_adapter.features.presentTimingTarget = granted;
     s_adapter.frameLog = &s_log;
     s_adapter.presentTime = &s_time;
     s_adapter.presentTimeDelay = delay;
     s_adapter.loseDevice = &s_lose;
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
     def.features.presentTiming = granted;
+    def.features.presentTimingTarget = granted;
     def.budgets = budgets;
     s_device = OpenWith(def, true);
     for (int i = 0; i < 2; ++i)
@@ -187,6 +191,20 @@ static uint64_t HostNs(void)
     (void)clock_gettime(CLOCK_MONOTONIC, &now);
     return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
 #endif
+}
+
+// Takes the device's next record, polling it until one comes or
+// seconds pass: whether one came, and when, in the host's nanoseconds.
+static bool Await(mrhiDeviceNotification* recordOut, uint64_t seconds, uint64_t* atOut)
+{
+    uint64_t start = HostNs();
+    mrhiResult taken = mrhi_empty;
+    while (taken == mrhi_empty && HostNs() - start < seconds * UINT64_C(1000000000))
+    {
+        taken = mrhiDevice_TakeNotification(s_device, recordOut);
+    }
+    *atOut = HostNs();
+    return taken == mrhi_success;
 }
 
 static mrhiDeviceBudgets Budgets(void)
@@ -491,6 +509,117 @@ static void TestIdle(void)
     CloseDevice();
 }
 
+// A target time is refused without its feature, outside an open frame,
+// for a resource not of the frame and for one that is not a surface
+// image; it may be set again, and cleared.
+static void TestTargetRefusals(void)
+{
+    OpenTimed(false, Budgets(), 0);
+    BeginFrame();
+    mrhiResourceId image = DrawImage(s_surfaces[0]);
+    CHECK(mrhiResource_SetTargetTime(s_device, image, 5) == mrhi_errorUnsupported, "not granted");
+    CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+    CloseDevice();
+
+    OpenTimed(true, Budgets(), 0);
+    CHECK(mrhiResource_SetTargetTime(s_device, (mrhiResourceId){1, 1}, 5) == mrhi_errorState,
+          "no frame");
+    BeginFrame();
+    image = DrawImage(s_surfaces[0]);
+    CHECK(mrhiResource_SetTargetTime(nullptr, image, 5) == mrhi_errorInvalid, "no device");
+    mrhiResourceId stale = {image.index1 + 5, image.generation};
+    CHECK(mrhiResource_SetTargetTime(s_device, stale, 5) == mrhi_errorStale, "not of the frame");
+    mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+    bufferDef.size = 16;
+    mrhiResourceId buffer = {0};
+    CHECK(mrhiDeclareBuffer(s_device, &bufferDef, &buffer) == mrhi_success, "a buffer");
+    CHECK(mrhiResource_SetTargetTime(s_device, buffer, 5) == mrhi_errorInvalid &&
+              Refusal() == mrhi_diagnosticPresentTarget,
+          "not a surface image");
+    CHECK(mrhiResource_SetTargetTime(s_device, image, 5) == mrhi_success &&
+              mrhiResource_SetTargetTime(s_device, image, 9) == mrhi_success &&
+              mrhiResource_SetTargetTime(s_device, image, 0) == mrhi_success,
+          "set, set again and cleared");
+    CHECK(mrhiDevice_CompileFrame(s_device) == mrhi_success &&
+              mrhiResource_SetTargetTime(s_device, image, 5) == mrhi_errorState,
+          "nothing once compiled");
+    CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+    CloseDevice();
+}
+
+// The display honors a target: the image is reported only once its
+// target has passed, shown no earlier than it, though the display's own
+// time is earlier; a target cleared leaves the display's time.
+static void TestTarget(void)
+{
+    OpenTimed(true, Budgets(), 0);
+    BeginFrame();
+    mrhiResourceId image = DrawImage(s_surfaces[0]);
+    mrhiRequestId request = {0};
+    uint64_t target = HostNs() + UINT64_C(50000000);
+    CHECK(mrhiResource_RequestPresentTime(s_device, image, &request) == mrhi_success &&
+              mrhiResource_SetTargetTime(s_device, image, target) == mrhi_success,
+          "a time asked, with a target");
+    mrhiRequestId token = Submit();
+    mrhiDeviceNotification record = {0};
+    uint64_t at = 0;
+    CHECK(Await(&record, 3, &at) && record.kind == mrhi_deviceFrameDone &&
+              record.request.index1 == token.index1,
+          "the frame");
+    CHECK(Await(&record, 3, &at) && record.kind == mrhi_devicePresentTimed &&
+              record.request.index1 == request.index1 && at >= target,
+          "answered once the target passed");
+    mrhiPresentTime time = {0};
+    CHECK(mrhiRequest_TakePresentTime(s_device, request, &time) == mrhi_success &&
+              time.outcome == mrhi_presentShown && time.shownNs == target,
+          "shown at the target, not before");
+
+    BeginFrame();
+    image = DrawImage(s_surfaces[0]);
+    CHECK(mrhiResource_RequestPresentTime(s_device, image, &request) == mrhi_success &&
+              mrhiResource_SetTargetTime(s_device, image, HostNs() + UINT64_C(5000000000)) ==
+                  mrhi_success &&
+              mrhiResource_SetTargetTime(s_device, image, 0) == mrhi_success,
+          "a target set and cleared");
+    token = Submit();
+    CHECK(Expect(mrhi_deviceFrameDone, token, "the frame") == mrhi_success &&
+              Expect(mrhi_devicePresentTimed, request, "its time at once") == mrhi_success,
+          "answered without waiting");
+    CHECK(mrhiRequest_TakePresentTime(s_device, request, &time) == mrhi_success &&
+              time.outcome == mrhi_presentShown && time.shownNs == s_time.shownNs,
+          "the display's own time");
+    CloseDevice();
+}
+
+// A display that never reports an image with a target: the answer comes
+// a second after the target, which is later than the frame's end, and is
+// unknown.
+static void TestTargetBound(void)
+{
+    OpenTimed(true, Budgets(), UINT32_MAX);
+    BeginFrame();
+    mrhiResourceId image = DrawImage(s_surfaces[0]);
+    mrhiRequestId request = {0};
+    uint64_t target = HostNs() + UINT64_C(300000000);
+    CHECK(mrhiResource_RequestPresentTime(s_device, image, &request) == mrhi_success &&
+              mrhiResource_SetTargetTime(s_device, image, target) == mrhi_success,
+          "a time asked, with a target");
+    mrhiRequestId token = Submit();
+    (void)Expect(mrhi_deviceFrameDone, token, "the frame");
+    mrhiDeviceNotification record = {0};
+    uint64_t at = 0;
+    CHECK(Await(&record, 4, &at) && record.kind == mrhi_devicePresentTimed &&
+              record.request.index1 == request.index1,
+          "answered though never reported");
+    CHECK(at >= target + UINT64_C(1000000000) && at < target + UINT64_C(2000000000),
+          "a second after the target, with room for a slow host");
+    mrhiPresentTime time = {.outcome = 9};
+    CHECK(mrhiRequest_TakePresentTime(s_device, request, &time) == mrhi_success &&
+              time.outcome == mrhi_presentUnknown,
+          "unknown");
+    CloseDevice();
+}
+
 int main(void)
 {
     ResetAdapter();
@@ -504,5 +633,8 @@ int main(void)
     TestReconfigured();
     TestBudget();
     TestIdle();
+    TestTargetRefusals();
+    TestTarget();
+    TestTargetBound();
     return s_failures == 0 ? 0 : 1;
 }

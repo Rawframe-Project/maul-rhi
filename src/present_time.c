@@ -80,6 +80,39 @@ mrhiResult mrhiResource_RequestPresentTime(mrhiDevice* device, mrhiResourceId re
     return mrhi_success;
 }
 
+mrhiResult mrhiResource_SetTargetTime(mrhiDevice* device, mrhiResourceId resource,
+                                      uint64_t targetNs)
+{
+    if (device == nullptr)
+    {
+        return mrhi_errorInvalid;
+    }
+    if (device->allocatorGuard.busy)
+    {
+        return mrhiDeviceBusy(device);
+    }
+    if (!MRHI_PRESENT_TIMES || !device->features.presentTimingTarget)
+    {
+        return mrhi_errorUnsupported;
+    }
+    if (!device->frameOpen || device->frameCompiled)
+    {
+        return mrhi_errorState;
+    }
+    uint32_t index1 = mrhiFindFrameResource(device, resource);
+    if (index1 == 0)
+    {
+        return mrhi_errorStale;
+    }
+    mrhiFrameResource* found = &device->frameResources[index1 - 1];
+    if (found->kind != mrhiSurfaceImage)
+    {
+        return mrhiDeviceMisuse(device, mrhi_diagnosticPresentTarget);
+    }
+    found->targetNs = targetNs;
+    return mrhi_success;
+}
+
 // Answers a record with an outcome and a time, and queues the answer,
 // whose room it held.
 static void Answer(mrhiDevice* device, mrhiPresentTimeRecord* record, mrhiResult outcome,

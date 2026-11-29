@@ -740,6 +740,8 @@ extern "C"
         // A present time requested for a resource that is not a surface image,
         // or twice for an image.
         mrhi_diagnosticPresentTimeRequest = 167,
+        // A target time set on a resource that is not a surface image.
+        mrhi_diagnosticPresentTarget = 168,
     };
 
     // A record from an instance's or a device's diagnostic queue.

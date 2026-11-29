@@ -621,6 +621,7 @@ static Case s_cases[] = {
     {"swapchain.foreign_sources", 0, 0},
     {"swapchain.present", 0, 0},
     {"swapchain.present_timing", 0, 0},
+    {"swapchain.present_target", 0, 0},
     {"loss.simulated", 0, 0},
     {"threads.recording", 0, 0},
     {"limits.retirement", 0, 0},
@@ -4836,8 +4837,11 @@ static void TakeTimings(mrhiDevice* device, Timings* timings)
     }
 }
 
+// The target time PresentTimed sets on its image, 0 for none.
+static uint64_t s_targetNs;
+
 // Presents a frame that clears the surface's image, asking when it
-// reaches the screen when it is a timed one.
+// reaches the screen when it is a timed one, not before s_targetNs.
 static void PresentTimed(mrhiDevice* device, mrhiSurfaceId surface, uint32_t frame,
                          Timings* timings)
 {
@@ -4860,6 +4864,8 @@ static void PresentTimed(mrhiDevice* device, mrhiSurfaceId surface, uint32_t fra
                   mrhi_success,
               "its time requested");
     }
+    CHECK(s_targetNs == 0 || mrhiResource_SetTargetTime(device, image, s_targetNs) == mrhi_success,
+          "its target set");
     mrhiPassDef pass = mrhiDefaultPassDef();
     pass.colorTargets[0] = (mrhiColorTarget){
         .resource = image,
@@ -4934,7 +4940,7 @@ static void CheckIdle(mrhiDevice* device, mrhiSurfaceId surface)
 // Opens a device on an adapter and configures the surface for it: the
 // device, or NULL.
 static mrhiDevice* OpenPresenting(mrhiInstance* instance, mrhiAdapterId adapter,
-                                  mrhiSurfaceId surface, bool timed)
+                                  mrhiSurfaceId surface, bool timed, bool targeted)
 {
     mrhiSurfaceCaps caps;
     CHECK(mrhiSurface_GetCaps(instance, surface, adapter, &caps) == mrhi_success &&
@@ -4943,6 +4949,7 @@ static mrhiDevice* OpenPresenting(mrhiInstance* instance, mrhiAdapterId adapter,
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
     def.adapter = adapter;
     def.features.presentTiming = timed;
+    def.features.presentTimingTarget = targeted;
     mrhiDevice* device = nullptr;
     mrhiRequestId opening;
     mrhiInstanceNotification record;
@@ -4971,7 +4978,7 @@ static void CheckUngranted(mrhiInstance* instance, mrhiAdapterId adapter, mrhiSu
     CHECK(mrhiCreateDevice(instance, &def, &refused, &opening) == mrhi_errorUnsupported &&
               refused == nullptr,
           "present timing refused");
-    mrhiDevice* device = OpenPresenting(instance, adapter, surface, false);
+    mrhiDevice* device = OpenPresenting(instance, adapter, surface, false, false);
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     mrhiResourceId image = {0};
     mrhiResult acquired = mrhiAcquireSurfaceImage(device, surface, &image);
@@ -5013,7 +5020,7 @@ static void CheckPresentTiming(mrhiInstance* instance, mrhiAdapterId adapter, mr
         s_full = false;
         return;
     }
-    mrhiDevice* device = OpenPresenting(instance, adapter, surface, true);
+    mrhiDevice* device = OpenPresenting(instance, adapter, surface, true, false);
     static Timings timings;
     timings = (Timings){0};
     for (uint32_t frame = 0; frame < TIMED_FRAMES || (timings.answered < TIMED_FRAMES &&
@@ -5032,8 +5039,85 @@ static void CheckPresentTiming(mrhiInstance* instance, mrhiAdapterId adapter, mr
     mrhiDestroyDevice(device);
 }
 
+// On an adapter without present_timing_target, on the web among them, a
+// device asking for it is refused, and a device without it refuses a
+// target as unsupported.
+static void CheckTargetUngranted(mrhiInstance* instance, mrhiAdapterId adapter,
+                                 mrhiSurfaceId surface)
+{
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    def.features.presentTimingTarget = true;
+    mrhiDevice* refused = nullptr;
+    mrhiRequestId opening;
+    CHECK(mrhiCreateDevice(instance, &def, &refused, &opening) == mrhi_errorUnsupported &&
+              refused == nullptr,
+          "target times refused");
+    mrhiDevice* device = OpenPresenting(instance, adapter, surface, false, false);
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId image = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
+    mrhiResult acquired = mrhiAcquireSurfaceImage(device, surface, &image);
+    CHECK((acquired == mrhi_success || acquired == mrhi_suboptimal) &&
+              mrhiResource_SetTargetTime(device, image, 1) == mrhi_errorUnsupported,
+          "a target refused as unsupported");
+    CHECK(mrhiDevice_DropFrame(device) == mrhi_success &&
+              mrhiSurface_Unconfigure(device, surface) == mrhi_success,
+          "dropped and unconfigured");
+    mrhiDestroyDevice(device);
+}
+
+// Presents an image with a target a little ahead, asking when it reaches
+// the screen, and untimed images after it until the answer comes: it is
+// answered within the bound counted from the target,
+// and where shown, not before the target; on the test driver, whose
+// display's own time is earlier, at the target. Left out on an adapter
+// without present_timing_target, or without present_timing to tell.
+static void CheckPresentTarget(mrhiInstance* instance, mrhiAdapterId adapter, mrhiSurfaceId surface)
+{
+    mrhiFeatures features;
+    CHECK(mrhiAdapter_GetFeatures(instance, adapter, &features) == mrhi_success, "features");
+    if (!features.presentTimingTarget || !features.presentTiming)
+    {
+        if (!features.presentTimingTarget)
+        {
+            CheckTargetUngranted(instance, adapter, surface);
+        }
+        // A device of the adapter's every feature would lack it too.
+        s_full = true;
+        Skip("swapchain.present_target", !features.presentTimingTarget
+                                             ? "without presentTimingTarget"
+                                             : "without presentTiming to tell");
+        s_full = false;
+        return;
+    }
+    mrhiDevice* device = OpenPresenting(instance, adapter, surface, true, true);
+    static Timings timings;
+    timings = (Timings){0};
+    uint64_t target = HostNs() + UINT64_C(50000000);
+    s_targetNs = target;
+    PresentTimed(device, surface, 0, &timings);
+    s_targetNs = 0;
+    // The program keeps presenting, untimed, as a display reports late.
+    uint64_t submitted = timings.submittedNs[0];
+    while (timings.answered == 0 && HostNs() - submitted < UINT64_C(3000000000))
+    {
+        PresentTimed(device, surface, TIMED_FRAMES, &timings);
+    }
+    const mrhiPresentTime* time = &timings.times[0];
+    CHECK(timings.answered == 1 && HostNs() < target + UINT64_C(2500000000),
+          "answered within the bound from the target");
+    CHECK(time->outcome != mrhi_presentShown || time->shownNs >= target,
+          "not shown before its target");
+    CHECK(s_runs || (time->outcome == mrhi_presentShown && time->shownNs == target),
+          "the test display shows it at its target");
+    CHECK(mrhiSurface_Unconfigure(device, surface) == mrhi_success, "unconfigured");
+    mrhiDestroyDevice(device);
+}
+
 // The case a window's checks run on each adapter that presents there
-// (CheckPresenting): swapchain.present, or swapchain.present_timing.
+// (CheckPresenting): swapchain.present, swapchain.present_timing, or
+// swapchain.present_target.
 static const char* s_surfaceCase = "swapchain.present";
 
 // The present times the test adapter's display reports: shown, at a time
@@ -5057,6 +5141,7 @@ static void CheckTestPresentTiming(mrhiInstance* instance)
     CHECK(count == 1 && mrhiCreateSurface(instance, &def, &surface) == mrhi_success,
           "a test surface");
     RUN("swapchain.present_timing", CheckPresentTiming(instance, ids[0], surface));
+    RUN("swapchain.present_target", CheckPresentTarget(instance, ids[0], surface));
     CHECK(mrhiDestroySurface(instance, surface) == mrhi_success, "the test surface destroyed");
 }
 
@@ -5069,7 +5154,7 @@ static void TestTestDriver(void)
     mrhiTestAdapter adapter = {
         .info = {.driver = mrhi_driverTest, .name = "conformance", .nameLength = 11},
         .limits = mrhiDefaultLimits(),
-        .features = {.sharedTextures = true, .presentTiming = true},
+        .features = {.sharedTextures = true, .presentTiming = true, .presentTimingTarget = true},
         .presentTime = &s_testTime,
         .presentTimeDelay = 3,
     };
@@ -5363,6 +5448,11 @@ static void CheckPresenting(mrhiInstance* instance, mrhiAdapterId adapter, mrhiS
     if (strcmp(s_surfaceCase, "swapchain.present_timing") == 0)
     {
         CheckPresentTiming(instance, adapter, surface);
+        return;
+    }
+    if (strcmp(s_surfaceCase, "swapchain.present_target") == 0)
+    {
+        CheckPresentTarget(instance, adapter, surface);
         return;
     }
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
@@ -5721,7 +5811,8 @@ static void CheckSurfaces(mrhiInstance* instance)
     RUN("swapchain.foreign_sources", CheckForeignSources(instance));
     mrhiAdapterId ids[16];
     size_t count = Search(instance, ids, 16);
-    static const char* const windowCases[] = {"swapchain.present", "swapchain.present_timing"};
+    static const char* const windowCases[] = {"swapchain.present", "swapchain.present_timing",
+                                              "swapchain.present_target"};
     for (size_t i = 0; i < sizeof(windowCases) / sizeof(windowCases[0]); ++i)
     {
         s_surfaceCase = windowCases[i];

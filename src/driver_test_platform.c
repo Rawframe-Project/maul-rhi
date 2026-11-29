@@ -298,6 +298,7 @@ void mrhiTestPresent(TestDisplay* display, const mrhiDriverFrame* frame, uint64_
                 .tag = tag,
                 .resource = i + 1,
                 .swapchain = resource->handle,
+                .targetNs = resource->targetNs,
             };
         }
     }
@@ -341,16 +342,22 @@ size_t mrhiTestReport(TestDisplay* display, mrhiDriverPresentTime* times, size_t
     while (i < display->count && moved < capacity)
     {
         const TestTimed* timed = &display->timed[i];
-        bool given = timed->finished && now - timed->finishedNs >= TEST_GIVE_UP_NS;
-        if (!timed->finished || (timed->wait > 0 && !given))
+        // The bound counts from the later of the frame's end and the
+        // target.
+        uint64_t from = timed->finishedNs > timed->targetNs ? timed->finishedNs : timed->targetNs;
+        bool given = timed->finished && now >= from && now - from >= TEST_GIVE_UP_NS;
+        bool shown = timed->wait == 0 && now >= timed->targetNs;
+        if (!timed->finished || (!shown && !given))
         {
             ++i;
             continue;
         }
         mrhiPresentTime time = {.outcome = mrhi_presentUnknown};
-        if (display->time != nullptr && !timed->ended && timed->wait == 0)
+        if (display->time != nullptr && !timed->ended && shown)
         {
             time = *display->time;
+            bool early = time.outcome == mrhi_presentShown && time.shownNs < timed->targetNs;
+            time.shownNs = early ? timed->targetNs : time.shownNs;
         }
         times[moved++] =
             (mrhiDriverPresentTime){.tag = timed->tag, .resource = timed->resource, .time = time};

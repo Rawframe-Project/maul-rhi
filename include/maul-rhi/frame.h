@@ -390,10 +390,11 @@ extern "C"
     /// Asks when a surface image of the open frame reaches the screen. The
     /// answer comes once, as a mrhi_devicePresentTimed record after the frame's
     /// mrhi_deviceFrameDone, often a few frames later and at most a second
-    /// after it, unknown when the display has not reported the image by then,
-    /// whether the program presents again or not; mrhiRequest_TakePresentTime
-    /// reads it. A request of a frame dropped, or refused at its submission, is
-    /// never answered. Needs the present_timing feature.
+    /// after it (or after the image's target time, when that is later), unknown
+    /// when the display has not reported the image by then, whether the program
+    /// presents again or not; mrhiRequest_TakePresentTime reads it. A request
+    /// of a frame dropped, or refused at its submission, is never answered.
+    /// Needs the present_timing feature.
     ///
     /// @param device      The device.
     /// @param resource    The surface image.
@@ -413,6 +414,32 @@ extern "C"
     MRHI_NODISCARD MRHI_API mrhiResult mrhiResource_RequestPresentTime(mrhiDevice* device,
                                                                        mrhiResourceId resource,
                                                                        mrhiRequestId* requestOut);
+
+    /// Asks that a surface image of the open frame be shown no earlier than a
+    /// time, in nanoseconds of the host's monotonic clock present times are
+    /// given in. The image is shown at the first refresh the display can give
+    /// at or after the time, and at once for a time already past; a program
+    /// paces its frames by setting their times a refresh or more apart. 0
+    /// clears the target, and a later call for the image replaces it. A present
+    /// time requested for the image is answered at most a second after the
+    /// later of its frame's end and its target, unknown when the display has
+    /// not reported it by then. Needs the present_timing_target feature.
+    ///
+    /// @param device    The device.
+    /// @param resource  The surface image.
+    /// @param targetNs  The earliest time to show the image, in the host's
+    ///                  monotonic nanoseconds; 0 for none.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device or a
+    /// resource that is not a surface image; `mrhi_errorUnsupported` without
+    /// the present_timing_target feature; `mrhi_errorState` for a device
+    /// without an open frame or with a compiled one; `mrhi_errorStale` for a
+    /// resource not of the open frame; `mrhi_errorBusy` for a call from inside
+    /// the device's allocator.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiResource_SetTargetTime(mrhiDevice* device,
+                                                                  mrhiResourceId resource,
+                                                                  uint64_t targetNs);
 
     /// Reads an answered present time and frees it.
     ///

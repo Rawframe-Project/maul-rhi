@@ -310,6 +310,8 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
         return "A present time requested past the device's presentTimings budget.";
     case mrhi_diagnosticPresentTimeRequest:
         return "A present time requested for a resource that is not a surface image, or twice for an image.";
+    case mrhi_diagnosticPresentTarget:
+        return "A target time set on a resource that is not a surface image.";
     default:
         return "An unknown diagnostic code.";
     }
