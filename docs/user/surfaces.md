@@ -56,7 +56,7 @@ The same answer holds for the rest of the frame. The image begins undefined, so 
 
 On a device granted `presentTiming`, a frame asks when one of its surface images reaches the screen with `mrhiResource_RequestPresentTime`, once per image, before it compiles. The answer comes once, as a `mrhi_devicePresentTimed` record after the frame's `mrhi_deviceFrameDone`. A display reports late, often a few frames after the image was shown, so the program keeps presenting and takes the records as they come. `mrhiRequest_TakePresentTime` then reads an `mrhiPresentTime`:
 
-- `outcome`: `mrhi_presentShown`; `mrhi_presentSkipped` when a later image replaced it before it was shown; or `mrhi_presentUnknown` when the platform kept no report of it, or its surface was configured again or ended first. An image not shown is an outcome, not an error.
+- `outcome`: `mrhi_presentShown`; `mrhi_presentSkipped` when a later image replaced it before it was shown; or `mrhi_presentUnknown` when the platform kept no report of it, or its surface was configured again or ended first. A time the display has not reported a second after its frame finished is answered unknown, so a program that stops presenting still gets every answer. An image not shown is an outcome, not an error.
 - `shownNs`: when the image began to reach the screen, in nanoseconds of the host's monotonic clock: `QueryPerformanceCounter` on Windows, `CLOCK_MONOTONIC` on Linux and Android, `mach_absolute_time` on Apple systems. A program lines presentation up with audio and input in the same clock. It is 0 unless the image was shown.
 - `refreshNs`: the display's refresh period then, or 0 where it varies or is not known.
 

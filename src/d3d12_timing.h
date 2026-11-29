@@ -7,7 +7,8 @@
 // refresh, so each swapchain keeps the last few they reported: a count
 // among them was shown then; one between two reported a refresh apart
 // was never shown; and one passed between two reads further apart, or
-// before the first, is unknown. Included by the driver's files only.
+// before the first, or not reported a second after its frame finished,
+// is unknown. Included by the driver's files only.
 
 #ifndef MAUL_RHI_SRC_D3D12_TIMING_H
 #define MAUL_RHI_SRC_D3D12_TIMING_H
@@ -21,13 +22,15 @@
 #define MRHI_D3D12_SHOWN 8
 
 // A timed present: its frame's tag, and the frames submitted with it,
-// which must have finished before it is answered; the image's slot in
-// the frame plus one; its swapchain and present count; and whether its
-// swapchain ended first.
+// which must have finished before it is answered, and when that was
+// first seen, in the host's nanoseconds (0 until then); the image's slot
+// in the frame plus one; its swapchain and present count; and whether
+// its swapchain ended first.
 typedef struct mrhiD3d12Timed
 {
     uint64_t tag;
     uint64_t frame;
+    uint64_t finishedNs;
     uint32_t resource;
     uint64_t swapchain;
     UINT count;

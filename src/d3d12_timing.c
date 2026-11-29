@@ -16,9 +16,12 @@
 // moves on from the newest kept in count, refresh and time; so a time is
 // never answered out of order. The refresh period is reported only when
 // at least MRHI_D3D12_AGREE intervals are kept and all agree within 2%,
-// and is 0 for a refresh that varies. A present the statistics never come to, as on a
-// swapchain that reaches no display, is unknown once its swapchain has
-// presented MRHI_D3D12_GIVE_UP times since.
+// and is 0 for a refresh that varies.
+//
+// A present the statistics never come to is unknown a second after its
+// frame was seen finished, whether its swapchain presents again or not:
+// a swapchain that reaches no display, or one left idle after a read
+// that was not kept, is never read again with its count.
 
 #include "d3d12_timing.h"
 
@@ -27,9 +30,9 @@
 #include <stdalign.h>
 #include <string.h>
 
-// The presents a swapchain makes after a timed one before the timed one
-// is given up on.
-#define MRHI_D3D12_GIVE_UP 16
+// How long after its frame was seen finished a timed present is given
+// up on, in nanoseconds: the bound drivers.md sets.
+#define MRHI_D3D12_GIVE_UP_NS UINT64_C(1000000000)
 
 // The intervals between presents shown that must agree before a refresh
 // period is reported.
@@ -176,7 +179,7 @@ static uint64_t Period(const mrhiD3d12History* history)
 // What became of a timed present by its swapchain's history, or false
 // while the statistics have not come to it yet.
 MRHI_NODISCARD static bool Settle(const mrhiD3d12Timing* timing, const mrhiD3d12Timed* timed,
-                                  mrhiPresentTime* timeOut)
+                                  uint64_t now, mrhiPresentTime* timeOut)
 {
     *timeOut = (mrhiPresentTime){.outcome = mrhi_presentUnknown};
     if (timed->ended)
@@ -205,21 +208,26 @@ MRHI_NODISCARD static bool Settle(const mrhiD3d12Timing* timing, const mrhiD3d12
             return true;
         }
     }
-    UINT last = 0;
-    IDXGISwapChain3* swapchain = mrhiD3d12DxgiOf(timing->swapchains, timed->swapchain);
+    // Before the history's oldest, it passed unseen.
     bool waiting = (history->count == 0 || history->shown[0].count < timed->count) &&
-                   SUCCEEDED(IDXGISwapChain3_GetLastPresentCount(swapchain, &last)) &&
-                   last - timed->count < MRHI_D3D12_GIVE_UP;
+                   now - timed->finishedNs < MRHI_D3D12_GIVE_UP_NS;
     return !waiting;
 }
 
 size_t mrhiD3d12AnswerTimed(mrhiD3d12Timing* timing, uint64_t finished,
                             mrhiDriverPresentTime* times, size_t capacity)
 {
+    LARGE_INTEGER counter;
+    (void)QueryPerformanceCounter(&counter);
+    uint64_t now = Nanoseconds(timing, (uint64_t)counter.QuadPart);
     // Each swapchain with a timed present its frame finished is read once.
     for (uint32_t i = 0; i < timing->count; ++i)
     {
-        const mrhiD3d12Timed* timed = &timing->timed[i];
+        mrhiD3d12Timed* timed = &timing->timed[i];
+        if (timed->frame <= finished && timed->finishedNs == 0)
+        {
+            timed->finishedNs = now;
+        }
         bool first = timed->frame <= finished && !timed->ended;
         for (uint32_t j = 0; first && j < i; ++j)
         {
@@ -237,7 +245,7 @@ size_t mrhiD3d12AnswerTimed(mrhiD3d12Timing* timing, uint64_t finished,
     {
         const mrhiD3d12Timed* timed = &timing->timed[i];
         mrhiPresentTime time;
-        if (timed->frame > finished || !Settle(timing, timed, &time))
+        if (timed->frame > finished || !Settle(timing, timed, now, &time))
         {
             ++i;
             continue;

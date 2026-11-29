@@ -5,9 +5,23 @@
 // image and the refusals, the image handed to the driver timed, the
 // answer once after the frame's, late answers, the outcomes as the
 // program reads them, a dropped frame, a frame that failed, a lost
-// device, a swapchain configured again, and the budget.
+// device, a swapchain configured again, the budget, and a display that
+// never reports once the program stops presenting.
 
 #include "test_device_setup.h"
+
+// The host's monotonic clock, which the bound on an answer is measured
+// in: QueryPerformanceCounter on Windows, mach_absolute_time on Apple
+// systems, CLOCK_MONOTONIC elsewhere.
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach/mach_time.h>
+#else
+#include <time.h>
+#endif
 
 static mrhiTestFrameLog s_log;
 static mrhiPresentTime s_time;
@@ -150,6 +164,29 @@ static mrhiDiagnosticCode Refusal(void)
         code = record.code;
     }
     return code;
+}
+
+// The host's monotonic clock in nanoseconds.
+static uint64_t HostNs(void)
+{
+#if defined(__APPLE__)
+    mach_timebase_info_data_t timebase;
+    (void)mach_timebase_info(&timebase);
+    return mach_absolute_time() * timebase.numer / timebase.denom;
+#elif defined(_WIN32)
+    LARGE_INTEGER count;
+    LARGE_INTEGER frequency;
+    (void)QueryPerformanceCounter(&count);
+    (void)QueryPerformanceFrequency(&frequency);
+    uint64_t ticks = (uint64_t)count.QuadPart;
+    uint64_t perSecond = (uint64_t)frequency.QuadPart;
+    return ticks / perSecond * UINT64_C(1000000000) +
+           ticks % perSecond * UINT64_C(1000000000) / perSecond;
+#else
+    struct timespec now;
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+#endif
 }
 
 static mrhiDeviceBudgets Budgets(void)
@@ -422,6 +459,38 @@ static void TestBudget(void)
     CloseDevice();
 }
 
+// A display that never reports, and a program that presents once and
+// then stops: the time is answered unknown within the second the
+// contract bounds an answer by, and its room is free again.
+static void TestIdle(void)
+{
+    mrhiDeviceBudgets budgets = Budgets();
+    budgets.presentTimings = 1;
+    OpenTimed(true, budgets, UINT32_MAX);
+    mrhiRequestId token = {0};
+    mrhiRequestId request = Present(true, &token);
+    (void)Expect(mrhi_deviceFrameDone, token, "the frame");
+    uint64_t done = HostNs();
+    mrhiDeviceNotification record = {0};
+    mrhiResult taken = mrhi_empty;
+    while (taken == mrhi_empty && HostNs() - done < UINT64_C(3000000000))
+    {
+        taken = mrhiDevice_TakeNotification(s_device, &record);
+    }
+    uint64_t waited = HostNs() - done;
+    CHECK(taken == mrhi_success && record.kind == mrhi_devicePresentTimed &&
+              record.request.index1 == request.index1 && record.outcome == mrhi_success,
+          "answered though nothing else is presented");
+    CHECK(waited < UINT64_C(2000000000), "within the bound, with room for a slow host");
+    mrhiPresentTime time = {.outcome = 9};
+    CHECK(mrhiRequest_TakePresentTime(s_device, request, &time) == mrhi_success &&
+              time.outcome == mrhi_presentUnknown && time.shownNs == 0,
+          "unknown");
+    mrhiRequestId next = Present(true, &token);
+    CHECK(next.index1 != 0, "its room free again");
+    CloseDevice();
+}
+
 int main(void)
 {
     ResetAdapter();
@@ -434,5 +503,6 @@ int main(void)
     TestLoss();
     TestReconfigured();
     TestBudget();
+    TestIdle();
     return s_failures == 0 ? 0 : 1;
 }

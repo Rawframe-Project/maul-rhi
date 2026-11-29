@@ -153,6 +153,12 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
 maul_configure_library(maul-rhi)
 if(MAUL_RHI_TEST_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_test.c src/driver_test_platform.c src/pipeline_walk.c)
+    # The display's clock, CLOCK_MONOTONIC off Windows and Apple systems:
+    # POSIX, which strict C hides.
+    if(NOT WIN32 AND NOT APPLE)
+        set_source_files_properties(src/driver_test_platform.c PROPERTIES COMPILE_DEFINITIONS
+                                                                          _POSIX_C_SOURCE=200809L)
+    endif()
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_TEST_DRIVER)
 endif()
 if(MAUL_RHI_VALIDATION)
@@ -377,6 +383,13 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(alloc_failure)
         maul_add_test(readback WHITEBOX)
         maul_add_test(present_timing)
+        # The host's monotonic clock an answer's bound is measured in,
+        # CLOCK_MONOTONIC off Windows and Apple systems: POSIX, which
+        # strict C hides.
+        if(NOT WIN32 AND NOT APPLE)
+            set_source_files_properties(test/test_present_timing.c PROPERTIES
+                                        COMPILE_DEFINITIONS _POSIX_C_SOURCE=200809L)
+        endif()
         maul_add_test(submit WHITEBOX)
         maul_add_test(acquire WHITEBOX)
         maul_add_test(loss WHITEBOX)
