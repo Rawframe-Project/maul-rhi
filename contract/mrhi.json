@@ -2301,7 +2301,7 @@
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
-                  "note": "VK_KHR_external_memory_win32 or _fd, and a timeline semaphore exported through VK_KHR_external_semaphore_win32 or _fd"
+                  "note": "VK_KHR_external_memory_win32 or _fd and VK_KHR_external_semaphore_win32 or _fd, granted where each shareable format's image and a timeline semaphore are exportable and importable as opaque handles"
                 },
                 "d3d12": {
                   "class": "direct",
@@ -8919,7 +8919,7 @@
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
-                  "note": "VkExternalMemoryImageCreateInfo, in dedicated memory it exports"
+                  "note": "VkExternalMemoryImageCreateInfo, of every usage its format takes when shared, in dedicated memory it exports, with an exportable timeline semaphore; acquired from VK_QUEUE_FAMILY_EXTERNAL at each frame's start"
                 },
                 "d3d12": {
                   "class": "direct",
@@ -9392,7 +9392,7 @@
           "mapping": {
             "vulkan": {
               "class": "restricted",
-              "note": "vkGetMemoryWin32HandleKHR or vkGetMemoryFdKHR, and vkGetSemaphoreWin32HandleKHR or vkGetSemaphoreFdKHR; VkPhysicalDeviceIDProperties' UUIDs"
+              "note": "vkGetMemoryWin32HandleKHR or vkGetMemoryFdKHR, and vkGetSemaphoreWin32HandleKHR or vkGetSemaphoreFdKHR; the deviceUUID and driverUUID; an id from BCryptGenRandom or /dev/urandom"
             },
             "d3d12": {
               "class": "direct",
@@ -9587,7 +9587,7 @@
           "mapping": {
             "vulkan": {
               "class": "restricted",
-              "note": "vkCreateImage with VkExternalMemoryImageCreateInfo, its memory imported (VkImportMemoryWin32HandleInfoKHR or VkImportMemoryFdInfoKHR), and a timeline semaphore imported"
+              "note": "vkCreateImage as the maker made it, its memory imported (VkImportMemoryWin32HandleInfoKHR or VkImportMemoryFdInfoKHR, a duplicated descriptor) and its size checked, and a timeline semaphore imported; another deviceUUID or driverUUID refused"
             },
             "d3d12": {
               "class": "direct",
@@ -13006,7 +13006,7 @@
           "mapping": {
             "vulkan": {
               "class": "restricted",
-              "note": "after the frame's barriers, a release to VK_QUEUE_FAMILY_EXTERNAL and a signal of the texture's timeline semaphore"
+              "note": "after the frame's barriers, a release to VK_QUEUE_FAMILY_EXTERNAL, and a signal of the texture's timeline semaphore in the frame's last submission"
             },
             "d3d12": {
               "class": "direct",
@@ -23277,5 +23277,5 @@
       ]
     }
   ],
-  "contract_version": 41
+  "contract_version": 42
 }

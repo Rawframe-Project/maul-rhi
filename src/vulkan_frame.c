@@ -693,19 +693,56 @@ static VkResult SubmitRuns(mrhiVulkanFrames* frames, const mrhiVulkanSlot* slot)
     return result;
 }
 
+// Puts a frame's shared textures' turns after the first waits and
+// signals given: the values their timelines reached when the core
+// imported them, and those a hand-over signals. Their counts.
+static void ShareTurns(const mrhiVulkanFrames* frames, const mrhiDriverFrame* frame, uint32_t first,
+                       uint32_t* waitsOut, uint32_t* signalsOut)
+{
+    mrhiVulkanSwapchains* swapchains = frames->swapchains;
+    uint32_t waits = 0;
+    uint32_t signals = 0;
+    for (uint32_t i = 0; i < frame->resourceCount; ++i)
+    {
+        const mrhiDriverResource* resource = &frame->resources[i];
+        if (resource->sharedWait == 0 && resource->sharedSignal == 0)
+        {
+            continue;
+        }
+        VkSemaphore timeline = frames->objects->textures[resource->handle - 1].timeline;
+        MRHI_ASSERT(resource->kind == mrhiDriverDeviceTexture && timeline != VK_NULL_HANDLE);
+        if (resource->sharedWait != 0)
+        {
+            swapchains->waits[first + waits++] = Value(timeline, resource->sharedWait);
+        }
+        if (resource->sharedSignal != 0)
+        {
+            swapchains->signals[first + signals++] = Value(timeline, resource->sharedSignal);
+        }
+    }
+    *waitsOut = waits;
+    *signalsOut = signals;
+}
+
 // Submits a recorded frame's batches to their lanes' queues. The first,
-// on the graphics queue, waits for its surface images' acquires, and for
-// the frame that used its slot before it: the host saw that frame finish
-// before reusing the slot's memory, so the wait costs the GPU nothing,
-// but it puts the reuse in the queue's own order, where synchronization
-// validation sees it. The last, on the graphics queue too, signals the
-// frame's serial and its images' presents. Each also waits for and
-// signals its lanes' values.
+// on the graphics queue, waits for its surface images' acquires, its
+// shared textures' turns, and the frame that used its slot before it:
+// the host saw that frame finish before reusing the slot's memory, and
+// the turns begin before the core imports them, so those waits cost the
+// GPU nothing, but they put the reuse and the other device's work in the
+// queue's own order, where synchronization validation sees them. The
+// last, on the graphics queue too, signals the frame's serial, its
+// images' presents and its hand-overs, all at once, so that the core
+// sees a hand-over by the time it sees the frame finish. Each also waits
+// for and signals its lanes' values.
 static VkResult SubmitBatches(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot,
                               const mrhiDriverFrame* frame)
 {
     mrhiVulkanSwapchains* swapchains = frames->swapchains;
     uint32_t images = mrhiVulkanPresentSemaphores(swapchains, frame, frames->submitted + 1);
+    uint32_t turns = 0;
+    uint32_t handOvers = 0;
+    ShareTurns(frames, frame, images + 1, &turns, &handOvers);
     bool reused = frames->submitted >= frames->slotCount;
     swapchains->waits[0] =
         Value(frames->timeline, reused ? frames->submitted + 1 - frames->slotCount : 0);
@@ -720,9 +757,9 @@ static VkResult SubmitBatches(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot,
     VkSubmitInfo2* first = &slot->infos[0];
     VkSubmitInfo2* last = &slot->infos[slot->batchCount - 1];
     MRHI_ASSERT(first->waitSemaphoreInfoCount == 0);
-    first->waitSemaphoreInfoCount = images + (reused ? 1 : 0);
+    first->waitSemaphoreInfoCount = images + turns + (reused ? 1 : 0);
     first->pWaitSemaphoreInfos = reused ? swapchains->waits : swapchains->waits + 1;
-    last->signalSemaphoreInfoCount = images + 1;
+    last->signalSemaphoreInfoCount = images + 1 + handOvers;
     last->pSignalSemaphoreInfos = swapchains->signals;
     MRHI_ASSERT(HoldsFollows(frames, slot, frame));
     return SubmitRuns(frames, slot);

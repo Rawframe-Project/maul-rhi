@@ -91,13 +91,14 @@ static void ResizeCanvas(int width)
 #include "d3d12_debug.h"
 #endif
 // Threads for threads.recording: Windows's or POSIX's; the web builds
-// have none.
+// have none. POSIX's close for a shared texture's file descriptors.
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #elif !defined(MRHI_TEST_WEB)
 #include <pthread.h>
+#include <unistd.h>
 #endif
 
 // A label from a string literal, for a def's label and labelLength.
@@ -4463,7 +4464,8 @@ static void SharedTurn(mrhiDevice* device, mrhiTextureId texture, const uint8_t*
 }
 
 // Closes the program's handles of a description once it is imported:
-// NT handles on Windows. The test driver's are no platform's.
+// NT handles on Windows, Vulkan's file descriptors elsewhere. The test
+// driver's are no platform's.
 static void CloseShared(const mrhiSharedTexture* shared)
 {
 #ifdef _WIN32
@@ -4471,6 +4473,12 @@ static void CloseShared(const mrhiSharedTexture* shared)
     {
         CloseHandle((HANDLE)(uintptr_t)shared->memory);
         CloseHandle((HANDLE)(uintptr_t)shared->timeline);
+    }
+#elif !defined(MRHI_TEST_WEB)
+    if (shared->driver == mrhi_driverVulkan)
+    {
+        (void)close((int)shared->memory);
+        (void)close((int)shared->timeline);
     }
 #else
     (void)shared;
@@ -4558,7 +4566,18 @@ static void CheckSharedTextures(mrhiInstance* instance, mrhiAdapterId adapter)
           "made and exported in the maker's first turn");
     mrhiSharedTextureDef open = mrhiDefaultSharedTextureDef();
     open.shared = shared;
+    // The driver refuses another adapter's description and memory other
+    // than described, and keeps none of the program's handles, which then
+    // open the texture.
+    mrhiSharedTextureDef other = open;
+    other.shared.adapter[0] ^= 1u;
     mrhiTextureId opened = {0};
+    CHECK(mrhiImportSharedTexture(opener, &other, &opened) == mrhi_errorUnsupported,
+          "another adapter's refused");
+    other = open;
+    other.shared.bytes += 1;
+    CHECK(mrhiImportSharedTexture(opener, &other, &opened) == mrhi_errorPlatform,
+          "memory other than described refused");
     CHECK(mrhiImportSharedTexture(opener, &open, &opened) == mrhi_success &&
               !SharedReady(opener, opened),
           "opened, the maker's turn");
