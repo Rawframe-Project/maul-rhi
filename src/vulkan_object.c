@@ -141,6 +141,7 @@ void mrhiVulkanDestroyTexture(mrhiVulkanObjects* objects, uint64_t handle)
         objects->api->vkDestroyImage(objects->device, texture->image, nullptr);
         mrhiVulkanRelease(objects->memory, &texture->allocation);
     }
+    objects->api->vkDestroySemaphore(objects->device, texture->timeline, nullptr);
     *texture = (mrhiVulkanTexture){0};
     mrhiVulkanGiveSlot(&objects->textureSlots, handle);
 }

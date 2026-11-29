@@ -166,10 +166,10 @@ endif()
 if(MAUL_RHI_VULKAN_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_vulkan.c src/vulkan_adapter.c src/vulkan_api.c
                                    src/vulkan_device.c src/vulkan_facts.c src/vulkan_frame.c src/vulkan_graphics.c
-                                   src/vulkan_heap.c src/vulkan_label.c src/vulkan_lanes.c src/vulkan_memory.c
-                                   src/vulkan_object.c src/vulkan_pass.c src/vulkan_pipeline.c
+                                   src/vulkan_heap.c src/vulkan_label.c src/vulkan_lanes.c src/vulkan_layout.c
+                                   src/vulkan_memory.c src/vulkan_object.c src/vulkan_pass.c src/vulkan_pipeline.c
                                    src/vulkan_query.c src/vulkan_recipe.c src/vulkan_record.c
-                                   src/vulkan_resource.c
+                                   src/vulkan_resource.c src/vulkan_shared.c
                                    src/vulkan_surface.c src/vulkan_swapchain.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_VULKAN_DRIVER)
     if(MAUL_RHI_VULKAN_SPLIT_LANES)
@@ -178,6 +178,12 @@ if(MAUL_RHI_VULKAN_DRIVER)
     # The Khronos headers, kept as published (khronos/README.md).
     target_include_directories(maul-rhi SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/khronos)
     target_link_libraries(maul-rhi PRIVATE ${CMAKE_DL_LIBS})
+    # Shared textures' file descriptors, which close on exec: POSIX 2008,
+    # which strict C hides.
+    if(NOT WIN32)
+        set_source_files_properties(src/vulkan_shared.c PROPERTIES COMPILE_DEFINITIONS
+                                                                   _POSIX_C_SOURCE=200809L)
+    endif()
 endif()
 if(MAUL_RHI_METAL_DRIVER)
     enable_language(OBJC)

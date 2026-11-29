@@ -8,6 +8,7 @@
 #include "allocator.h"
 #include "chain.h"
 #include "vulkan_adapter.h"
+#include "vulkan_shared.h"
 
 #include <stdalign.h>
 #include <stddef.h>
@@ -170,8 +171,9 @@ static uint32_t CountNames(const char* names, size_t bytes)
 }
 
 // Names the recipe's extensions: the swapchain's where the instance
-// presents, mutable descriptors for heterogeneous heaps, and the def's
-// own, copied and each named once. Their count.
+// presents, mutable descriptors for heterogeneous heaps, external memory
+// and semaphores for shared textures, and the def's own, copied and each
+// named once. Their count.
 static uint32_t NameExtensions(const mrhiVulkan* vulkan, const mrhiAllocator* allocator,
                                VkPhysicalDevice physical, const mrhiDeviceDef* def, const char* own,
                                mrhiVulkanRecipe* recipe)
@@ -197,6 +199,11 @@ static uint32_t NameExtensions(const mrhiVulkan* vulkan, const mrhiAllocator* al
     if (def->features.bindlessHeterogeneous)
     {
         recipe->names[count++] = VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME;
+    }
+    // Shared textures are granted only where both are offered.
+    for (uint32_t i = 0; def->features.sharedTextures && i < MRHI_VULKAN_SHARING_EXTENSIONS; ++i)
+    {
+        recipe->names[count++] = mrhiVulkanSharingExtensions[i];
     }
     size_t ownBytes = recipe->ownBytes;
     if (ownBytes > 0 && own != nullptr)
@@ -233,9 +240,9 @@ mrhiResult mrhiVulkanComposeDevice(const mrhiVulkan* vulkan, const mrhiAllocator
         return mrhi_errorInvalid;
     }
     uint32_t ownCount = CountNames(own, ownBytes);
-    // The swapchain, its mutable format, mutable descriptors, and the
-    // def's own.
-    uint32_t most = 3 + ownCount;
+    // The swapchain, its mutable format, mutable descriptors, sharing,
+    // and the def's own.
+    uint32_t most = 3 + MRHI_VULKAN_SHARING_EXTENSIONS + ownCount;
     recipe->names =
         (const char**)mrhiAllocate(allocator, most * sizeof(const char*), alignof(const char*));
     recipe->nameCount = most;

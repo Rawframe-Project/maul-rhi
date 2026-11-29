@@ -13,6 +13,7 @@
 #include "vulkan_adapter.h"
 #include "vulkan_device.h"
 #include "vulkan_recipe.h"
+#include "vulkan_shared.h"
 #include "vulkan_surface.h"
 
 #include "maul-rhi/vulkan.h"
@@ -94,6 +95,8 @@ static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t 
         if (mrhiDescribeVulkanAdapter(&driver->vulkan, &driver->allocator, driver->devices[i],
                                       &adapter))
         {
+            adapter.features.sharedTextures =
+                mrhiVulkanCanShare(&driver->vulkan, &driver->allocator, driver->devices[i]);
             if (found < capacity)
             {
                 adapters[found] = adapter;

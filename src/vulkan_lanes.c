@@ -93,6 +93,77 @@ static void FollowOwn(const mrhiVulkanRecording* recording)
     recording->frames->api->vkCmdPipelineBarrier2(recording->slot->commands, &dependency);
 }
 
+// Whether a frame's first barrier of a resource begins it undefined: a
+// shared texture's first frame, whose image holds nothing to acquire.
+MRHI_NODISCARD static bool IsFresh(const mrhiDriverFrame* frame, uint32_t index1)
+{
+    for (size_t b = 0; b < frame->barrierCount; ++b)
+    {
+        if (frame->barriers[b].resource.index1 == index1)
+        {
+            return frame->barriers[b].before == mrhi_stateUndefined;
+        }
+    }
+    return false;
+}
+
+// The most shared textures one barrier call moves.
+#define HANDED 16
+
+// Moves the frame's shared textures, resting sampled, between
+// VK_QUEUE_FAMILY_EXTERNAL and the graphics family, which alone holds
+// them (vulkan_shared.h), in the batch recording: acquires at the
+// frame's start, all of it beside a texture's first frame, and releases
+// at its end.
+static void HandShared(const mrhiVulkanRecording* recording, bool release)
+{
+    const mrhiVulkanFrames* frames = recording->frames;
+    const mrhiDriverFrame* frame = recording->frame;
+    uint32_t own = frames->sharing->families[0];
+    VkImageMemoryBarrier2 barriers[HANDED];
+    VkDependencyInfo dependency = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .pImageMemoryBarriers = barriers,
+    };
+    for (uint32_t i = 0; i < frame->resourceCount; ++i)
+    {
+        const mrhiDriverResource* resource = &frame->resources[i];
+        const mrhiVulkanTexture* texture = resource->kind == mrhiDriverDeviceTexture
+                                               ? &frames->objects->textures[resource->handle - 1]
+                                               : nullptr;
+        if (texture == nullptr || texture->timeline == VK_NULL_HANDLE ||
+            (!release && IsFresh(frame, i + 1)))
+        {
+            continue;
+        }
+        barriers[dependency.imageMemoryBarrierCount++] = (VkImageMemoryBarrier2){
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+            .srcStageMask =
+                release ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_2_NONE,
+            .srcAccessMask = release ? VK_ACCESS_2_MEMORY_WRITE_BIT : VK_ACCESS_2_NONE,
+            .dstStageMask =
+                release ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            .dstAccessMask = release ? VK_ACCESS_2_NONE
+                                     : VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .srcQueueFamilyIndex = release ? own : VK_QUEUE_FAMILY_EXTERNAL,
+            .dstQueueFamilyIndex = release ? VK_QUEUE_FAMILY_EXTERNAL : own,
+            .image = texture->image,
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+        };
+        if (dependency.imageMemoryBarrierCount == HANDED)
+        {
+            frames->api->vkCmdPipelineBarrier2(recording->slot->commands, &dependency);
+            dependency.imageMemoryBarrierCount = 0;
+        }
+    }
+    if (dependency.imageMemoryBarrierCount > 0)
+    {
+        frames->api->vkCmdPipelineBarrier2(recording->slot->commands, &dependency);
+    }
+}
+
 // Opens a batch on a lane that waits for the other lanes' given values.
 static void Open(mrhiVulkanRecording* recording, uint32_t lane, const uint64_t* waits)
 {
@@ -148,9 +219,9 @@ static void Close(mrhiVulkanRecording* recording, uint32_t lane)
 }
 
 // Whether a frame resource is a texture of a depth or stencil format, or
-// one only the graphics family's queue holds: a surface image, or a
-// texture adopted from the program. Queues without graphics copy no
-// depth or stencil aspect.
+// one only the graphics family's queue holds: a surface image, a texture
+// adopted from the program, or a shared texture. Queues without graphics
+// copy no depth or stencil aspect.
 MRHI_NODISCARD static bool NeedsGraphics(const mrhiVulkanRecording* recording, uint32_t index1)
 {
     const mrhiDriverResource* resource = &recording->frame->resources[index1 - 1];
@@ -159,7 +230,9 @@ MRHI_NODISCARD static bool NeedsGraphics(const mrhiVulkanRecording* recording, u
     case mrhiDriverSurfaceImage:
         return true;
     case mrhiDriverDeviceTexture:
-        if (recording->frames->objects->textures[resource->handle - 1].adopted)
+        const mrhiVulkanTexture* texture =
+            &recording->frames->objects->textures[resource->handle - 1];
+        if (texture->adopted || texture->timeline != VK_NULL_HANDLE)
         {
             return true;
         }
@@ -278,7 +351,9 @@ void mrhiVulkanBeginLanes(mrhiVulkanRecording* recording)
         return;
     }
     mrhiVulkanResetQueries(recording);
-    // With more than one lane the resets are a batch every lane waits for.
+    HandShared(recording, false);
+    // With more than one lane the resets and the acquires are a batch
+    // every lane waits for.
     if (recording->several)
     {
         Close(recording, 0);
@@ -353,6 +428,7 @@ void mrhiVulkanEndLanes(mrhiVulkanRecording* recording)
 
 void mrhiVulkanCloseLanes(mrhiVulkanRecording* recording)
 {
+    HandShared(recording, true);
     Close(recording, 0);
 }
 
