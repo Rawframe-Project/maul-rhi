@@ -5,6 +5,20 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.31.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.30.0...v0.31.0) (2026-11-29)
+
+
+### Added
+
+* **metal:** share textures between processes on macOS ([#552](https://github.com/Rawframe-Project/maul-rhi/issues/552)) ([cc215ee](https://github.com/Rawframe-Project/maul-rhi/commit/cc215eea2074e7c9daad09b369da38f313d71965)), closes [#543](https://github.com/Rawframe-Project/maul-rhi/issues/543)
+* **vulkan:** share textures between processes ([#550](https://github.com/Rawframe-Project/maul-rhi/issues/550)) ([c8616ea](https://github.com/Rawframe-Project/maul-rhi/commit/c8616ea7c0f0c545ca168948ab75acc732ca186b)), closes [#543](https://github.com/Rawframe-Project/maul-rhi/issues/543)
+
+
+### Fixed
+
+* **metal:** build on the macOS 27 SDK without MTLGPUFamilyMac2 ([#553](https://github.com/Rawframe-Project/maul-rhi/issues/553)) ([1a71598](https://github.com/Rawframe-Project/maul-rhi/commit/1a715984bff5f4729b8808ef4c1ba5b34f57b386)), closes [#551](https://github.com/Rawframe-Project/maul-rhi/issues/551)
+* **vulkan:** spare adopted images, free dedicated memory at device end ([#548](https://github.com/Rawframe-Project/maul-rhi/issues/548)) ([9da18ae](https://github.com/Rawframe-Project/maul-rhi/commit/9da18ae200a9e8604c93f8ee7b55def8f1fe642a)), closes [#547](https://github.com/Rawframe-Project/maul-rhi/issues/547)
+
 ## [0.30.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.29.0...v0.30.0) (2026-11-29)
 
 ### Added
