@@ -407,6 +407,43 @@ static void CheckImageAdoption(mrhiDevice* device, VkDevice made, VkPhysicalDevi
     s_device.vkFreeMemory(made, memory, nullptr);
 }
 
+// Objects the program leaves to the device's end: an adopted image, which
+// stays the program's, and a texture and a buffer over half a memory
+// block, so each on memory of its own, which the device frees with
+// itself. The image, its memory, is the result; the validation layer
+// reports any memory left when the adopted device ends.
+static VkImage LeaveToEnd(mrhiDevice* device, VkDevice made, VkPhysicalDevice physical,
+                          uint32_t family, VkDeviceMemory* memoryOut)
+{
+    VkImage image = MakeImage(made, physical, family, memoryOut);
+    CHECK(image != VK_NULL_HANDLE, "an image made to leave");
+    mrhiTextureVulkanAdopt adopt = {
+        .chain = {.type = mrhi_structTextureVulkanAdopt},
+        .image = (void*)image,
+    };
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.next = &adopt.chain;
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = 16;
+    def.height = 16;
+    def.usage = mrhi_textureRenderTarget | mrhi_textureSampled;
+    mrhiTextureId texture = {0};
+    CHECK(image == VK_NULL_HANDLE || mrhiCreateTexture(device, &def, &texture) == mrhi_success,
+          "an adopted image left");
+    // 64 MiB each, over half of any block (vulkan_memory.c).
+    def.next = nullptr;
+    def.width = 4096;
+    def.height = 4096;
+    def.usage = mrhi_textureSampled;
+    CHECK(mrhiCreateTexture(device, &def, &texture) == mrhi_success, "a large texture left");
+    mrhiBufferDef buffer = mrhiDefaultBufferDef();
+    buffer.size = UINT64_C(64) << 20;
+    buffer.usage = mrhi_bufferStorage;
+    mrhiBufferId left = {0};
+    CHECK(mrhiCreateBuffer(device, &buffer, &left) == mrhi_success, "a large buffer left");
+    return image;
+}
+
 // A native pass between two of the library's: a texture uploaded,
 // cleared by the program's own command buffer, and read back, the
 // clear's texels coming back; the native objects the device borrows
@@ -716,9 +753,19 @@ static void CheckDeviceAdoption(mrhiInstance* instance, mrhiAdapterId adapter)
     CheckNativePass(device, made, s_instance, (VkPhysicalDevice)physical, family);
     CheckImageAdoption(device, made, (VkPhysicalDevice)physical, family,
                        def.features.bindlessSampling);
+    VkDeviceMemory leftMemory = VK_NULL_HANDLE;
+    VkImage left = LeaveToEnd(device, made, (VkPhysicalDevice)physical, family, &leftMemory);
     mrhiDestroyDevice(device);
-    // The device outlives the library's hold of it.
+    // The device outlives the library's hold of it, and so does the image
+    // left adopted, which the program still uses and ends.
     CHECK(s_device.vkDeviceWaitIdle(made) == VK_SUCCESS, "the adopted device still alive");
+    if (left != VK_NULL_HANDLE)
+    {
+        Transition(made, family, left, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        s_device.vkDestroyImage(made, left, nullptr);
+        s_device.vkFreeMemory(made, leftMemory, nullptr);
+    }
     s_device.vkDestroyDevice(made, nullptr);
     // A later description replaces the earlier one.
     CHECK(mrhiInstance_DescribeVulkanDevice(instance, &def, &info, &physical) == mrhi_success,
