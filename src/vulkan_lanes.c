@@ -111,16 +111,15 @@ MRHI_NODISCARD static bool IsFresh(const mrhiDriverFrame* frame, uint32_t index1
 #define HANDED 16
 
 // Moves the frame's shared textures, resting sampled, between
-// VK_QUEUE_FAMILY_EXTERNAL and the device's families in the batch
-// recording: acquires at the frame's start, all of it beside a texture's
-// first frame, and releases at its end. A concurrent image is acquired
-// for all the families it is shared by.
+// VK_QUEUE_FAMILY_EXTERNAL and the graphics family, which alone holds
+// them (vulkan_shared.h), in the batch recording: acquires at the
+// frame's start, all of it beside a texture's first frame, and releases
+// at its end.
 static void HandShared(const mrhiVulkanRecording* recording, bool release)
 {
     const mrhiVulkanFrames* frames = recording->frames;
     const mrhiDriverFrame* frame = recording->frame;
-    uint32_t own =
-        frames->sharing->count > 1 ? VK_QUEUE_FAMILY_IGNORED : frames->sharing->families[0];
+    uint32_t own = frames->sharing->families[0];
     VkImageMemoryBarrier2 barriers[HANDED];
     VkDependencyInfo dependency = {
         .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
@@ -220,9 +219,9 @@ static void Close(mrhiVulkanRecording* recording, uint32_t lane)
 }
 
 // Whether a frame resource is a texture of a depth or stencil format, or
-// one only the graphics family's queue holds: a surface image, or a
-// texture adopted from the program. Queues without graphics copy no
-// depth or stencil aspect.
+// one only the graphics family's queue holds: a surface image, a texture
+// adopted from the program, or a shared texture. Queues without graphics
+// copy no depth or stencil aspect.
 MRHI_NODISCARD static bool NeedsGraphics(const mrhiVulkanRecording* recording, uint32_t index1)
 {
     const mrhiDriverResource* resource = &recording->frame->resources[index1 - 1];
@@ -231,7 +230,9 @@ MRHI_NODISCARD static bool NeedsGraphics(const mrhiVulkanRecording* recording, u
     case mrhiDriverSurfaceImage:
         return true;
     case mrhiDriverDeviceTexture:
-        if (recording->frames->objects->textures[resource->handle - 1].adopted)
+        const mrhiVulkanTexture* texture =
+            &recording->frames->objects->textures[resource->handle - 1];
+        if (texture->adopted || texture->timeline != VK_NULL_HANDLE)
         {
             return true;
         }

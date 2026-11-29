@@ -446,6 +446,11 @@ static mrhiResult MakeImage(const mrhiVulkanObjects* objects, const mrhiVulkanSh
     mrhiVulkanImage image;
     mrhiVulkanImageOf(def, objects->depthStencil, objects->sharing, &image);
     image.info.usage = SharedUsages(shares, def->format);
+    // Exclusive to the graphics family on every device, adopted ones with
+    // a single family among them, so that both sides' create infos match.
+    image.info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    image.info.queueFamilyIndexCount = 0;
+    image.info.pQueueFamilyIndices = nullptr;
     const VkExternalMemoryImageCreateInfo external = {
         .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
         .handleTypes = MEMORY_HANDLE,

@@ -7,9 +7,12 @@
 // Windows, a file descriptor elsewhere. Both sides make the image alike,
 // of every usage a shared texture of its format may take, whatever
 // usages the def gives, so that the memory fits it and the importer may
-// use it as the maker could. Between frames the image rests
-// sampled and belongs to VK_QUEUE_FAMILY_EXTERNAL: a frame acquires it
-// at its start and releases it at its end.
+// use it as the maker could. The image is exclusive to the graphics
+// family, whatever families the device shares its other images by: a
+// device adopted from the program has that one family alone. So its
+// passes run on the graphics lane, as an adopted texture's do. Between
+// frames the image rests sampled and belongs to VK_QUEUE_FAMILY_EXTERNAL:
+// a frame acquires it at its start and releases it at its end.
 
 #ifndef MAUL_RHI_SRC_VULKAN_SHARED_H
 #define MAUL_RHI_SRC_VULKAN_SHARED_H

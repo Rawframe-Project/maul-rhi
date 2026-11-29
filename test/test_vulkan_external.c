@@ -26,6 +26,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+// The close of a shared texture's handles.
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 // The functions the test calls, read from the loader.
 static mrhiVulkan s_vulkan;
 // The functions of the instance the test made, and that instance.
@@ -670,6 +678,108 @@ static VkInstance MakeInstance(void)
                                                                               : VK_NULL_HANDLE;
 }
 
+// What the create info of an image on exported or imported memory says,
+// as the library gave it to vkCreateImage, which the entry the adopted
+// instance reads its functions through records.
+typedef struct SharedImage
+{
+    VkImageCreateFlags flags;
+    VkFormat format;
+    VkExtent3D extent;
+    uint32_t mips;
+    uint32_t layers;
+    VkSampleCountFlagBits samples;
+    VkImageTiling tiling;
+    VkImageUsageFlags usage;
+    VkSharingMode sharing;
+    uint32_t familyCount;
+    uint32_t families[4];
+    VkExternalMemoryHandleTypeFlags handles;
+} SharedImage;
+
+static SharedImage s_sharedImages[2];
+static uint32_t s_sharedImageCount;
+
+static VKAPI_ATTR VkResult VKAPI_CALL RecordImage(VkDevice device, const VkImageCreateInfo* info,
+                                                  const VkAllocationCallbacks* allocator,
+                                                  VkImage* imageOut)
+{
+    const VkBaseInStructure* next = info->pNext;
+    while (next != nullptr && next->sType != VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO)
+    {
+        next = next->pNext;
+    }
+    if (next != nullptr && s_sharedImageCount < 2)
+    {
+        SharedImage* image = &s_sharedImages[s_sharedImageCount++];
+        *image = (SharedImage){
+            .flags = info->flags,
+            .format = info->format,
+            .extent = info->extent,
+            .mips = info->mipLevels,
+            .layers = info->arrayLayers,
+            .samples = info->samples,
+            .tiling = info->tiling,
+            .usage = info->usage,
+            .sharing = info->sharingMode,
+            .familyCount = info->queueFamilyIndexCount,
+            .handles = ((const VkExternalMemoryImageCreateInfo*)next)->handleTypes,
+        };
+        for (uint32_t i = 0; i < info->queueFamilyIndexCount && i < 4; ++i)
+        {
+            image->families[i] = info->pQueueFamilyIndices[i];
+        }
+    }
+    PFN_vkVoidFunction found = s_made.vkGetDeviceProcAddr(device, "vkCreateImage");
+    PFN_vkCreateImage create = nullptr;
+    memcpy((void*)&create, (const void*)&found, sizeof(create));
+    return create(device, info, allocator, imageOut);
+}
+
+// vkGetDeviceProcAddr for the adopted instance: vkCreateImage recorded.
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL RecordingDevice(VkDevice device, const char* name)
+{
+    if (strcmp(name, "vkCreateImage") == 0)
+    {
+        PFN_vkVoidFunction recorded = nullptr;
+        PFN_vkCreateImage create = RecordImage;
+        memcpy((void*)&recorded, (const void*)&create, sizeof(recorded));
+        return recorded;
+    }
+    return s_made.vkGetDeviceProcAddr(device, name);
+}
+
+// vkGetInstanceProcAddr for the adopted instance: the loader's, but for
+// vkGetDeviceProcAddr.
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL RecordingEntry(VkInstance instance,
+                                                               const char* name)
+{
+    if (strcmp(name, "vkGetDeviceProcAddr") == 0)
+    {
+        PFN_vkVoidFunction recording = nullptr;
+        PFN_vkGetDeviceProcAddr get = RecordingDevice;
+        memcpy((void*)&recording, (const void*)&get, sizeof(recording));
+        return recording;
+    }
+    return s_vulkan.vkGetInstanceProcAddr(instance, name);
+}
+
+// Whether two recorded images were made alike.
+static bool SameImage(const SharedImage* a, const SharedImage* b)
+{
+    bool same = a->flags == b->flags && a->format == b->format &&
+                a->extent.width == b->extent.width && a->extent.height == b->extent.height &&
+                a->extent.depth == b->extent.depth && a->mips == b->mips &&
+                a->layers == b->layers && a->samples == b->samples && a->tiling == b->tiling &&
+                a->usage == b->usage && a->sharing == b->sharing &&
+                a->familyCount == b->familyCount && a->handles == b->handles;
+    for (uint32_t i = 0; same && i < a->familyCount && i < 4; ++i)
+    {
+        same = a->families[i] == b->families[i];
+    }
+    return same;
+}
+
 static mrhiInstanceVulkanAdopt AdoptOf(VkInstance instance)
 {
     static const char surface[] = VK_KHR_SURFACE_EXTENSION_NAME;
@@ -680,11 +790,138 @@ static mrhiInstanceVulkanAdopt AdoptOf(VkInstance instance)
         .extensions = s_surface ? surface : nullptr,
         .extensionsLength = s_surface ? sizeof(surface) : 0,
     };
-    static_assert(sizeof(adopt.getInstanceProcAddr) == sizeof(s_vulkan.vkGetInstanceProcAddr),
-                  "function pointers");
-    memcpy((void*)&adopt.getInstanceProcAddr, (const void*)&s_vulkan.vkGetInstanceProcAddr,
+    // Read through the recording entry, so that shared images' create
+    // infos are seen.
+    PFN_vkGetInstanceProcAddr entry = RecordingEntry;
+    static_assert(sizeof(adopt.getInstanceProcAddr) == sizeof(entry), "function pointers");
+    memcpy((void*)&adopt.getInstanceProcAddr, (const void*)&entry,
            sizeof(adopt.getInstanceProcAddr));
     return adopt;
+}
+
+// Closes the program's handles of an import: NT handles on Windows, file
+// descriptors elsewhere.
+static void CloseShared(const mrhiSharedTexture* shared)
+{
+#ifdef _WIN32
+    CloseHandle((HANDLE)(uintptr_t)shared->memory);
+    CloseHandle((HANDLE)(uintptr_t)shared->timeline);
+#else
+    (void)close((int)shared->memory);
+    (void)close((int)shared->timeline);
+#endif
+}
+
+static bool IsReady(mrhiDevice* device, mrhiTextureId texture)
+{
+    bool ready = false;
+    CHECK(mrhiTexture_IsSharedReady(device, texture, &ready) == mrhi_success, "asked");
+    return ready;
+}
+
+// A turn on a shared texture of 16 by 16 texels in a transfer pass, which
+// a device with a transfer family would run there: texels written, or
+// the other side's read back and compared, and the texture handed over.
+static void ShareTurn(mrhiDevice* device, mrhiTextureId texture, const uint8_t* upload,
+                      const uint8_t* expected)
+{
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId shared = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiImportTexture(device, texture, &shared) == mrhi_success,
+          "imported in its turn");
+    mrhiAccess access =
+        Whole(shared, upload != nullptr ? mrhi_accessCopyDestination : mrhi_accessCopySource);
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.passClass = mrhi_passTransfer;
+    def.accesses = &access;
+    def.accessCount = 1;
+    def.neverCull = true;
+    mrhiPassId pass = {0};
+    const mrhiTextureCopy texels = {.resource = shared};
+    const mrhiTexelLayout layout = {.bytesPerRow = 64, .rowsPerImage = 16};
+    const mrhiExtent3d extent = {16, 16, 1};
+    mrhiRequestId read = {0};
+    mrhiRequestId token = {0};
+    CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success &&
+              mrhiResource_HandOver(device, shared) == mrhi_success &&
+              mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, pass) == mrhi_success &&
+              (upload != nullptr
+                   ? mrhiPass_WriteTexture(device, pass, &texels, upload, 1024, &layout, &extent)
+                   : mrhiPass_ReadTexture(device, pass, &texels, &extent, &read)) == mrhi_success &&
+              mrhiPass_End(device, pass) == mrhi_success &&
+              mrhiDevice_SubmitFrame(device, &token) == mrhi_success &&
+              mrhiRequest_WaitFrame(device, token, UINT64_C(10000000000)) == mrhi_success,
+          "a turn run and handed over");
+    mrhiDeviceNotification record;
+    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+    {
+    }
+    if (expected != nullptr)
+    {
+        uint8_t taken[1024] = {0};
+        size_t size = 0;
+        CHECK(mrhiRequest_TakeReadback(device, read, taken, sizeof(taken), &size) == mrhi_success &&
+                  size == sizeof(taken) && memcmp(taken, expected, sizeof(taken)) == 0,
+              "the other device's texels");
+    }
+}
+
+// A texture one device makes and shares, which the other opens: the
+// maker's texels reach the opener, and the turn comes back.
+static void ShareBetween(mrhiDevice* maker, mrhiDevice* opener, uint8_t seed)
+{
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = 16;
+    def.height = 16;
+    def.usage = mrhi_textureSampled | mrhi_textureCopyDestination | mrhi_textureShared;
+    mrhiTextureId made = {0};
+    mrhiSharedTextureDef open = mrhiDefaultSharedTextureDef();
+    mrhiTextureId opened = {0};
+    s_sharedImageCount = 0;
+    CHECK(mrhiCreateTexture(maker, &def, &made) == mrhi_success &&
+              mrhiTexture_ExportShared(maker, made, &open.shared) == mrhi_success,
+          "made and exported");
+    CHECK(mrhiImportSharedTexture(opener, &open, &opened) == mrhi_success, "opened");
+    // Opaque memory binds only to an image made as the maker's was.
+    CHECK(s_sharedImageCount == 2 && SameImage(&s_sharedImages[0], &s_sharedImages[1]),
+          "the opener's image made as the maker's");
+    CloseShared(&open.shared);
+    uint8_t texels[1024];
+    for (size_t i = 0; i < sizeof(texels); ++i)
+    {
+        texels[i] = (uint8_t)(i * seed + 3);
+    }
+    ShareTurn(maker, made, texels, nullptr);
+    CHECK(IsReady(opener, opened), "the opener's turn");
+    ShareTurn(opener, opened, nullptr, texels);
+    CHECK(IsReady(maker, made), "back to the maker");
+    CHECK(mrhiDestroyTexture(opener, opened) == mrhi_success &&
+              mrhiDestroyTexture(maker, made) == mrhi_success,
+          "both ended");
+}
+
+// Shared textures between an adopted device, which has the graphics
+// family alone, and one the library makes, which may share its images
+// over a compute and a transfer family too: each side makes its image
+// as the other does, each way.
+static void CheckMixedSharing(mrhiInstance* instance, mrhiAdapterId adapter, mrhiDevice* adopted)
+{
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    def.features.sharedTextures = true;
+    mrhiResult status = mrhi_success;
+    mrhiDevice* made = Open(instance, &def, &status);
+    CHECK(made != nullptr && status == mrhi_success, "a device of the library's sharing");
+    if (made == nullptr)
+    {
+        return;
+    }
+    ShareBetween(made, adopted, 5);
+    ShareBetween(adopted, made, 7);
+    mrhiDestroyDevice(made);
 }
 
 // A device made from a description and adopted, then the refusals of
@@ -698,6 +935,8 @@ static void CheckDeviceAdoption(mrhiInstance* instance, mrhiAdapterId adapter)
     mrhiFeatures granted = {0};
     CHECK(mrhiAdapter_GetFeatures(instance, adapter, &granted) == mrhi_success, "the features");
     def.features.bindlessSampling = granted.bindlessSampling;
+    // Sharing, where the adapter grants it.
+    def.features.sharedTextures = granted.sharedTextures;
     mrhiDeviceVulkanAdopt adopt = {.chain = {.type = mrhi_structDeviceVulkanAdopt}};
     mrhiDeviceDef adopting = def;
     adopting.next = &adopt.chain;
@@ -753,6 +992,10 @@ static void CheckDeviceAdoption(mrhiInstance* instance, mrhiAdapterId adapter)
     CheckNativePass(device, made, s_instance, (VkPhysicalDevice)physical, family);
     CheckImageAdoption(device, made, (VkPhysicalDevice)physical, family,
                        def.features.bindlessSampling);
+    if (granted.sharedTextures)
+    {
+        CheckMixedSharing(instance, adapter, device);
+    }
     VkDeviceMemory leftMemory = VK_NULL_HANDLE;
     VkImage left = LeaveToEnd(device, made, (VkPhysicalDevice)physical, family, &leftMemory);
     mrhiDestroyDevice(device);
