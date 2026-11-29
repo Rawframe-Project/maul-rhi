@@ -16,6 +16,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 
+#include "bench_clock.h"
 #include "harness.h"
 
 #include "shaders/triangle_container.h"
@@ -24,7 +25,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 // The draws one frame records, and the passes of the pass frame.
 #define DRAWS  10000
@@ -36,13 +36,6 @@
 
 // The width of a result's name, as printed and as read back.
 #define NAME_WIDTH 32
-
-static double Seconds(void)
-{
-    struct timespec now;
-    timespec_get(&now, TIME_UTC);
-    return (double)now.tv_sec + (double)now.tv_nsec * 1e-9;
-}
 
 // The baseline's lines, read whole.
 static char s_baseline[16384];
@@ -101,7 +94,7 @@ static void DrawFrame(Sample* sample, mrhiGraphicsPipelineId pipeline, double* d
                       double* frameOut)
 {
     mrhiDevice* device = sample->device;
-    double start = Seconds();
+    double start = BenchSeconds();
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     mrhiTextureDef targetDef = mrhiDefaultTextureDef();
     targetDef.format = mrhi_formatRgba8Unorm;
@@ -123,18 +116,18 @@ static void DrawFrame(Sample* sample, mrhiGraphicsPipelineId pipeline, double* d
             mrhiDevice_CompileFrame(device) == mrhi_success &&
             mrhiPass_Begin(device, draw) == mrhi_success &&
             mrhiPass_SetGraphicsPipeline(device, draw, pipeline) == mrhi_success;
-    double drawing = Seconds();
+    double drawing = BenchSeconds();
     for (uint32_t i = 0; i < DRAWS && ready; ++i)
     {
         const float color[4] = {(float)(i % 7) / 7.0f, 0.5f, 0.25f, 1.0f};
         ready = mrhiPass_SetRootBlock(device, draw, 0, color, sizeof(color)) == mrhi_success &&
                 mrhiPass_Draw(device, draw, 3, 1, 0, 0) == mrhi_success;
     }
-    double drawn = Seconds();
+    double drawn = BenchSeconds();
     mrhiRequestId token = {0};
     ready = ready && mrhiPass_End(device, draw) == mrhi_success &&
             mrhiDevice_SubmitFrame(device, &token) == mrhi_success;
-    double submitted = Seconds();
+    double submitted = BenchSeconds();
     SampleCheck(sample, ready && SampleWait(sample, token), "the draw frame");
     *drawsOut = drawn - drawing;
     *frameOut = submitted - start;
@@ -146,7 +139,7 @@ static void DrawFrame(Sample* sample, mrhiGraphicsPipelineId pipeline, double* d
 static void PassFrame(Sample* sample, double* passesOut, double* compileOut)
 {
     mrhiDevice* device = sample->device;
-    double start = Seconds();
+    double start = BenchSeconds();
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
     bufferDef.size = 256;
@@ -170,9 +163,9 @@ static void PassFrame(Sample* sample, double* passesOut, double* compileOut)
         def.neverCull = i + 1 == PASSES;
         ready = mrhiAddPass(device, &def, &passes[i]) == mrhi_success;
     }
-    double compiling = Seconds();
+    double compiling = BenchSeconds();
     ready = ready && mrhiDevice_CompileFrame(device) == mrhi_success;
-    double compiled = Seconds();
+    double compiled = BenchSeconds();
     static const uint8_t bytes[16] = {1, 2, 3, 4};
     for (uint32_t i = 0; i < PASSES && ready; ++i)
     {
@@ -185,7 +178,7 @@ static void PassFrame(Sample* sample, double* passesOut, double* compileOut)
     }
     mrhiRequestId token = {0};
     ready = ready && mrhiDevice_SubmitFrame(device, &token) == mrhi_success;
-    double submitted = Seconds();
+    double submitted = BenchSeconds();
     SampleCheck(sample, ready && SampleWait(sample, token), "the pass frame");
     *passesOut = submitted - start;
     *compileOut = compiled - compiling;
@@ -214,10 +207,10 @@ static bool ZeroFrame(Sample* sample, uint64_t bytes, double* zeroOut)
         mrhiRequestId token = {0};
         bool ready = mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
                      mrhiImportBuffer(device, buffer, &resource) == mrhi_success;
-        double start = Seconds();
+        double start = BenchSeconds();
         ready = ready && mrhiDevice_SubmitFrame(device, &token) == mrhi_success;
         SampleCheck(sample, ready && SampleWait(sample, token), "the zeroing frame");
-        took[i] = Seconds() - start;
+        took[i] = BenchSeconds() - start;
     }
     SampleCheck(sample, mrhiDestroyBuffer(device, buffer) == mrhi_success, "the buffer destroyed");
     *zeroOut = took[0] - took[1];
