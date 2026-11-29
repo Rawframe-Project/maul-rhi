@@ -20,6 +20,7 @@
 #include "invariant.h"
 #include "metal_device.h"
 #include "metal_frame.h"
+#include "metal_shared.h"
 #include "metal_surface.h"
 
 #import <QuartzCore/CAMetalLayer.h>
@@ -180,6 +181,7 @@ static mrhiFeatures FeaturesOf(id<MTLDevice> device)
         .indirectFirstInstance = true,
         .multiDrawIndirectCount = true,
         .multiview = ViewsOf(device) > 1,
+        .sharedTextures = MRHI_METAL_SHARES,
     };
 }
 

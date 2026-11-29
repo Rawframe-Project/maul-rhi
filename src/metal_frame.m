@@ -10,8 +10,10 @@
 // command buffers are committed, since they hold them until they finish.
 // The query sets a frame resolves are cleared to 0 before its passes, so
 // a query it never writes resolves to 0. The last command buffer's
-// completion only signals a semaphore, which waits take with their
-// deadline; polls read the command buffers' status.
+// completion hands the frame's shared textures over and signals a
+// semaphore, which waits take with their deadline; polls read the
+// command buffers' status, and report a frame only once that completion
+// has settled it, so that the core sees a hand-over by then.
 
 #include "metal_frame.h"
 
@@ -20,8 +22,10 @@
 #include "metal_lanes.h"
 #include "metal_pipeline.h"
 #include "metal_resource.h"
+#include "metal_shared.h"
 #include "metal_surface.h"
 
+#include <sched.h>
 #include <string.h>
 
 // Clamps counted multi-draws' records: each thread copies a record of
@@ -118,7 +122,8 @@ mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames)
                : mrhi_errorPlatform;
 }
 
-// Releases the command buffers a slot's frame committed.
+// Releases the command buffers a slot's frame committed and the
+// timelines it handed over.
 static void Release(mrhiMetalSlot* slot)
 {
     mrhiMetalCommits* commits = &slot->commits;
@@ -128,6 +133,21 @@ static void Release(mrhiMetalSlot* slot)
         commits->buffers[i] = nil;
     }
     commits->count = 0;
+    for (uint32_t i = 0; i < commits->handOverCount; ++i)
+    {
+        CFRelease(commits->handOvers[i].timeline);
+    }
+    commits->handOverCount = 0;
+}
+
+// Waits until the last completion has settled a frame whose command
+// buffers have all completed: it runs just after.
+static void Settle(const mrhiMetalCommits* commits)
+{
+    while (!atomic_load_explicit(&commits->settled, memory_order_acquire))
+    {
+        sched_yield();
+    }
 }
 
 // The slot's state: the first command buffer that failed, else whether
@@ -170,6 +190,7 @@ void mrhiMetalCloseFrames(mrhiMetalFrames* frames)
         {
             [slot->commits.buffers[i] waitUntilCompleted];
         }
+        Settle(&slot->commits);
         Release(slot);
         dispatch_release(slot->commits.done);
     }
@@ -318,6 +339,20 @@ static void Record(mrhiMetalFrames* frames, mrhiMetalSlot* slot, const mrhiDrive
     // One more than the buffers committed, so that the frame is not done
     // before its last buffer is committed.
     atomic_store_explicit(&commits->running, 1, memory_order_relaxed);
+    atomic_store_explicit(&commits->settled, false, memory_order_relaxed);
+    commits->handOverCount = 0;
+    for (uint32_t i = 0; i < frame->resourceCount; ++i)
+    {
+        const mrhiDriverResource* resource = &frame->resources[i];
+        if (resource->sharedSignal != 0)
+        {
+            IOSurfaceRef timeline = mrhiMetalTimelineOf(resource->handle);
+            MRHI_ASSERT(resource->kind == mrhiDriverDeviceTexture && timeline != nullptr);
+            CFRetain(timeline);
+            commits->handOvers[commits->handOverCount++] =
+                (mrhiMetalHandOver){.timeline = timeline, .from = resource->sharedSignal - 1};
+        }
+    }
     id<MTLCommandBuffer> commands = mrhiMetalBeginLanes(&frames->lanes, frame, commits);
     mrhiMetalEncoder* encoder = frames->encoder;
     *encoder = (mrhiMetalEncoder){
@@ -364,10 +399,7 @@ static void Record(mrhiMetalFrames* frames, mrhiMetalSlot* slot, const mrhiDrive
         }
     }
     mrhiMetalFinishLanes(&frames->lanes);
-    if (atomic_fetch_sub_explicit(&commits->running, 1, memory_order_acq_rel) == 1)
-    {
-        dispatch_semaphore_signal(commits->done);
-    }
+    mrhiMetalCompleted(commits);
     slot->ring = frame->readbackRing;
     slot->low = encoder->low;
     slot->high = encoder->high;
@@ -439,7 +471,8 @@ size_t mrhiMetalPollFrames(mrhiMetalFrames* frames, mrhiDriverEvent* events, siz
             events[moved++] = (mrhiDriverEvent){.tag = 0, .outcome = mrhi_errorDeviceLost};
             break;
         }
-        if (status != MTLCommandBufferStatusCompleted)
+        if (status != MTLCommandBufferStatusCompleted ||
+            !atomic_load_explicit(&slot->commits.settled, memory_order_acquire))
         {
             break;
         }
@@ -466,8 +499,11 @@ bool mrhiMetalWaitFrame(mrhiMetalFrames* frames, uint64_t tag, uint64_t timeoutN
         {
             return false;
         }
-        // Signalled again, so that later waits for the frame pass.
+        // Signalled again, so that later waits for the frame pass; and
+        // settled, which the completion marks just after the signal, so
+        // that the poll that follows reports the frame.
         dispatch_semaphore_signal(slot->commits.done);
+        Settle(&slot->commits);
         return true;
     }
     return true;

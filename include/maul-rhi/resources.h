@@ -428,12 +428,13 @@ extern "C"
         // The bytes of its memory, which the importer checks against its own.
         uint64_t bytes;
         // Its memory's handle: an NT HANDLE on Windows, a file descriptor on
-        // Linux and Android, an IOSurface id on Apple systems.
+        // Linux and Android, a mach port send right of an IOSurface on macOS.
         uint64_t memory;
         // Its timeline's handle, which orders the two sides' turns: an NT
         // HANDLE of a shared fence or timeline semaphore on Windows, a file
         // descriptor of a timeline semaphore on Linux and Android, a mach port
-        // of an MTLSharedEvent on Apple systems.
+        // send right of an IOSurface on macOS whose first 8 bytes hold the
+        // timeline as a 64-bit value.
         uint64_t timeline;
         // The turn the export was made in, from which the importer counts its
         // own.

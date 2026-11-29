@@ -2309,7 +2309,7 @@
                 },
                 "metal": {
                   "class": "restricted",
-                  "note": "an IOSurface-backed texture and an MTLSharedEvent (not granted yet)"
+                  "note": "on macOS: an IOSurface-backed texture, and a second IOSurface holding its timeline, both shared as mach ports; MTLSharedEvent crosses processes only through XPC"
                 },
                 "web_gpu": {
                   "class": "absent_rejected",
@@ -8927,7 +8927,7 @@
                 },
                 "metal": {
                   "class": "restricted",
-                  "note": "a texture over an IOSurface"
+                  "note": "a texture in shared storage over an IOSurface, with an IOSurface of 8 bytes holding its timeline"
                 },
                 "web_gpu": {
                   "class": "absent_rejected",
@@ -9371,12 +9371,12 @@
             {
               "name": "memory",
               "type": "uint64",
-              "doc": "Its memory's handle: an NT HANDLE on Windows, a file descriptor on Linux and Android, an IOSurface id on Apple systems."
+              "doc": "Its memory's handle: an NT HANDLE on Windows, a file descriptor on Linux and Android, a mach port send right of an IOSurface on macOS."
             },
             {
               "name": "timeline",
               "type": "uint64",
-              "doc": "Its timeline's handle, which orders the two sides' turns: an NT HANDLE of a shared fence or timeline semaphore on Windows, a file descriptor of a timeline semaphore on Linux and Android, a mach port of an MTLSharedEvent on Apple systems."
+              "doc": "Its timeline's handle, which orders the two sides' turns: an NT HANDLE of a shared fence or timeline semaphore on Windows, a file descriptor of a timeline semaphore on Linux and Android, a mach port send right of an IOSurface on macOS whose first 8 bytes hold the timeline as a 64-bit value."
             },
             {
               "name": "turn",
@@ -9400,7 +9400,7 @@
             },
             "metal": {
               "class": "restricted",
-              "note": "the IOSurface's id and the MTLSharedEvent's handle; the device's registryID"
+              "note": "IOSurfaceCreateMachPort of the two surfaces; the device's registryID; an id from arc4random_buf"
             },
             "web_gpu": {
               "class": "absent_rejected",
@@ -9477,7 +9477,7 @@
                 },
                 "metal": {
                   "class": "restricted",
-                  "note": "an IOSurface looked up by id, and the MTLSharedEvent from its handle"
+                  "note": "IOSurfaceLookupFromMachPort of the two surfaces"
                 },
                 "web_gpu": {
                   "class": "absent_rejected",
@@ -9544,7 +9544,7 @@
             },
             "metal": {
               "class": "restricted",
-              "note": "the IOSurface's id and newSharedEventHandle (not granted yet)"
+              "note": "IOSurfaceCreateMachPort, twice"
             },
             "web_gpu": {
               "class": "absent_rejected",
@@ -9595,7 +9595,7 @@
             },
             "metal": {
               "class": "restricted",
-              "note": "newTextureWithDescriptor:iosurface:plane: and newSharedEventWithHandle: (not granted yet)"
+              "note": "IOSurfaceLookupFromMachPort of both surfaces, the texture surface's size and bytes checked, then newTextureWithDescriptor:iosurface:plane:"
             },
             "web_gpu": {
               "class": "absent_rejected",
@@ -9646,7 +9646,7 @@
             },
             "metal": {
               "class": "restricted",
-              "note": "MTLSharedEvent's signaledValue (not granted yet)"
+              "note": "an atomic load of the timeline surface's 64-bit value"
             },
             "web_gpu": {
               "class": "absent_rejected",
@@ -13014,7 +13014,7 @@
             },
             "metal": {
               "class": "restricted",
-              "note": "encodeSignalEvent:value: on the MTLSharedEvent (not granted yet)"
+              "note": "the completion of the frame's last command buffer moves the timeline surface's value on by an atomic compare and exchange, before the frame is reported finished"
             },
             "web_gpu": {
               "class": "absent_rejected",
