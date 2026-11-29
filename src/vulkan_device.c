@@ -87,7 +87,9 @@ static mrhiResult StatusOf(VkResult result)
     }
 }
 
-// Destroys the objects the core leaves to the device's end.
+// Destroys the objects the core leaves to the device's end: buffers and
+// textures with their memory, dedicated memory too, but never an adopted
+// image, which stays the program's.
 static void DestroyObjects(mrhiVulkanObjects* objects)
 {
     for (uint32_t i = 0; i < objects->viewSlots.capacity; ++i)
@@ -104,11 +106,17 @@ static void DestroyObjects(mrhiVulkanObjects* objects)
     }
     for (uint32_t i = 0; i < objects->bufferSlots.capacity; ++i)
     {
-        objects->api->vkDestroyBuffer(objects->device, objects->buffers[i].buffer, nullptr);
+        if (objects->buffers[i].buffer != VK_NULL_HANDLE)
+        {
+            mrhiVulkanDestroyBuffer(objects, i + 1);
+        }
     }
     for (uint32_t i = 0; i < objects->textureSlots.capacity; ++i)
     {
-        objects->api->vkDestroyImage(objects->device, objects->textures[i].image, nullptr);
+        if (objects->textures[i].image != VK_NULL_HANDLE)
+        {
+            mrhiVulkanDestroyTexture(objects, i + 1);
+        }
     }
 }
 
