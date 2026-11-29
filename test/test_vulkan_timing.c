@@ -6,7 +6,8 @@
 // timed present asks for its time only while the queue has room, so a
 // full queue never fails a present; one that cannot ask is presented
 // untimed and answered unknown once its frame has finished; the report
-// read frees the room, and answers its present shown at its time.
+// read frees the room, and answers its present shown at its time. A
+// frame whose submission fails, never presented, takes no room.
 
 #include "test_harness.h"
 #include "vulkan_adapter.h"
@@ -370,8 +371,43 @@ static void TestFullQueue(void)
     mrhiVulkanSwapchainsDestroy(&swapchains);
 }
 
+// Frames whose submission failed: their images were named for presenting
+// but never presented, as mrhiVulkanSubmit leaves them; the queue keeps
+// its room, and the next present asks for its time.
+static void TestFailedSubmissions(void)
+{
+    mrhiVulkanSwapchains swapchains;
+    uint64_t handle = Configured(&swapchains);
+    mrhiVulkanTiming timing;
+    mrhiVulkanLayTiming(&timing, s_timed, 8, &swapchains);
+    s_presents = 0;
+    s_held = 0;
+    for (uint64_t failedFrame = 0; failedFrame < 3; ++failedFrame)
+    {
+        uint64_t image = 0;
+        CHECK(mrhiVulkanAcquire(&swapchains, handle, &image) == mrhi_success, "an image");
+        const mrhiDriverResource resource = {
+            .kind = mrhiDriverSurfaceImage,
+            .needed = true,
+            .handle = handle,
+            .image = image,
+            .timed = true,
+        };
+        const mrhiDriverFrame frame = {.resources = &resource, .resourceCount = 1};
+        CHECK(mrhiVulkanPresentSemaphores(&swapchains, &frame, failedFrame + 1) == 1,
+              "named for presenting");
+        // The submission fails: nothing is presented.
+        mrhiVulkanGiveBack(&swapchains, handle, image);
+    }
+    CHECK(s_presents == 0 && s_slots[0].pending == 0, "no room taken");
+    CHECK(PresentTimed(&swapchains, &timing, handle, 1) && s_asked[0] != 0 && !s_overflowed,
+          "the next present asks for its time");
+    mrhiVulkanSwapchainsDestroy(&swapchains);
+}
+
 int main(void)
 {
     TestFullQueue();
+    TestFailedSubmissions();
     return s_failures == 0 ? 0 : 1;
 }

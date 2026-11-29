@@ -44,7 +44,8 @@ typedef struct mrhiVulkanSwapchain
     // Whether it reports present times, the stage they are asked for, the
     // time domain they are asked in, and the last present's id; the
     // presents that asked their time and whose reports are not read yet,
-    // at least the entries its queue holds; and whether the last present
+    // at least the entries its queue holds, raised by mrhiVulkanPresent
+    // alone and lowered by the reports read; and whether the last present
     // asked its time.
     bool timed;
     VkPresentStageFlagsEXT stage;

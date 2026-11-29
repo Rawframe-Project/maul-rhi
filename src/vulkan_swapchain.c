@@ -468,7 +468,6 @@ uint32_t mrhiVulkanPresentSemaphores(mrhiVulkanSwapchains* swapchains, const mrh
         // for its report: a full queue would fail the present.
         slot->presentId += slot->timed ? 1 : 0;
         slot->asked = slot->timed && resource->timed && slot->pending < swapchains->timingQueue;
-        slot->pending += slot->asked ? 1 : 0;
         swapchains->presentIds[count] = slot->timed ? slot->presentId : 0;
         swapchains->presentTimings[count] = (VkPresentTimingInfoEXT){
             .sType = VK_STRUCTURE_TYPE_PRESENT_TIMING_INFO_EXT,
@@ -515,10 +514,11 @@ bool mrhiVulkanPresent(mrhiVulkanSwapchains* swapchains)
     {
         mrhiVulkanSwapchain* slot = &swapchains->slots[swapchains->presentSlots[i]];
         slot->presented = swapchains->presentResults[i];
-        // A present that failed queued no report.
-        bool failed = slot->asked && slot->presented < 0;
-        slot->pending -= failed ? 1 : 0;
-        slot->asked = slot->asked && !failed;
+        // Only a present that went through queued a report: the count
+        // rises here alone, so a frame whose submission failed, never
+        // presented, takes no room.
+        slot->asked = slot->asked && slot->presented >= 0;
+        slot->pending += slot->asked ? 1 : 0;
     }
     swapchains->presentCount = 0;
     return result != VK_ERROR_DEVICE_LOST;
