@@ -138,6 +138,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/pipeline.c
     src/plan.c
     src/pool.c
+    src/present_time.c
     src/reflection.c
     src/resources.c
     src/sha256.c
@@ -375,6 +376,7 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(busy)
         maul_add_test(alloc_failure)
         maul_add_test(readback WHITEBOX)
+        maul_add_test(present_timing)
         maul_add_test(submit WHITEBOX)
         maul_add_test(acquire WHITEBOX)
         maul_add_test(loss WHITEBOX)
@@ -450,6 +452,13 @@ if(MAUL_RHI_BUILD_TESTS)
             target_compile_definitions(test_conformance PRIVATE MAUL_RHI_D3D12_DRIVER)
             target_link_libraries(test_conformance PRIVATE d3d12 dxgi)
         endif()
+    endif()
+    # The host's monotonic clock that present times are checked against,
+    # CLOCK_MONOTONIC off Windows and Apple systems: POSIX, which strict C
+    # hides.
+    if(NOT WIN32 AND NOT APPLE)
+        set_source_files_properties(test/test_conformance.c PROPERTIES COMPILE_DEFINITIONS
+                                                                      _POSIX_C_SOURCE=200809L)
     endif()
     # The suite's cases are the mustpass list of the SPI version,
     # conformance/mustpass/spi-<N>.txt, which must match what the

@@ -14,6 +14,7 @@
 
 #include "allocator.h"
 #include "command.h"
+#include "driver_untimed.h"
 #include "invariant.h"
 #include "vulkan_adapter.h"
 #include "vulkan_frame.h"
@@ -437,6 +438,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportTexture = ExportTexture,
     .importTexture = ImportTexture,
     .sharedReady = SharedReady,
+    .presentTimes = PresentTimes,
     .timestampPeriod = TimestampPeriod,
     .importPipelineCache = ImportPipelineCache,
     .exportPipelineCache = ExportPipelineCache,

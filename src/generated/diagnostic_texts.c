@@ -306,6 +306,10 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
         return "A frame resource handed over that is not an imported shared texture.";
     case mrhi_diagnosticSharedOpen:
         return "A shared texture's export opened on a device that has it open already.";
+    case mrhi_diagnosticPresentTimings:
+        return "A present time requested past the device's presentTimings budget.";
+    case mrhi_diagnosticPresentTimeRequest:
+        return "A present time requested for a resource that is not a surface image, or twice for an image.";
     default:
         return "An unknown diagnostic code.";
     }

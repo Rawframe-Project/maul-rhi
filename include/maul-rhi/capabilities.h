@@ -64,7 +64,8 @@ extern "C"
         bool bindlessSampling;
         // A heap of every resource kind but uniform buffers.
         bool bindlessHeterogeneous;
-        // Presentation timestamps and a target present time.
+        // When surface images reach the screen
+        // (mrhiResource_RequestPresentTime).
         bool presentTiming;
         // Textures shared with a device in another process, the two taking
         // turns on each (mrhi_textureShared, mrhiTexture_ExportShared,

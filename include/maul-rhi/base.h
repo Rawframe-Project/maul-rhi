@@ -735,6 +735,11 @@ extern "C"
         // A shared texture's export opened on a device that has it open
         // already.
         mrhi_diagnosticSharedOpen = 165,
+        // A present time requested past the device's presentTimings budget.
+        mrhi_diagnosticPresentTimings = 166,
+        // A present time requested for a resource that is not a surface image,
+        // or twice for an image.
+        mrhi_diagnosticPresentTimeRequest = 167,
     };
 
     // A record from an instance's or a device's diagnostic queue.

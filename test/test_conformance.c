@@ -100,9 +100,14 @@ static void ResizeCanvas(int width)
 #include <pthread.h>
 #include <unistd.h>
 #endif
-// The deallocation of a shared texture's mach ports.
+// The deallocation of a shared texture's mach ports, and the host clock
+// present times are given in: mach_absolute_time on Apple systems,
+// QueryPerformanceCounter on Windows, CLOCK_MONOTONIC elsewhere.
 #ifdef __APPLE__
 #include <mach/mach.h>
+#include <mach/mach_time.h>
+#elif !defined(_WIN32)
+#include <time.h>
 #endif
 
 // A label from a string literal, for a def's label and labelLength.
@@ -615,6 +620,7 @@ static Case s_cases[] = {
     {"transfers.zeroed_textures", 0, 0},
     {"swapchain.foreign_sources", 0, 0},
     {"swapchain.present", 0, 0},
+    {"swapchain.present_timing", 0, 0},
     {"loss.simulated", 0, 0},
     {"threads.recording", 0, 0},
     {"limits.retirement", 0, 0},
@@ -4756,6 +4762,280 @@ static size_t CheckDriver(mrhiInstance* instance, mrhiDriverKind driver)
     return count;
 }
 
+// The host's monotonic clock in nanoseconds, the clock present times are
+// given in.
+static uint64_t HostNs(void)
+{
+#if defined(__APPLE__)
+    mach_timebase_info_data_t timebase;
+    (void)mach_timebase_info(&timebase);
+    return mach_absolute_time() * timebase.numer / timebase.denom;
+#elif defined(_WIN32)
+    LARGE_INTEGER count;
+    LARGE_INTEGER frequency;
+    (void)QueryPerformanceCounter(&count);
+    (void)QueryPerformanceFrequency(&frequency);
+    uint64_t ticks = (uint64_t)count.QuadPart;
+    uint64_t perSecond = (uint64_t)frequency.QuadPart;
+    return ticks / perSecond * UINT64_C(1000000000) +
+           ticks % perSecond * UINT64_C(1000000000) / perSecond;
+#else
+    struct timespec now;
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+#endif
+}
+
+// The frames whose present times the case asks for, and the frames it
+// presents after them at most while answers are still owed.
+#define TIMED_FRAMES 16
+#define LATE_FRAMES  64
+
+// What the case has asked and been answered: each timed frame's request,
+// the host time just before its submission, its answers and its time.
+typedef struct Timings
+{
+    mrhiRequestId requests[TIMED_FRAMES];
+    uint64_t submittedNs[TIMED_FRAMES];
+    uint32_t answers[TIMED_FRAMES];
+    mrhiPresentTime times[TIMED_FRAMES];
+    uint32_t answered;
+} Timings;
+
+// Takes the device's records: frames that finished, and present times,
+// each answered once and taken once.
+static void TakeTimings(mrhiDevice* device, Timings* timings)
+{
+    mrhiDeviceNotification record;
+    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+    {
+        CHECK(record.outcome == mrhi_success, "a success");
+        if (record.kind != mrhi_devicePresentTimed)
+        {
+            CHECK(record.kind == mrhi_deviceFrameDone, "a frame done");
+            continue;
+        }
+        uint32_t i = 0;
+        while (i < TIMED_FRAMES && timings->requests[i].index1 != record.request.index1)
+        {
+            ++i;
+        }
+        CHECK(i < TIMED_FRAMES && timings->answers[i] == 0, "a request answered once");
+        if (i == TIMED_FRAMES)
+        {
+            continue;
+        }
+        timings->answers[i] += 1;
+        timings->answered += 1;
+        mrhiPresentTime again;
+        CHECK(mrhiRequest_TakePresentTime(device, record.request, &timings->times[i]) ==
+                      mrhi_success &&
+                  timings->times[i].outcome <= mrhi_presentSkipped &&
+                  mrhiRequest_TakePresentTime(device, record.request, &again) == mrhi_errorStale,
+              "a time, taken once");
+    }
+}
+
+// Presents a frame that clears the surface's image, asking when it
+// reaches the screen when it is a timed one.
+static void PresentTimed(mrhiDevice* device, mrhiSurfaceId surface, uint32_t frame,
+                         Timings* timings)
+{
+    mrhiFrameDef def = mrhiDefaultFrameDef();
+    mrhiResult begun = mrhiDevice_BeginFrame(device, &def);
+    while (begun == mrhi_errorCapacity)
+    {
+        CHECK(mrhiDevice_WaitNotification(device, UINT64_C(10000000000)) == mrhi_success,
+              "a frame finished");
+        TakeTimings(device, timings);
+        begun = mrhiDevice_BeginFrame(device, &def);
+    }
+    mrhiResourceId image = {0};
+    mrhiResult acquired = mrhiAcquireSurfaceImage(device, surface, &image);
+    CHECK(begun == mrhi_success && (acquired == mrhi_success || acquired == mrhi_suboptimal),
+          "an image");
+    if (frame < TIMED_FRAMES)
+    {
+        CHECK(mrhiResource_RequestPresentTime(device, image, &timings->requests[frame]) ==
+                  mrhi_success,
+              "its time requested");
+    }
+    mrhiPassDef pass = mrhiDefaultPassDef();
+    pass.colorTargets[0] = (mrhiColorTarget){
+        .resource = image,
+        .load = mrhi_loadClear,
+        .store = mrhi_storeKeep,
+        .clear = {0.0f, (float)(frame % 2), 1.0f, 1.0f},
+    };
+    pass.colorTargetCount = 1;
+    mrhiPassId clear = {0};
+    CHECK(mrhiAddPass(device, &pass, &clear) == mrhi_success &&
+              mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, clear) == mrhi_success &&
+              mrhiPass_End(device, clear) == mrhi_success,
+          "cleared");
+    if (frame < TIMED_FRAMES)
+    {
+        timings->submittedNs[frame] = HostNs();
+    }
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success, "presented");
+    TakeTimings(device, timings);
+}
+
+// Checks the times of a driver that runs work: a shown image comes after
+// its frame was submitted, later than the image shown before it by at
+// least half the refresh period the display gives, which is under a
+// second; and some image is shown.
+static void CheckShownTimes(const Timings* timings)
+{
+    uint64_t last = 0;
+    uint32_t shown = 0;
+    for (uint32_t i = 0; i < TIMED_FRAMES; ++i)
+    {
+        const mrhiPresentTime* time = &timings->times[i];
+        if (time->outcome != mrhi_presentShown)
+        {
+            CHECK(time->shownNs == 0 && time->refreshNs == 0, "no time for an image not shown");
+            continue;
+        }
+        shown += 1;
+        CHECK(time->shownNs >= timings->submittedNs[i], "shown after its submission");
+        CHECK(time->refreshNs < UINT64_C(1000000000), "a refresh period under a second");
+        CHECK(last == 0 || (time->shownNs > last && time->shownNs - last >= time->refreshNs / 2),
+              "shown after the image before, a refresh on");
+        last = time->shownNs;
+    }
+    CHECK(shown > 0, "an image shown");
+}
+
+// Opens a device on an adapter and configures the surface for it: the
+// device, or NULL.
+static mrhiDevice* OpenPresenting(mrhiInstance* instance, mrhiAdapterId adapter,
+                                  mrhiSurfaceId surface, bool timed)
+{
+    mrhiSurfaceCaps caps;
+    CHECK(mrhiSurface_GetCaps(instance, surface, adapter, &caps) == mrhi_success &&
+              caps.presentable && caps.colorCount > 0,
+          "a surface the adapter presents to");
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    def.features.presentTiming = timed;
+    mrhiDevice* device = nullptr;
+    mrhiRequestId opening;
+    mrhiInstanceNotification record;
+    CHECK(mrhiCreateDevice(instance, &def, &device, &opening) == mrhi_success &&
+              NextInstance(instance, &record) == mrhi_success && record.outcome == mrhi_success,
+          "a device");
+    mrhiSurfaceConfig config = mrhiDefaultSurfaceConfig();
+    config.surface = surface;
+    config.color = caps.colors[0];
+    config.width = 64;
+    config.height = 48;
+    CHECK(mrhiDevice_ConfigureSurface(device, &config) == mrhi_success, "configured");
+    return device;
+}
+
+// On an adapter without present_timing, on the web among them, a device
+// asking for it is refused, and a device without it refuses a request
+// as unsupported and knows no present time to take.
+static void CheckUngranted(mrhiInstance* instance, mrhiAdapterId adapter, mrhiSurfaceId surface)
+{
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    def.features.presentTiming = true;
+    mrhiDevice* refused = nullptr;
+    mrhiRequestId opening;
+    CHECK(mrhiCreateDevice(instance, &def, &refused, &opening) == mrhi_errorUnsupported &&
+              refused == nullptr,
+          "present timing refused");
+    mrhiDevice* device = OpenPresenting(instance, adapter, surface, false);
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId image = {0};
+    mrhiResult acquired = mrhiAcquireSurfaceImage(device, surface, &image);
+    CHECK(acquired == mrhi_errorState, "no image without a frame");
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
+    acquired = mrhiAcquireSurfaceImage(device, surface, &image);
+    mrhiRequestId request = {7, 1};
+    mrhiPresentTime time = {.outcome = 9};
+    CHECK((acquired == mrhi_success || acquired == mrhi_suboptimal) &&
+              mrhiResource_RequestPresentTime(device, image, &request) == mrhi_errorUnsupported &&
+              request.index1 == 0,
+          "a request refused as unsupported");
+    CHECK(mrhiRequest_TakePresentTime(device, (mrhiRequestId){1, 1}, &time) == mrhi_errorStale &&
+              time.outcome == 0,
+          "no present time to take");
+    CHECK(mrhiDevice_DropFrame(device) == mrhi_success &&
+              mrhiSurface_Unconfigure(device, surface) == mrhi_success,
+          "dropped and unconfigured");
+    mrhiDestroyDevice(device);
+}
+
+// Presents frames asking when each image reaches the screen, on a device
+// granted present_timing, and as many more as it takes for every answer
+// to come, since a display reports late: each request is answered once,
+// after its frame, and taking its time frees it. Where the driver runs
+// work, the times are checked against the host's clock. Left out on an
+// adapter without the feature.
+static void CheckPresentTiming(mrhiInstance* instance, mrhiAdapterId adapter, mrhiSurfaceId surface)
+{
+    mrhiFeatures features;
+    CHECK(mrhiAdapter_GetFeatures(instance, adapter, &features) == mrhi_success, "features");
+    if (!features.presentTiming)
+    {
+        CheckUngranted(instance, adapter, surface);
+        // A device of the adapter's every feature would lack it too.
+        s_full = true;
+        Skip("swapchain.present_timing", "without presentTiming");
+        s_full = false;
+        return;
+    }
+    mrhiDevice* device = OpenPresenting(instance, adapter, surface, true);
+    static Timings timings;
+    timings = (Timings){0};
+    for (uint32_t frame = 0; frame < TIMED_FRAMES || (timings.answered < TIMED_FRAMES &&
+                                                      frame < TIMED_FRAMES + LATE_FRAMES);
+         ++frame)
+    {
+        PresentTimed(device, surface, frame, &timings);
+    }
+    CHECK(timings.answered == TIMED_FRAMES, "every time answered");
+    if (s_runs)
+    {
+        CheckShownTimes(&timings);
+    }
+    CHECK(mrhiSurface_Unconfigure(device, surface) == mrhi_success, "unconfigured");
+    mrhiDestroyDevice(device);
+}
+
+// The case a window's checks run on each adapter that presents there
+// (CheckPresenting): swapchain.present, or swapchain.present_timing.
+static const char* s_surfaceCase = "swapchain.present";
+
+// The present times the test adapter's display reports: shown, at a time
+// the case does not check, since the test driver runs nothing.
+static const mrhiPresentTime s_testTime = {.outcome = mrhi_presentShown, .shownNs = 1};
+
+// Present times on the test driver, through a test surface its adapter
+// presents to.
+static void CheckTestPresentTiming(mrhiInstance* instance)
+{
+    mrhiAdapterId ids[16];
+    size_t count = Search(instance, ids, 16);
+    mrhiSurfaceSourceTest source = {
+        .chain = {.next = nullptr, .type = mrhi_structSurfaceSourceTest},
+        .caps = {.colors = {{.format = mrhi_formatBgra8Unorm}}, .colorCount = 1},
+        .presentingAdapters = 1,
+    };
+    mrhiSurfaceDef def = mrhiDefaultSurfaceDef();
+    def.next = &source.chain;
+    mrhiSurfaceId surface = {0};
+    CHECK(count == 1 && mrhiCreateSurface(instance, &def, &surface) == mrhi_success,
+          "a test surface");
+    RUN("swapchain.present_timing", CheckPresentTiming(instance, ids[0], surface));
+    CHECK(mrhiDestroySurface(instance, surface) == mrhi_success, "the test surface destroyed");
+}
+
 // The breaches of the driver SPI the validation layer found on the
 // instances the suite made; none in builds without it.
 static uint64_t s_driverFaults;
@@ -4765,7 +5045,9 @@ static void TestTestDriver(void)
     mrhiTestAdapter adapter = {
         .info = {.driver = mrhi_driverTest, .name = "conformance", .nameLength = 11},
         .limits = mrhiDefaultLimits(),
-        .features = {.sharedTextures = true},
+        .features = {.sharedTextures = true, .presentTiming = true},
+        .presentTime = &s_testTime,
+        .presentTimeDelay = 3,
     };
     mrhiTestDriverDef test = {
         .chain = {.type = mrhi_structTestDriver},
@@ -4779,6 +5061,7 @@ static void TestTestDriver(void)
         return;
     }
     CHECK(CheckDriver(instance, mrhi_driverTest) == 1, "the test adapter");
+    CheckTestPresentTiming(instance);
     s_driverFaults += mrhiInstance_GetDriverFaultCount(instance);
     mrhiDestroyInstance(instance);
 }
@@ -5053,6 +5336,11 @@ static void CheckEveryColor(mrhiDevice* device, mrhiSurfaceId surface, const mrh
 static void CheckPresenting(mrhiInstance* instance, mrhiAdapterId adapter, mrhiSurfaceId surface,
                             const mrhiSurfaceCaps* caps, bool fixedSize)
 {
+    if (strcmp(s_surfaceCase, "swapchain.present_timing") == 0)
+    {
+        CheckPresentTiming(instance, adapter, surface);
+        return;
+    }
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
     def.adapter = adapter;
     mrhiDevice* device = nullptr;
@@ -5362,34 +5650,52 @@ static void CheckOutsideSurface(mrhiInstance* instance, const mrhiAdapterId* ids
 }
 #endif
 
-static void CheckSurfaces(mrhiInstance* instance)
+// Runs the window's case, s_surfaceCase, on the platform's window.
+static void CheckWindow(mrhiInstance* instance, const mrhiAdapterId* ids, size_t count)
 {
-    RUN("swapchain.foreign_sources", CheckForeignSources(instance));
-    mrhiAdapterId ids[16];
-    size_t count = Search(instance, ids, 16);
+    const char* name = s_surfaceCase;
 #ifdef MRHI_TEST_EXTERNAL
     bool fixedSize = true;
     const mrhiChain* outside = mrhiConformanceSurface(&fixedSize);
     if (outside != nullptr)
     {
-        RUN("swapchain.present", CheckOutsideSurface(instance, ids, count, outside, fixedSize));
+        RUN(name, CheckOutsideSurface(instance, ids, count, outside, fixedSize));
         return;
     }
 #endif
 #if defined(MRHI_TEST_XCB)
-    RUN("swapchain.present", CheckXcbSurface(instance, ids, count));
+    RUN(name, CheckXcbSurface(instance, ids, count));
 #elif defined(MRHI_TEST_ANDROID)
-    RUN("swapchain.present", CheckAndroidSurface(instance, ids, count));
+    RUN(name, CheckAndroidSurface(instance, ids, count));
 #elif defined(MRHI_TEST_WEB)
-    RUN("swapchain.present", CheckCanvasSurface(instance, ids, count));
+    RUN(name, CheckCanvasSurface(instance, ids, count));
 #elif defined(MAUL_RHI_METAL_DRIVER)
-    RUN("swapchain.present", CheckMetalSurface(instance, ids, count));
+    RUN(name, CheckMetalSurface(instance, ids, count));
 #elif defined(MAUL_RHI_D3D12_DRIVER)
-    RUN("swapchain.present", CheckWin32Surface(instance, ids, count));
+    RUN(name, CheckWin32Surface(instance, ids, count));
 #else
+    (void)name;
+    (void)instance;
+    (void)ids;
     (void)count;
     CHECK(!IsSet("MAUL_RHI_REQUIRE_SURFACE"), "a window system where required");
 #endif
+}
+
+// The surface cases: foreign sources, then each window case on a window
+// of its own.
+static void CheckSurfaces(mrhiInstance* instance)
+{
+    RUN("swapchain.foreign_sources", CheckForeignSources(instance));
+    mrhiAdapterId ids[16];
+    size_t count = Search(instance, ids, 16);
+    static const char* const windowCases[] = {"swapchain.present", "swapchain.present_timing"};
+    for (size_t i = 0; i < sizeof(windowCases) / sizeof(windowCases[0]); ++i)
+    {
+        s_surfaceCase = windowCases[i];
+        CheckWindow(instance, ids, count);
+    }
+    s_surfaceCase = "swapchain.present";
 }
 
 #ifdef MRHI_TEST_EXTERNAL

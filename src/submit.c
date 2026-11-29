@@ -47,6 +47,7 @@ static mrhiDriverResource ViewResource(const mrhiFrameResource* resource)
         view.kind = mrhiDriverSurfaceImage;
         view.texture = &resource->texture;
         view.image = resource->image;
+        view.timed = resource->timed;
         break;
     }
     return view;
