@@ -13154,7 +13154,7 @@
             },
             "d3d12": {
               "class": "restricted",
-              "note": "the present's IDXGISwapChain::GetLastPresentCount, answered from GetFrameStatistics' SyncQPCTime when its count is reported; a count passed between two reads is unknown"
+              "note": "the present's IDXGISwapChain::GetLastPresentCount, answered from GetFrameStatistics' SyncQPCTime when its count is reported; a count passed between two reads is unknown, as is every present while the statistics read all zero, which a windowed flip-model swapchain gives on some runs"
             },
             "metal": {
               "class": "direct",
