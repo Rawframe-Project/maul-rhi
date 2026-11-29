@@ -5,6 +5,113 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.30.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.29.0...v0.30.0) (2026-11-29)
+
+### Added
+
+- Textures shared between processes, in turns. On a device granted the
+  new `sharedTextures` feature, a texture made with the new
+  `mrhi_textureShared` usage is described by `mrhiTexture_ExportShared`:
+  plain data with two handles the program owns, to the texture's memory
+  and to its timeline, which the program moves to one other process.
+  That process opens it with `mrhiImportSharedTexture`, once per export.
+  The two sides take turns: `mrhiTexture_IsSharedReady` says without
+  waiting whether a side's turn has begun, a frame uses the texture only
+  in its side's turn, and `mrhiResource_HandOver` gives the turn to the
+  other side when the frame finishes, also for a texture none of the
+  frame's passes used. No frame waits on the other process. A shared
+  texture is 2D, of one mip, layer and sample, in `rgba8Unorm`,
+  `rgba8UnormSrgb`, `bgra8Unorm`, `bgra8UnormSrgb` or `rgba16Float`,
+  with no view formats, and not transient; a surface config refuses the
+  usage. Every field of a description is checked as hostile input.
+  Five diagnostics name the refusals, from `mrhi_diagnosticTextureShared`
+  to `mrhi_diagnosticSharedOpen`. The D3D12 driver grants the feature on
+  every adapter; Vulkan and Metal follow in later releases, and WebGPU
+  does not grant it. `docs/user/shared-textures.md` describes it.
+  ([#544](https://github.com/Rawframe-Project/maul-rhi/pull/544),
+  [#545](https://github.com/Rawframe-Project/maul-rhi/pull/545))
+- On Vulkan adapters with a compute family without graphics, or a
+  family that only transfers, async compute and transfer passes run on
+  those queues and overlap graphics work. Before, every pass ran on one
+  queue. A native pass, and a pass that uses a depth or stencil texture,
+  a surface image or an adopted texture, still runs on the graphics
+  queue. The API is unchanged.
+  ([#541](https://github.com/Rawframe-Project/maul-rhi/pull/541))
+
+### Changed
+
+- **Breaking:** the texture usage bit 0x40, which `mrhiCreateTexture`
+  refused as unknown with `mrhi_errorInvalid`, is now
+  `mrhi_textureShared`. A program that set it now gets a shared texture,
+  or `mrhi_errorUnsupported` on a device without `sharedTextures`, or
+  `mrhi_errorInvalid` for a texture that cannot be shared.
+  ([#544](https://github.com/Rawframe-Project/maul-rhi/pull/544))
+- **Breaking:** shader containers are format version 3. A version 2
+  container is refused with `mrhi_errorVersion` and must be cooked again
+  with this release's `tools/mrhi_container.py`: maul-ui and maul-vfx
+  regenerate their committed containers. `mrhiShaderBuiltins` gains
+  `builtin_subgroup_invocation_id` (0x80) and `builtin_subgroup_size`
+  (0x100), taken only on a fragment entry and counted toward the
+  inter-stage variables limit as WebGPU counts them, and
+  `builtin_workgroup_index` (0x200) and `builtin_global_invocation_index`
+  (0x400), taken only on a compute entry. `mrhiPass_Dispatch` refuses a
+  dispatch whose workgroups, or invocations, pass 2^32 - 1 for the
+  flattened index its entry reads, with `mrhi_errorInvalid` and the new
+  `mrhi_diagnosticDispatchIndexRange`, as WebGPU refuses it. The cook
+  tool refuses a `read_write` storage texture outside `r32_float`,
+  `r32_uint` and `r32_sint`, which the library refused only at load.
+  `contract_version` rises to 41.
+  ([#521](https://github.com/Rawframe-Project/maul-rhi/pull/521))
+- **Breaking:** for shader cooks, `tools/mrhi_dxil.py` and
+  `tools/mrhi_msl.py` refuse a `spirv-cross` or `dxc` other than the
+  release's pin, naming the installed and the pinned one. Before, they
+  ran whichever was on the path. Install the pinned tools, which
+  `docs/operations/development.md` lists; `mrhi_container.py --tools`
+  prints the pins, for a cook to keep in its own stamp.
+  ([#536](https://github.com/Rawframe-Project/maul-rhi/pull/536))
+- **Breaking:** for drivers built outside the tree, the SPI is version
+  20. The device vtable gains `exportTexture`, `importTexture` and
+  `sharedReady`, called only on a device granted `sharedTextures`;
+  `mrhiDriverResource` gains `sharedWait`, the turn's value a frame's
+  shared texture has reached when the core imports it, and
+  `sharedSignal`, the value a hand-over signals, reached by the time the
+  core sees the frame finish. The builtin values above reach drivers
+  too. The mustpass list is `conformance/mustpass/spi-20.txt`, which adds
+  `api.shared_textures` and `binding.dispatch_past_limit`.
+  ([#521](https://github.com/Rawframe-Project/maul-rhi/pull/521),
+  [#534](https://github.com/Rawframe-Project/maul-rhi/pull/534),
+  [#544](https://github.com/Rawframe-Project/maul-rhi/pull/544))
+
+### Fixed
+
+- An indirect dispatch whose counts, read on the GPU, pass
+  `workgroupsPerDimension`, or pass its entry's flattened index, does
+  nothing on Vulkan, D3D12 and Metal, as WebGPU's
+  `dispatchWorkgroupsIndirect` does and `docs/user/frames.md` promised.
+  Before, those drivers ran it: 70000 workgroups ran on an RTX 5080 and
+  on lavapipe.
+  ([#525](https://github.com/Rawframe-Project/maul-rhi/pull/525),
+  [#530](https://github.com/Rawframe-Project/maul-rhi/pull/530),
+  [#532](https://github.com/Rawframe-Project/maul-rhi/pull/532),
+  [#534](https://github.com/Rawframe-Project/maul-rhi/pull/534))
+- Two dispatches of one compute pass that read and write one resource
+  run in order on Vulkan and D3D12, as WebGPU makes each dispatch a
+  usage scope of its own. Before, nothing stood between them, and an
+  RTX 5080 and an AMD integrated GPU overlapped them; WARP and lavapipe
+  happen to run them in order.
+  ([#537](https://github.com/Rawframe-Project/maul-rhi/pull/537),
+  [#540](https://github.com/Rawframe-Project/maul-rhi/pull/540))
+- Pipeline statistics give the geometry and tessellation counters as 0
+  on Vulkan and D3D12, as the contract says. Before, AMD's driver
+  counted a geometry invocation for each draw though no pipeline has
+  that stage.
+  ([#537](https://github.com/Rawframe-Project/maul-rhi/pull/537),
+  [#540](https://github.com/Rawframe-Project/maul-rhi/pull/540))
+- Finding adapters no longer hangs where a Vulkan driver reports its
+  per-stage descriptor limits as `UINT32_MAX`, as AMD's proprietary
+  24.10.24 does. Fitting those limits never ended there.
+  ([#539](https://github.com/Rawframe-Project/maul-rhi/pull/539))
+
 ## [0.29.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.28.1...v0.29.0) (2026-11-08)
 
 ### Changed
