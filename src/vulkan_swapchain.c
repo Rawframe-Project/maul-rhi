@@ -464,13 +464,15 @@ uint32_t mrhiVulkanPresentSemaphores(mrhiVulkanSwapchains* swapchains, const mrh
         swapchains->presentWaits[count] = slot->presentReady[image];
         swapchains->presentSlots[count] = (uint32_t)(slot - swapchains->slots);
         // A timed swapchain's every present has an id; only a timed
-        // image's asks for its time.
+        // image's asks for its time, and only while the queue has room
+        // for its report: a full queue would fail the present.
         slot->presentId += slot->timed ? 1 : 0;
+        slot->asked = slot->timed && resource->timed && slot->pending < swapchains->timingQueue;
         swapchains->presentIds[count] = slot->timed ? slot->presentId : 0;
         swapchains->presentTimings[count] = (VkPresentTimingInfoEXT){
             .sType = VK_STRUCTURE_TYPE_PRESENT_TIMING_INFO_EXT,
             .timeDomainId = slot->domainId,
-            .presentStageQueries = slot->timed && resource->timed ? slot->stage : 0,
+            .presentStageQueries = slot->asked ? slot->stage : 0,
         };
         swapchains->presentTimed = swapchains->presentTimed || slot->timed;
         ++count;
@@ -510,7 +512,13 @@ bool mrhiVulkanPresent(mrhiVulkanSwapchains* swapchains)
     VkResult result = swapchains->api->vkQueuePresentKHR(swapchains->queue, &info);
     for (uint32_t i = 0; i < count; ++i)
     {
-        swapchains->slots[swapchains->presentSlots[i]].presented = swapchains->presentResults[i];
+        mrhiVulkanSwapchain* slot = &swapchains->slots[swapchains->presentSlots[i]];
+        slot->presented = swapchains->presentResults[i];
+        // Only a present that went through queued a report: the count
+        // rises here alone, so a frame whose submission failed, never
+        // presented, takes no room.
+        slot->asked = slot->asked && slot->presented >= 0;
+        slot->pending += slot->asked ? 1 : 0;
     }
     swapchains->presentCount = 0;
     return result != VK_ERROR_DEVICE_LOST;

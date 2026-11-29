@@ -10,7 +10,10 @@
 // acquire. On a device granted present timing, a swapchain whose surface
 // offers it is made with present ids and timing: every present of it
 // carries an id, and a timed image's present asks for the stage its
-// first pixel leaves for the display (vulkan_timing.h answers it).
+// first pixel leaves for the display (vulkan_timing.h answers it). A
+// present asks only while the swapchain's queue has room for the
+// report, so that timing never fails a present; one that cannot ask is
+// presented untimed, and its time is unknown.
 
 #ifndef MAUL_RHI_SRC_VULKAN_SWAPCHAIN_H
 #define MAUL_RHI_SRC_VULKAN_SWAPCHAIN_H
@@ -39,11 +42,17 @@ typedef struct mrhiVulkanSwapchain
     // The last present's result, reported at the next acquire.
     VkResult presented;
     // Whether it reports present times, the stage they are asked for, the
-    // time domain they are asked in, and the last present's id.
+    // time domain they are asked in, and the last present's id; the
+    // presents that asked their time and whose reports are not read yet,
+    // at least the entries its queue holds, raised by mrhiVulkanPresent
+    // alone and lowered by the reports read; and whether the last present
+    // asked its time.
     bool timed;
     VkPresentStageFlagsEXT stage;
     uint64_t domainId;
     uint64_t presentId;
+    uint32_t pending;
+    bool asked;
     // Bumped each time the slot is freed, so that a handle of a
     // swapchain gone never names the next one.
     uint32_t generation;

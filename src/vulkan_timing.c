@@ -8,7 +8,8 @@
 // are moved into the host's by one pair of calibrated timestamps per
 // read. Each timed swapchain's queue is read whenever answers are taken,
 // whether or not a present of it is still owed, so that reports of
-// presents given up on never fill it. The refresh period is the
+// presents given up on leave it; each report read frees the room its
+// present took (vulkan_swapchain.h). The refresh period is the
 // swapchain's own where its refresh is fixed, and 0 where it varies.
 
 #include "vulkan_timing.h"
@@ -139,9 +140,9 @@ void mrhiVulkanKeepTimed(mrhiVulkanTiming* timing, const mrhiDriverFrame* frame,
         MRHI_ASSERT(timing->count < timing->limit);
         const mrhiVulkanSwapchain* slot =
             mrhiVulkanSwapchainOf(timing->swapchains, resource->handle);
-        // An untimed swapchain, or a present that failed, is never
-        // reported.
-        bool reports = slot != nullptr && slot->timed && slot->presented >= 0;
+        // An untimed swapchain, a present that could not ask for want of
+        // room in its queue, or one that failed, is never reported.
+        bool reports = slot != nullptr && slot->timed && slot->asked && slot->presented >= 0;
         timing->timed[timing->count++] = (mrhiVulkanTimed){
             .tag = tag,
             .serial = serial,
@@ -293,7 +294,7 @@ static void Report(mrhiVulkanTiming* timing, uint64_t handle, const mrhiVulkanSw
 }
 
 // Reads a timed swapchain's queue of reports.
-static void Read(mrhiVulkanTiming* timing, uint64_t handle, const mrhiVulkanSwapchain* slot)
+static void Read(mrhiVulkanTiming* timing, uint64_t handle, mrhiVulkanSwapchain* slot)
 {
     const mrhiVulkanSwapchains* swapchains = timing->swapchains;
     VkPresentStageTimeEXT stages[MRHI_VULKAN_REPORTS][MRHI_VULKAN_STAGES];
@@ -323,10 +324,13 @@ static void Read(mrhiVulkanTiming* timing, uint64_t handle, const mrhiVulkanSwap
             swapchains->api->vkGetPastPresentationTimingEXT(swapchains->device, &info, &properties);
         uint32_t count =
             read == VK_SUCCESS || read == VK_INCOMPLETE ? properties.presentationTimingCount : 0;
-        for (uint32_t i = 0; i < count && i < MRHI_VULKAN_REPORTS; ++i)
+        count = count < MRHI_VULKAN_REPORTS ? count : MRHI_VULKAN_REPORTS;
+        for (uint32_t i = 0; i < count; ++i)
         {
             Report(timing, handle, slot, &reports[i], &calibration);
         }
+        // Each report read leaves the queue.
+        slot->pending -= count < slot->pending ? count : slot->pending;
     }
 }
 
@@ -347,7 +351,7 @@ size_t mrhiVulkanAnswerTimed(mrhiVulkanTiming* timing, uint64_t finished,
     const mrhiVulkanSwapchains* swapchains = timing->swapchains;
     for (uint32_t i = 0; i < swapchains->capacity; ++i)
     {
-        const mrhiVulkanSwapchain* slot = &swapchains->slots[i];
+        mrhiVulkanSwapchain* slot = &swapchains->slots[i];
         if (slot->swapchain != VK_NULL_HANDLE && slot->timed)
         {
             Read(timing, (uint64_t)slot->generation << 32 | (uint64_t)(i + 1), slot);

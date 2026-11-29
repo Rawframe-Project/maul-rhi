@@ -804,9 +804,12 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
     PlaceTables(device, &at, &def->budgets, &properties);
     PlaceSwapchains(device, &at, def->budgets.surfaces);
     // A swapchain's queue holds reports of presents given up on until
-    // they come, beside those owed.
+    // they come, beside those owed, and never fewer than 64, since a
+    // driver may hold reports back and release them in bursts. A present
+    // asks for its time only while its swapchain's queue has room.
     uint32_t timed = def->features.presentTiming ? def->budgets.presentTimings : 0;
-    device->swapchains.timingQueue = timed * 2;
+    uint32_t queue = timed > UINT32_MAX / 2 ? UINT32_MAX : timed * 2;
+    device->swapchains.timingQueue = timed == 0 ? 0 : queue > 64 ? queue : 64;
     mrhiVulkanLayTiming(&device->timing, (mrhiVulkanTimed*)((unsigned char*)device + at.timed),
                         timed, &device->swapchains);
     PlaceFrames(device, &at, def);
