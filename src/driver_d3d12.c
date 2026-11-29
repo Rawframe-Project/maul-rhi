@@ -186,10 +186,17 @@ static mrhiFeatures FeaturesOf(ID3D12Device* device)
 }
 
 // Whether an adapter drives a display, where DXGI's frame statistics
-// tell when a present reached it: WARP, and a GPU without a screen, have
-// no output.
-MRHI_NODISCARD static bool DrivesDisplay(IDXGIAdapter1* adapter)
+// tell when a present reached it: a GPU without a screen has no output.
+// A software adapter, WARP, does not either, though on a machine whose
+// only display has a display-only driver, as a virtual machine, DXGI
+// gives it that display's outputs, of which no present is ever reported
+// shown.
+MRHI_NODISCARD static bool DrivesDisplay(IDXGIAdapter1* adapter, const DXGI_ADAPTER_DESC1* desc)
 {
+    if ((desc->Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0)
+    {
+        return false;
+    }
     IDXGIOutput* output = nullptr;
     if (IDXGIAdapter1_EnumOutputs(adapter, 0, &output) != S_OK)
     {
@@ -257,7 +264,7 @@ static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t 
             if (found < capacity)
             {
                 mrhiFeatures features = FeaturesOf(device);
-                features.presentTiming = DrivesDisplay(adapter);
+                features.presentTiming = DrivesDisplay(adapter, &desc);
                 adapters[found] = (mrhiDriverAdapter){
                     .handle = HandleOf(&desc, i),
                     .info = InfoOf(&desc, device),
