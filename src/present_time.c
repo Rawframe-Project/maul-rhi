@@ -9,6 +9,7 @@
 
 #include "capabilities_core.h"
 #include "device_core.h"
+#include "host_clock.h"
 #include "invariant.h"
 #include "outputs.h"
 
@@ -16,6 +17,11 @@
 
 // Driver answers moved at a time.
 #define TIMES_BATCH 8
+
+// How far past the host's clock a target may lie, in nanoseconds: the
+// bound an answer keeps, so that a target from the wrong clock, or far
+// ahead by mistake, never holds a swapchain or a present time's room.
+#define TARGET_HORIZON_NS UINT64_C(1000000000)
 
 mrhiResult mrhiResource_RequestPresentTime(mrhiDevice* device, mrhiResourceId resource,
                                            mrhiRequestId* requestOut)
@@ -108,6 +114,11 @@ mrhiResult mrhiResource_SetTargetTime(mrhiDevice* device, mrhiResourceId resourc
     if (found->kind != mrhiSurfaceImage)
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticPresentTarget);
+    }
+    uint64_t now = mrhiHostNs();
+    if (targetNs > now && targetNs - now > TARGET_HORIZON_NS)
+    {
+        return mrhiDeviceMisuse(device, mrhi_diagnosticPresentTargetHorizon);
     }
     found->targetNs = targetNs;
     return mrhi_success;

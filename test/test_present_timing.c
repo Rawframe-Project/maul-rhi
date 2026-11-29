@@ -540,6 +540,19 @@ static void TestTargetRefusals(void)
               mrhiResource_SetTargetTime(s_device, image, 9) == mrhi_success &&
               mrhiResource_SetTargetTime(s_device, image, 0) == mrhi_success,
           "set, set again and cleared");
+    // The horizon: a second past the clock read before the call is
+    // within it; a quarter second more, far past any call's own time, is
+    // not, and neither is a time of another clock.
+    CHECK(mrhiResource_SetTargetTime(s_device, image, HostNs() + UINT64_C(1000000000)) ==
+              mrhi_success,
+          "a second ahead");
+    CHECK(mrhiResource_SetTargetTime(s_device, image, HostNs() + UINT64_C(1250000000)) ==
+                  mrhi_errorInvalid &&
+              Refusal() == mrhi_diagnosticPresentTargetHorizon,
+          "past the horizon");
+    CHECK(mrhiResource_SetTargetTime(s_device, image, UINT64_MAX) == mrhi_errorInvalid &&
+              Refusal() == mrhi_diagnosticPresentTargetHorizon,
+          "a time of another clock");
     CHECK(mrhiDevice_CompileFrame(s_device) == mrhi_success &&
               mrhiResource_SetTargetTime(s_device, image, 5) == mrhi_errorState,
           "nothing once compiled");
@@ -577,7 +590,7 @@ static void TestTarget(void)
     BeginFrame();
     image = DrawImage(s_surfaces[0]);
     CHECK(mrhiResource_RequestPresentTime(s_device, image, &request) == mrhi_success &&
-              mrhiResource_SetTargetTime(s_device, image, HostNs() + UINT64_C(5000000000)) ==
+              mrhiResource_SetTargetTime(s_device, image, HostNs() + UINT64_C(900000000)) ==
                   mrhi_success &&
               mrhiResource_SetTargetTime(s_device, image, 0) == mrhi_success,
           "a target set and cleared");

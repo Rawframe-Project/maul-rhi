@@ -23,7 +23,7 @@
 #define MRHI_SPI_VERSION 21
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: e9b3ee0c6380877a7ad466fd991ae712001bc4b3022ebebe81b861b26ddc46ce
+// SPI digest: 3f173ef12e268c80c317187f612138fedf6fdd2394367c5d002f67b910063329
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3

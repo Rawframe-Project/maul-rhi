@@ -66,7 +66,7 @@ D3D12 grants the feature on an adapter that drives a display, where a time comes
 
 ## Target times
 
-On a device granted `presentTimingTarget`, a frame asks that one of its surface images be shown no earlier than a time with `mrhiResource_SetTargetTime`, before it compiles. The time is in the host's monotonic nanoseconds, the clock present times are given in. The image is shown at the first refresh the display can give at or after it, and at once for a time already past. A program paces its frames by setting their times a refresh or more apart, and lines a frame up with audio by setting the time the sound plays. A later call for the image replaces the time, and 0 clears it.
+On a device granted `presentTimingTarget`, a frame asks that one of its surface images be shown no earlier than a time with `mrhiResource_SetTargetTime`, before it compiles. The time is in the host's monotonic nanoseconds, the clock present times are given in. The image is shown at the first refresh the display can give at or after it, and at once for a time already past. A program paces its frames by setting their times a refresh or more apart, and lines a frame up with audio by setting the time the sound plays. A later call for the image replaces the time, and 0 clears it. A time more than a second past the host's clock at the call is refused as `mrhi_errorInvalid` (`mrhi_diagnosticPresentTargetHorizon`): it would be from another clock or far ahead by mistake, and would hold the swapchain and the image's present time.
 
 The feature is its own, apart from `presentTiming`; a program that asks for both learns when the image was shown, no earlier than its target.
 
