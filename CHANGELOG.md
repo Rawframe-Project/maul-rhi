@@ -5,6 +5,34 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.30.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.29.0...v0.30.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **contract:** the driver SPI is version 20. Drivers built outside the tree implement `exportTexture`, `importTexture` and `sharedReady`, and honor the turn values in `mrhiDriverResource`'s new fields. The texture usage bit 0x40 is now `mrhi_textureShared`.
+* **tools:** a cook outside the tree that runs tools/mrhi_dxil.py or tools/mrhi_msl.py with a spirv-cross or DXC other than the release's pin is refused. Install the pinned ones, which docs/operations/development.md lists, and keep the lines `mrhi_container.py --tools` prints in the cook's stamp.
+* **shader:** shader containers are format version 3, and `mrhiShaderBuiltins` takes the subgroup builtins only on a fragment entry and the flattened indices only on a compute entry. A version 2 container is refused with `mrhi_errorVersion` and must be cooked again with this release's `tools/mrhi_container.py`. Drivers built outside the tree move to SPI version 19.
+
+### Added
+
+* **contract:** share textures between processes in turns ([#544](https://github.com/Rawframe-Project/maul-rhi/issues/544)) ([ee38b86](https://github.com/Rawframe-Project/maul-rhi/commit/ee38b86b32a91427fe2fce1a580c9700f762cdd8))
+* **d3d12:** share textures between processes ([#545](https://github.com/Rawframe-Project/maul-rhi/issues/545)) ([83c7345](https://github.com/Rawframe-Project/maul-rhi/commit/83c734503ae845eb95c41deb2723ab1b150a16eb))
+* **tools:** refuse a crossing tool other than the release's pin ([#536](https://github.com/Rawframe-Project/maul-rhi/issues/536)) ([3a51ea0](https://github.com/Rawframe-Project/maul-rhi/commit/3a51ea0825b4d5e551cea384cd4241e66696351f)), closes [#531](https://github.com/Rawframe-Project/maul-rhi/issues/531)
+* **vulkan:** run async compute and transfer passes on their own queues ([#541](https://github.com/Rawframe-Project/maul-rhi/issues/541)) ([3cc6e1e](https://github.com/Rawframe-Project/maul-rhi/commit/3cc6e1e992763bb6af18611b10d6688d1b109ae1)), closes [#64](https://github.com/Rawframe-Project/maul-rhi/issues/64)
+
+
+### Fixed
+
+* **d3d12:** order a pass's dispatches, zero unran stages' statistics ([#537](https://github.com/Rawframe-Project/maul-rhi/issues/537)) ([f1aaf81](https://github.com/Rawframe-Project/maul-rhi/commit/f1aaf81af8c879ceb473bcbe1a8bec63a2afd535)), closes [#524](https://github.com/Rawframe-Project/maul-rhi/issues/524)
+* **d3d12:** skip an indirect dispatch past the workgroup limit ([#525](https://github.com/Rawframe-Project/maul-rhi/issues/525)) ([d41bf87](https://github.com/Rawframe-Project/maul-rhi/commit/d41bf875785d60f132849b70b2d992b26429a043))
+* **encoder:** skip an indirect dispatch past its entry's flattened index ([#534](https://github.com/Rawframe-Project/maul-rhi/issues/534)) ([5337012](https://github.com/Rawframe-Project/maul-rhi/commit/5337012d7712d50887d410f9c6b14baefc62900c)), closes [#520](https://github.com/Rawframe-Project/maul-rhi/issues/520)
+* **metal:** skip an indirect dispatch past the workgroup limit ([#532](https://github.com/Rawframe-Project/maul-rhi/issues/532)) ([c1952d4](https://github.com/Rawframe-Project/maul-rhi/commit/c1952d4423121b45cb8e2e27ef90f88e13a5fdb3))
+* **shader:** record the subgroup and flattened index builtins ([#521](https://github.com/Rawframe-Project/maul-rhi/issues/521)) ([e4b594b](https://github.com/Rawframe-Project/maul-rhi/commit/e4b594be1d3d12a6a8066be2b42649f4a16768b1)), closes [#364](https://github.com/Rawframe-Project/maul-rhi/issues/364) [#365](https://github.com/Rawframe-Project/maul-rhi/issues/365) [#372](https://github.com/Rawframe-Project/maul-rhi/issues/372)
+* **vulkan:** finish fitting per-stage limits of UINT32_MAX ([#539](https://github.com/Rawframe-Project/maul-rhi/issues/539)) ([fa5e6ba](https://github.com/Rawframe-Project/maul-rhi/commit/fa5e6ba72f3c5aec5dff174985be140a0fe2e45a)), closes [#535](https://github.com/Rawframe-Project/maul-rhi/issues/535)
+* **vulkan:** order a pass's dispatches, zero unran stages' statistics ([#540](https://github.com/Rawframe-Project/maul-rhi/issues/540)) ([bee2f9f](https://github.com/Rawframe-Project/maul-rhi/commit/bee2f9fd255cfb92b4d2c1a839ba4739d5d2ec43)), closes [#538](https://github.com/Rawframe-Project/maul-rhi/issues/538)
+* **vulkan:** skip an indirect dispatch past the workgroup limit ([#530](https://github.com/Rawframe-Project/maul-rhi/issues/530)) ([4620881](https://github.com/Rawframe-Project/maul-rhi/commit/46208816c893cdcfdf42d0d58e33a33495055223))
+
 ## [0.29.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.28.1...v0.29.0) (2026-11-08)
 
 ### Changed
