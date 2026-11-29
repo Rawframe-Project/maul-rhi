@@ -312,6 +312,8 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
         return "A present time requested for a resource that is not a surface image, or twice for an image.";
     case mrhi_diagnosticPresentTarget:
         return "A target time set on a resource that is not a surface image.";
+    case mrhi_diagnosticPresentTargetHorizon:
+        return "A target time more than a second past the host's clock.";
     default:
         return "An unknown diagnostic code.";
     }

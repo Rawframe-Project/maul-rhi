@@ -116,6 +116,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/copy.c
     src/upload.c
     src/heap.c
+    src/host_clock.c
     src/query.c
     src/readback.c
     src/submit.c
@@ -151,14 +152,14 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/tlsf.c
     src/view.c)
 maul_configure_library(maul-rhi)
+# The host's clock, CLOCK_MONOTONIC off Windows and Apple systems: POSIX,
+# which strict C hides.
+if(NOT WIN32 AND NOT APPLE)
+    set_source_files_properties(src/host_clock.c PROPERTIES COMPILE_DEFINITIONS
+                                                            _POSIX_C_SOURCE=200809L)
+endif()
 if(MAUL_RHI_TEST_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_test.c src/driver_test_platform.c src/pipeline_walk.c)
-    # The display's clock, CLOCK_MONOTONIC off Windows and Apple systems:
-    # POSIX, which strict C hides.
-    if(NOT WIN32 AND NOT APPLE)
-        set_source_files_properties(src/driver_test_platform.c PROPERTIES COMPILE_DEFINITIONS
-                                                                          _POSIX_C_SOURCE=200809L)
-    endif()
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_TEST_DRIVER)
 endif()
 if(MAUL_RHI_VALIDATION)

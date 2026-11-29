@@ -742,6 +742,8 @@ extern "C"
         mrhi_diagnosticPresentTimeRequest = 167,
         // A target time set on a resource that is not a surface image.
         mrhi_diagnosticPresentTarget = 168,
+        // A target time more than a second past the host's clock.
+        mrhi_diagnosticPresentTargetHorizon = 169,
     };
 
     // A record from an instance's or a device's diagnostic queue.

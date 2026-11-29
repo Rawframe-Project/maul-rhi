@@ -11,7 +11,7 @@ device: allocator capabilities_core chain device_core diagnostics driver heap_co
 device_core: allocator capabilities_core command diagnostics driver pool reflection
 driver: command reflection
 driver_test: allocator capabilities_core command driver driver_test_platform format_caps frame_walk invariant pipeline_walk
-driver_test_platform: allocator driver invariant
+driver_test_platform: allocator driver host_clock invariant
 driver_unshared: driver
 driver_untimed: driver
 frame_walk: command driver label
@@ -114,7 +114,8 @@ copy: copy_core
 upload: copy_core
 query: device_core encoder_core invariant label
 readback: copy_core invariant outputs
-present_time: capabilities_core device_core invariant outputs
+present_time: capabilities_core device_core host_clock invariant outputs
+host_clock:
 submit: device_core invariant
 copy_core: capabilities_core encoder_core
 cache: bytes device_core outputs sha256
