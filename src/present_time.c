@@ -7,6 +7,7 @@
 // once by the program. Records are found by scanning, the presentTimings
 // budget being small, and each owed answer holds its room in the queue.
 
+#include "capabilities_core.h"
 #include "device_core.h"
 #include "invariant.h"
 #include "outputs.h"
@@ -15,19 +16,6 @@
 
 // Driver answers moved at a time.
 #define TIMES_BATCH 8
-
-// A free record, or NULL.
-static mrhiPresentTimeRecord* FreeRecord(mrhiDevice* device)
-{
-    for (uint32_t i = 0; i < device->budgets.presentTimings; ++i)
-    {
-        if (device->presentTimes[i].state == mrhiPresentTimeFree)
-        {
-            return &device->presentTimes[i];
-        }
-    }
-    return nullptr;
-}
 
 mrhiResult mrhiResource_RequestPresentTime(mrhiDevice* device, mrhiResourceId resource,
                                            mrhiRequestId* requestOut)
@@ -48,7 +36,7 @@ mrhiResult mrhiResource_RequestPresentTime(mrhiDevice* device, mrhiResourceId re
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticNullArgument);
     }
-    if (!device->features.presentTiming)
+    if (!MRHI_PRESENT_TIMES || !device->features.presentTiming)
     {
         return mrhi_errorUnsupported;
     }
@@ -66,8 +54,13 @@ mrhiResult mrhiResource_RequestPresentTime(mrhiDevice* device, mrhiResourceId re
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticPresentTimeRequest);
     }
-    mrhiPresentTimeRecord* record = FreeRecord(device);
-    if (record == nullptr)
+    mrhiPresentTimeRecord* record = device->presentTimes;
+    mrhiPresentTimeRecord* end = record + device->budgets.presentTimings;
+    while (record != end && record->state != mrhiPresentTimeFree)
+    {
+        ++record;
+    }
+    if (record == end)
     {
         return mrhiDeviceFull(device, mrhi_diagnosticPresentTimings);
     }
@@ -87,37 +80,12 @@ mrhiResult mrhiResource_RequestPresentTime(mrhiDevice* device, mrhiResourceId re
     return mrhi_success;
 }
 
-void mrhiDropPresentTimes(mrhiDevice* device)
-{
-    for (uint32_t i = 0; i < device->budgets.presentTimings; ++i)
-    {
-        mrhiPresentTimeRecord* record = &device->presentTimes[i];
-        if (record->state == mrhiPresentTimeRequested)
-        {
-            record->state = mrhiPresentTimeFree;
-            --device->presentTimesOwed;
-        }
-    }
-}
-
-void mrhiSubmitPresentTimes(mrhiDevice* device, uint32_t token)
-{
-    for (uint32_t i = 0; i < device->budgets.presentTimings; ++i)
-    {
-        mrhiPresentTimeRecord* record = &device->presentTimes[i];
-        if (record->state == mrhiPresentTimeRequested)
-        {
-            record->state = mrhiPresentTimeSubmitted;
-            record->token = token;
-        }
-    }
-}
-
-// Answers a record and queues its answer, whose room it held.
+// Answers a record with an outcome and a time, and queues the answer,
+// whose room it held.
 static void Answer(mrhiDevice* device, mrhiPresentTimeRecord* record, mrhiResult outcome,
                    mrhiPresentTime time)
 {
-    MRHI_ASSERT(record->state == mrhiPresentTimeSubmitted && device->presentTimesOwed > 0);
+    MRHI_ASSERT(device->presentTimesOwed > 0);
     record->state = mrhiPresentTimeAnswered;
     record->outcome = outcome;
     record->time = time;
@@ -125,41 +93,35 @@ static void Answer(mrhiDevice* device, mrhiPresentTimeRecord* record, mrhiResult
     mrhiQueueAnswer(device, mrhi_devicePresentTimed, record->request, outcome);
 }
 
-bool mrhiPresentTimesSubmitted(const mrhiDevice* device)
+bool mrhiMovePresentTimes(mrhiDevice* device, mrhiPresentTimeState from, mrhiPresentTimeState to,
+                          uint32_t token, mrhiResult outcome)
 {
-    for (uint32_t i = 0; i < device->budgets.presentTimings; ++i)
-    {
-        if (device->presentTimes[i].state == mrhiPresentTimeSubmitted)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-void mrhiFailPresentTimes(mrhiDevice* device, uint32_t token, mrhiResult outcome)
-{
-    MRHI_ASSERT(outcome != mrhi_success);
-    for (uint32_t i = 0; i < device->budgets.presentTimings; ++i)
+    bool found = false;
+    for (uint32_t i = 0; MRHI_PRESENT_TIMES && i < device->budgets.presentTimings; ++i)
     {
         mrhiPresentTimeRecord* record = &device->presentTimes[i];
-        if (record->state == mrhiPresentTimeSubmitted && record->token == token)
+        if (record->state != from ||
+            (from == mrhiPresentTimeSubmitted && token != 0 && record->token != token))
+        {
+            continue;
+        }
+        found = true;
+        if (to == mrhiPresentTimeSubmitted && from != to)
+        {
+            record->state = to;
+            record->token = token;
+        }
+        else if (to == mrhiPresentTimeFree)
+        {
+            record->state = to;
+            --device->presentTimesOwed;
+        }
+        else if (to == mrhiPresentTimeAnswered)
         {
             Answer(device, record, outcome, (mrhiPresentTime){0});
         }
     }
-}
-
-void mrhiLosePresentTimes(mrhiDevice* device)
-{
-    for (uint32_t i = 0; i < device->budgets.presentTimings; ++i)
-    {
-        mrhiPresentTimeRecord* record = &device->presentTimes[i];
-        if (record->state == mrhiPresentTimeSubmitted)
-        {
-            Answer(device, record, mrhi_errorDeviceLost, (mrhiPresentTime){0});
-        }
-    }
+    return found;
 }
 
 // The submitted record a driver's answer names, of a frame the core has
@@ -185,22 +147,9 @@ static mrhiPresentTimeRecord* Owed(mrhiDevice* device, const mrhiDriverPresentTi
     return nullptr;
 }
 
-// A driver's time as the program reads it: an outcome the contract
-// names, and times only for an image shown.
-static mrhiPresentTime Checked(mrhiPresentTime time)
-{
-    if (time.outcome != mrhi_presentShown)
-    {
-        mrhiPresentOutcome outcome =
-            time.outcome == mrhi_presentSkipped ? mrhi_presentSkipped : mrhi_presentUnknown;
-        return (mrhiPresentTime){.outcome = outcome};
-    }
-    return time;
-}
-
 void mrhiTakePresentTimes(mrhiDevice* device)
 {
-    if (!device->features.presentTiming)
+    if (!MRHI_PRESENT_TIMES || !device->features.presentTiming)
     {
         return;
     }
@@ -214,13 +163,22 @@ void mrhiTakePresentTimes(mrhiDevice* device)
         moved = moved <= TIMES_BATCH ? moved : TIMES_BATCH;
         for (size_t i = 0; i < moved; ++i)
         {
-            mrhiPresentTimeRecord* record = Owed(device, &answers[i]);
             // An answer never owed, or owed no more, is the driver's
             // mistake: the validation layer reports it, and the core drops
-            // it.
+            // it. The program reads an outcome the contract names, and
+            // times only for an image shown.
+            mrhiPresentTimeRecord* record = Owed(device, &answers[i]);
+            mrhiPresentTime time = answers[i].time;
+            if (time.outcome != mrhi_presentShown)
+            {
+                time = (mrhiPresentTime){
+                    .outcome = time.outcome == mrhi_presentSkipped ? mrhi_presentSkipped
+                                                                   : mrhi_presentUnknown,
+                };
+            }
             if (record != nullptr)
             {
-                Answer(device, record, mrhi_success, Checked(answers[i].time));
+                Answer(device, record, mrhi_success, time);
             }
         }
     }
@@ -236,8 +194,10 @@ static mrhiResult Take(mrhiDevice* device, mrhiRequestId request, mrhiPresentTim
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticNullArgument);
     }
+    // Without present times, no request is one.
     mrhiPresentTimeRecord* record = nullptr;
-    for (uint32_t i = 0; i < device->budgets.presentTimings && request.generation == 1; ++i)
+    for (uint32_t i = 0;
+         MRHI_PRESENT_TIMES && i < device->budgets.presentTimings && request.generation == 1; ++i)
     {
         mrhiPresentTimeRecord* candidate = &device->presentTimes[i];
         if (candidate->state != mrhiPresentTimeFree && candidate->request == request.index1)

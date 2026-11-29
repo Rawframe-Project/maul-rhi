@@ -62,7 +62,7 @@ On a device granted `presentTiming`, a frame asks when one of its surface images
 
 A frame that fails answers its times with its error, and a lost device with `mrhi_errorDeviceLost`; taking one frees it either way. A request of a frame dropped, or refused at its submission, is never answered. Times requested and not yet taken count against the `presentTimings` budget, 16 by default, and each holds room for its answer in the device's queue. `mrhiDevice_WaitNotification` cannot wait for a display's report: while only present times are owed, it answers `mrhi_timeout` at once.
 
-No driver grants the feature yet: D3D12, Vulkan and Metal follow, and WebGPU never grants it, since the browser paces presentation and reports nothing.
+No driver grants the feature yet: D3D12, Vulkan and Metal follow. No adapter grants it in a build for the web, whatever its driver, since the browser paces presentation and reports nothing: there a request is refused as `mrhi_errorUnsupported` and no time is there to take, as on any adapter without the feature, and the library carries only those refusals.
 
 ## Maul Window
 

@@ -1082,12 +1082,12 @@
             {
               "name": "diagnostic_present_timings",
               "value": 166,
-              "doc": "A present time requested while the device's presentTimings budget of them wait to be taken."
+              "doc": "A present time requested past the device's presentTimings budget."
             },
             {
               "name": "diagnostic_present_time_request",
               "value": 167,
-              "doc": "A present time requested for a resource that is not a surface image, or for an image of the frame whose time was already requested."
+              "doc": "A present time requested for a resource that is not a surface image, or twice for an image."
             }
           ],
           "library": "names the library's own checks"

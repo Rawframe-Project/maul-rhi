@@ -4909,6 +4909,68 @@ static void CheckShownTimes(const Timings* timings)
     CHECK(shown > 0, "an image shown");
 }
 
+// Opens a device on an adapter and configures the surface for it: the
+// device, or NULL.
+static mrhiDevice* OpenPresenting(mrhiInstance* instance, mrhiAdapterId adapter,
+                                  mrhiSurfaceId surface, bool timed)
+{
+    mrhiSurfaceCaps caps;
+    CHECK(mrhiSurface_GetCaps(instance, surface, adapter, &caps) == mrhi_success &&
+              caps.presentable && caps.colorCount > 0,
+          "a surface the adapter presents to");
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    def.features.presentTiming = timed;
+    mrhiDevice* device = nullptr;
+    mrhiRequestId opening;
+    mrhiInstanceNotification record;
+    CHECK(mrhiCreateDevice(instance, &def, &device, &opening) == mrhi_success &&
+              NextInstance(instance, &record) == mrhi_success && record.outcome == mrhi_success,
+          "a device");
+    mrhiSurfaceConfig config = mrhiDefaultSurfaceConfig();
+    config.surface = surface;
+    config.color = caps.colors[0];
+    config.width = 64;
+    config.height = 48;
+    CHECK(mrhiDevice_ConfigureSurface(device, &config) == mrhi_success, "configured");
+    return device;
+}
+
+// On an adapter without present_timing, on the web among them, a device
+// asking for it is refused, and a device without it refuses a request
+// as unsupported and knows no present time to take.
+static void CheckUngranted(mrhiInstance* instance, mrhiAdapterId adapter, mrhiSurfaceId surface)
+{
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    def.features.presentTiming = true;
+    mrhiDevice* refused = nullptr;
+    mrhiRequestId opening;
+    CHECK(mrhiCreateDevice(instance, &def, &refused, &opening) == mrhi_errorUnsupported &&
+              refused == nullptr,
+          "present timing refused");
+    mrhiDevice* device = OpenPresenting(instance, adapter, surface, false);
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId image = {0};
+    mrhiResult acquired = mrhiAcquireSurfaceImage(device, surface, &image);
+    CHECK(acquired == mrhi_errorState, "no image without a frame");
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
+    acquired = mrhiAcquireSurfaceImage(device, surface, &image);
+    mrhiRequestId request = {7, 1};
+    mrhiPresentTime time = {.outcome = 9};
+    CHECK((acquired == mrhi_success || acquired == mrhi_suboptimal) &&
+              mrhiResource_RequestPresentTime(device, image, &request) == mrhi_errorUnsupported &&
+              request.index1 == 0,
+          "a request refused as unsupported");
+    CHECK(mrhiRequest_TakePresentTime(device, (mrhiRequestId){1, 1}, &time) == mrhi_errorStale &&
+              time.outcome == 0,
+          "no present time to take");
+    CHECK(mrhiDevice_DropFrame(device) == mrhi_success &&
+              mrhiSurface_Unconfigure(device, surface) == mrhi_success,
+          "dropped and unconfigured");
+    mrhiDestroyDevice(device);
+}
+
 // Presents frames asking when each image reaches the screen, on a device
 // granted present_timing, and as many more as it takes for every answer
 // to come, since a display reports late: each request is answered once,
@@ -4921,31 +4983,14 @@ static void CheckPresentTiming(mrhiInstance* instance, mrhiAdapterId adapter, mr
     CHECK(mrhiAdapter_GetFeatures(instance, adapter, &features) == mrhi_success, "features");
     if (!features.presentTiming)
     {
+        CheckUngranted(instance, adapter, surface);
         // A device of the adapter's every feature would lack it too.
         s_full = true;
         Skip("swapchain.present_timing", "without presentTiming");
         s_full = false;
         return;
     }
-    mrhiSurfaceCaps caps;
-    CHECK(mrhiSurface_GetCaps(instance, surface, adapter, &caps) == mrhi_success &&
-              caps.presentable && caps.colorCount > 0,
-          "a surface the adapter presents to");
-    mrhiDeviceDef def = mrhiDefaultDeviceDef();
-    def.adapter = adapter;
-    def.features.presentTiming = true;
-    mrhiDevice* device = nullptr;
-    mrhiRequestId opening;
-    mrhiInstanceNotification record;
-    CHECK(mrhiCreateDevice(instance, &def, &device, &opening) == mrhi_success &&
-              NextInstance(instance, &record) == mrhi_success && record.outcome == mrhi_success,
-          "a device asking for present timing");
-    mrhiSurfaceConfig config = mrhiDefaultSurfaceConfig();
-    config.surface = surface;
-    config.color = caps.colors[0];
-    config.width = 64;
-    config.height = 48;
-    CHECK(mrhiDevice_ConfigureSurface(device, &config) == mrhi_success, "configured");
+    mrhiDevice* device = OpenPresenting(instance, adapter, surface, true);
     static Timings timings;
     timings = (Timings){0};
     for (uint32_t frame = 0; frame < TIMED_FRAMES || (timings.answered < TIMED_FRAMES &&

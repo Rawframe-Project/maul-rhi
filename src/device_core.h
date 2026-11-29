@@ -912,18 +912,16 @@ void mrhiMarkReadbacks(mrhiDevice* device);
 void mrhiDropReadbacks(mrhiDevice* device);
 void mrhiAnswerReadbacks(mrhiDevice* device, uint32_t first, uint32_t count, mrhiResult outcome);
 
-// Present times as frames are dropped, submitted, finish and the device
-// is lost: the open frame's requests freed, or given its token; a frame
-// that finished with an error answering its own with that error; the
-// driver's answers taken in; and every one owed answered as lost.
-void mrhiDropPresentTimes(mrhiDevice* device);
-void mrhiSubmitPresentTimes(mrhiDevice* device, uint32_t token);
-void mrhiFailPresentTimes(mrhiDevice* device, uint32_t token, mrhiResult outcome);
+// Moves on the present times in one state, those of a frame's token
+// alone when they are submitted and it is not 0: requested ones freed
+// as their frame is dropped, or given its token as it is submitted; and
+// submitted ones answered with an outcome, as their frame fails or the
+// device is lost. Whether any was found, which moving to the same state
+// only finds. And takes in the driver's answers.
+MRHI_NODISCARD bool mrhiMovePresentTimes(mrhiDevice* device, mrhiPresentTimeState from,
+                                         mrhiPresentTimeState to, uint32_t token,
+                                         mrhiResult outcome);
 void mrhiTakePresentTimes(mrhiDevice* device);
-void mrhiLosePresentTimes(mrhiDevice* device);
-
-// Whether a present time of a submitted frame is still owed.
-MRHI_NODISCARD bool mrhiPresentTimesSubmitted(const mrhiDevice* device);
 
 // Queues an answer the device made room for.
 void mrhiQueueAnswer(mrhiDevice* device, mrhiDeviceNotificationKind kind, uint32_t request,

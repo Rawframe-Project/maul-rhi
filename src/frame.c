@@ -92,7 +92,8 @@ static void Finish(mrhiDevice* device, uint64_t tag, mrhiResult outcome)
             // leaves its present times to the driver.
             if (outcome != mrhi_success)
             {
-                mrhiFailPresentTimes(device, (uint32_t)tag, outcome);
+                (void)mrhiMovePresentTimes(device, mrhiPresentTimeSubmitted,
+                                           mrhiPresentTimeAnswered, (uint32_t)tag, outcome);
             }
             uint32_t last = --device->runningCount;
             device->running[i] = device->running[last];
@@ -140,7 +141,8 @@ static void Lose(mrhiDevice* device, const mrhiDeviceLossReport* given)
     {
         Finish(device, device->running[0], mrhi_errorDeviceLost);
     }
-    mrhiLosePresentTimes(device);
+    (void)mrhiMovePresentTimes(device, mrhiPresentTimeSubmitted, mrhiPresentTimeAnswered, 0,
+                               mrhi_errorDeviceLost);
     mrhiLosePipelines(device);
 }
 
@@ -271,7 +273,8 @@ mrhiResult mrhiDevice_BeginFrame(mrhiDevice* device, const mrhiFrameDef* def)
 static void Abandon(mrhiDevice* device)
 {
     mrhiDropReadbacks(device);
-    mrhiDropPresentTimes(device);
+    (void)mrhiMovePresentTimes(device, mrhiPresentTimeRequested, mrhiPresentTimeFree, 0,
+                               mrhi_success);
     mrhiReleaseImages(device);
 }
 
@@ -292,6 +295,25 @@ mrhiResult mrhiDevice_DropFrame(mrhiDevice* device)
     device->frameOpen = false;
     Abandon(device);
     return mrhi_success;
+}
+
+// Takes a frame the driver accepted in as running: what it leaves its
+// resources in, its present times given its token, and its staging and
+// readbacks kept beside the token.
+static void Run(mrhiDevice* device, uint32_t token)
+{
+    mrhiApplyFinalStates(device);
+    mrhiMarkZeroed(device);
+    mrhiPassTurns(device);
+    (void)mrhiMovePresentTimes(device, mrhiPresentTimeRequested, mrhiPresentTimeSubmitted, token,
+                               mrhi_success);
+    device->lastRequest = token;
+    device->lastSubmitted = token;
+    device->runningRegions[device->runningCount] = device->stagingRegion;
+    device->runningReadbackFirst[device->runningCount] = device->frameReadbackFirst;
+    device->runningReadbackCount[device->runningCount] =
+        device->readbackHead - device->frameReadbackFirst;
+    device->running[device->runningCount++] = token;
 }
 
 mrhiResult mrhiDevice_SubmitFrame(mrhiDevice* device, mrhiRequestId* tokenOut)
@@ -363,17 +385,7 @@ mrhiResult mrhiDevice_SubmitFrame(mrhiDevice* device, mrhiRequestId* tokenOut)
         Abandon(device);
         return status;
     }
-    mrhiApplyFinalStates(device);
-    mrhiMarkZeroed(device);
-    mrhiPassTurns(device);
-    mrhiSubmitPresentTimes(device, token);
-    device->lastRequest = token;
-    device->lastSubmitted = token;
-    device->runningRegions[device->runningCount] = device->stagingRegion;
-    device->runningReadbackFirst[device->runningCount] = device->frameReadbackFirst;
-    device->runningReadbackCount[device->runningCount] =
-        device->readbackHead - device->frameReadbackFirst;
-    device->running[device->runningCount++] = token;
+    Run(device, token);
     *tokenOut = (mrhiRequestId){token, 1};
     return mrhi_success;
 }
@@ -512,7 +524,8 @@ mrhiResult mrhiDevice_WaitNotification(mrhiDevice* device, uint64_t timeoutNs)
     // runs; one recorded in the open frame waits for the submit. A present
     // time is owed from its frame's submission until the display reports
     // it, which no wait covers.
-    bool owed =
-        device->runningCount > 0 || device->pendingCount > 0 || mrhiPresentTimesSubmitted(device);
+    bool owed = device->runningCount > 0 || device->pendingCount > 0 ||
+                mrhiMovePresentTimes(device, mrhiPresentTimeSubmitted, mrhiPresentTimeSubmitted, 0,
+                                     mrhi_success);
     return owed ? mrhi_timeout : mrhi_empty;
 }
