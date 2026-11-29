@@ -7,17 +7,53 @@ may change the API, the ABI and every data format.
 
 ## [0.31.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.30.0...v0.31.0) (2026-11-29)
 
-
 ### Added
 
-* **metal:** share textures between processes on macOS ([#552](https://github.com/Rawframe-Project/maul-rhi/issues/552)) ([cc215ee](https://github.com/Rawframe-Project/maul-rhi/commit/cc215eea2074e7c9daad09b369da38f313d71965)), closes [#543](https://github.com/Rawframe-Project/maul-rhi/issues/543)
-* **vulkan:** share textures between processes ([#550](https://github.com/Rawframe-Project/maul-rhi/issues/550)) ([c8616ea](https://github.com/Rawframe-Project/maul-rhi/commit/c8616ea7c0f0c545ca168948ab75acc732ca186b)), closes [#543](https://github.com/Rawframe-Project/maul-rhi/issues/543)
+- Vulkan and Metal share textures between processes, as D3D12 has since
+  0.30.0, so the `sharedTextures` feature is now granted on all three
+  native APIs. The API is unchanged; `docs/user/shared-textures.md` says
+  where each driver grants it.
+  ([#550](https://github.com/Rawframe-Project/maul-rhi/pull/550),
+  [#552](https://github.com/Rawframe-Project/maul-rhi/pull/552))
+  - **Vulkan:** granted on an adapter whose driver exports and imports
+    memory and timeline semaphores as opaque handles. It uses NT handles
+    on Windows (`VK_KHR_external_memory_win32`,
+    `VK_KHR_external_semaphore_win32`) and file descriptors elsewhere
+    (their `_fd` twins). A texture is shared only between devices of the
+    same GPU and driver; a description from another adapter is
+    `mrhi_errorUnsupported`. A pass that uses a shared texture runs on
+    the graphics queue. The library duplicates a file descriptor before
+    importing it, so the program's own stays open for it to close.
+    lavapipe exports no semaphore and does not grant the feature.
+  - **Metal:** granted on every macOS device, not on iOS. The texture
+    lives on an IOSurface, and both handles are mach port send rights,
+    which the program moves in a mach message and deallocates. The
+    other side sees a turn handed over as soon as the GPU finishes the
+    frame: 17 µs after submission at the median on an Apple M5 Pro.
 
+### Changed
+
+- The contract documents the macOS handles of `mrhiSharedTexture` as
+  mach port send rights of IOSurfaces: the timeline is an IOSurface whose
+  first 8 bytes hold its value, not an `MTLSharedEvent`. No release
+  granted the feature on Metal before. `contract_version` rises to 42.
+  ([#550](https://github.com/Rawframe-Project/maul-rhi/pull/550),
+  [#552](https://github.com/Rawframe-Project/maul-rhi/pull/552))
 
 ### Fixed
 
-* **metal:** build on the macOS 27 SDK without MTLGPUFamilyMac2 ([#553](https://github.com/Rawframe-Project/maul-rhi/issues/553)) ([1a71598](https://github.com/Rawframe-Project/maul-rhi/commit/1a715984bff5f4729b8808ef4c1ba5b34f57b386)), closes [#551](https://github.com/Rawframe-Project/maul-rhi/issues/551)
-* **vulkan:** spare adopted images, free dedicated memory at device end ([#548](https://github.com/Rawframe-Project/maul-rhi/issues/548)) ([9da18ae](https://github.com/Rawframe-Project/maul-rhi/commit/9da18ae200a9e8604c93f8ee7b55def8f1fe642a)), closes [#547](https://github.com/Rawframe-Project/maul-rhi/issues/547)
+- The library builds with the macOS 27 SDK (Xcode 27.2), which
+  deprecates `MTLGPUFamilyMac2`. Before, the deprecation warnings
+  failed the build. Adapters and features are unchanged on Apple GPUs,
+  and on every Mac GPU from macOS 13 on, the paravirtual GPU of macOS
+  virtual machines among them. Before macOS 13, a Mac GPU outside the
+  Apple families no longer reports `subgroups` and `shaderInt64`.
+  ([#553](https://github.com/Rawframe-Project/maul-rhi/pull/553))
+- On Vulkan, ending a device no longer destroys adopted images
+  (`mrhiTextureVulkanAdopt`) that are still alive, as
+  `docs/user/native-interop.md` promised. It also frees the dedicated
+  memory of buffers and textures still alive, which leaked before.
+  ([#548](https://github.com/Rawframe-Project/maul-rhi/pull/548))
 
 ## [0.30.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.29.0...v0.30.0) (2026-11-29)
 
