@@ -80,12 +80,19 @@ static ID3D12Device* OpenDevice(const D3d12Driver* driver, IDXGIAdapter1* adapte
     return device;
 }
 
-// An adapter's kind. WARP is software by its identity too: on GitHub's
-// hosted Windows runner it is listed without DXGI's software flag.
+// Whether an adapter is software. WARP is by its identity too: on
+// GitHub's hosted Windows runner it is listed without DXGI's software
+// flag.
+MRHI_NODISCARD static bool IsSoftware(const DXGI_ADAPTER_DESC1* desc)
+{
+    return (desc->Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ||
+           (desc->VendorId == D3D12_WARP_VENDOR_ID && desc->DeviceId == D3D12_WARP_DEVICE_ID);
+}
+
+// An adapter's kind.
 static mrhiAdapterKind KindOf(const DXGI_ADAPTER_DESC1* desc, ID3D12Device* device)
 {
-    if ((desc->Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ||
-        (desc->VendorId == D3D12_WARP_VENDOR_ID && desc->DeviceId == D3D12_WARP_DEVICE_ID))
+    if (IsSoftware(desc))
     {
         return mrhi_adapterSoftware;
     }
@@ -193,7 +200,7 @@ static mrhiFeatures FeaturesOf(ID3D12Device* device)
 // shown.
 MRHI_NODISCARD static bool DrivesDisplay(IDXGIAdapter1* adapter, const DXGI_ADAPTER_DESC1* desc)
 {
-    if ((desc->Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0)
+    if (IsSoftware(desc))
     {
         return false;
     }
