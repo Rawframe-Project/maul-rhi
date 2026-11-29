@@ -33,7 +33,7 @@ uint32_t mrhiAnswerRoom(const mrhiDevice* device)
     // One record is kept for the loss notice until it is queued.
     uint64_t kept = device->state == mrhi_deviceLost ? 0 : 1;
     uint64_t used = (uint64_t)device->queueCount + device->runningCount + device->pendingCount +
-                    device->readbackPending + kept;
+                    device->readbackPending + device->presentTimesOwed + kept;
     // Every answer is reserved before it is owed, so none overfills it.
     MRHI_ASSERT(used <= device->budgets.notifications);
     return (uint32_t)(device->budgets.notifications - used);
@@ -88,6 +88,12 @@ static void Finish(mrhiDevice* device, uint64_t tag, mrhiResult outcome)
             mrhiQueueAnswer(device, mrhi_deviceFrameDone, (uint32_t)tag, outcome);
             mrhiAnswerReadbacks(device, device->runningReadbackFirst[i],
                                 device->runningReadbackCount[i], outcome);
+            // A frame that failed presented nothing; one that finished
+            // leaves its present times to the driver.
+            if (outcome != mrhi_success)
+            {
+                mrhiFailPresentTimes(device, (uint32_t)tag, outcome);
+            }
             uint32_t last = --device->runningCount;
             device->running[i] = device->running[last];
             device->runningRegions[i] = device->runningRegions[last];
@@ -134,6 +140,7 @@ static void Lose(mrhiDevice* device, const mrhiDeviceLossReport* given)
     {
         Finish(device, device->running[0], mrhi_errorDeviceLost);
     }
+    mrhiLosePresentTimes(device);
     mrhiLosePipelines(device);
 }
 
@@ -176,7 +183,8 @@ mrhiResult mrhiDriverStatus(mrhiDevice* device, mrhiResult status)
 }
 
 // Takes in the work the driver has finished: frames, whose tags are
-// their tokens, and pipelines, whose tags carry their slot above.
+// their tokens, and pipelines, whose tags carry their slot above; then
+// the present times of frames it reported.
 static void TakeFinished(mrhiDevice* device)
 {
     mrhiDriverEvent events[POLL_BATCH];
@@ -203,6 +211,7 @@ static void TakeFinished(mrhiDevice* device)
             }
         }
     }
+    mrhiTakePresentTimes(device);
 }
 
 mrhiResult mrhiDevice_BeginFrame(mrhiDevice* device, const mrhiFrameDef* def)
@@ -257,6 +266,15 @@ mrhiResult mrhiDevice_BeginFrame(mrhiDevice* device, const mrhiFrameDef* def)
     return mrhi_success;
 }
 
+// Gives back what a frame that will not run took: its readbacks and
+// present times, and its images.
+static void Abandon(mrhiDevice* device)
+{
+    mrhiDropReadbacks(device);
+    mrhiDropPresentTimes(device);
+    mrhiReleaseImages(device);
+}
+
 mrhiResult mrhiDevice_DropFrame(mrhiDevice* device)
 {
     if (device == nullptr)
@@ -272,8 +290,7 @@ mrhiResult mrhiDevice_DropFrame(mrhiDevice* device)
         return mrhi_errorState;
     }
     device->frameOpen = false;
-    mrhiDropReadbacks(device);
-    mrhiReleaseImages(device);
+    Abandon(device);
     return mrhi_success;
 }
 
@@ -343,13 +360,13 @@ mrhiResult mrhiDevice_SubmitFrame(mrhiDevice* device, mrhiRequestId* tokenOut)
     }
     if (status != mrhi_success)
     {
-        mrhiDropReadbacks(device);
-        mrhiReleaseImages(device);
+        Abandon(device);
         return status;
     }
     mrhiApplyFinalStates(device);
     mrhiMarkZeroed(device);
     mrhiPassTurns(device);
+    mrhiSubmitPresentTimes(device, token);
     device->lastRequest = token;
     device->lastSubmitted = token;
     device->runningRegions[device->runningCount] = device->stagingRegion;
@@ -492,7 +509,10 @@ mrhiResult mrhiDevice_WaitNotification(mrhiDevice* device, uint64_t timeoutNs)
         return mrhi_success;
     }
     // A readback is owed once its frame is submitted, and its frame then
-    // runs; one recorded in the open frame waits for the submit.
-    bool owed = device->runningCount > 0 || device->pendingCount > 0;
+    // runs; one recorded in the open frame waits for the submit. A present
+    // time is owed from its frame's submission until the display reports
+    // it, which no wait covers.
+    bool owed =
+        device->runningCount > 0 || device->pendingCount > 0 || mrhiPresentTimesSubmitted(device);
     return owed ? mrhi_timeout : mrhi_empty;
 }

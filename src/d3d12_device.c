@@ -21,6 +21,7 @@
 #include "d3d12_resource.h"
 #include "d3d12_shared.h"
 #include "d3d12_swapchain.h"
+#include "driver_untimed.h"
 #include "invariant.h"
 
 #include <stdalign.h>
@@ -338,6 +339,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportTexture = ExportTexture,
     .importTexture = ImportTexture,
     .sharedReady = SharedReady,
+    .presentTimes = PresentTimes,
 };
 
 // The room a device takes: itself, and its object, pipeline and frame

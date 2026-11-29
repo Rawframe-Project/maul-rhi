@@ -11,13 +11,14 @@ device: allocator capabilities_core chain device_core diagnostics driver heap_co
 device_core: allocator capabilities_core command diagnostics driver pool reflection
 driver: command reflection
 driver_test: allocator capabilities_core command driver driver_test_platform format_caps frame_walk invariant pipeline_walk
-driver_test_platform: driver invariant
+driver_test_platform: allocator driver invariant
 driver_unshared: driver
+driver_untimed: driver
 frame_walk: command driver label
 pipeline_walk: capabilities_core driver
 validation: allocator capabilities_core diagnostics driver frame_walk label
 driver_vulkan: allocator driver invariant vulkan_adapter vulkan_api vulkan_device vulkan_recipe vulkan_shared vulkan_surface
-vulkan_device: allocator command driver invariant tlsf vulkan_adapter vulkan_api vulkan_frame vulkan_heap vulkan_label vulkan_layout vulkan_memory vulkan_object vulkan_pipeline vulkan_recipe vulkan_resource vulkan_shared vulkan_swapchain
+vulkan_device: allocator command driver driver_untimed invariant tlsf vulkan_adapter vulkan_api vulkan_frame vulkan_heap vulkan_label vulkan_layout vulkan_memory vulkan_object vulkan_pipeline vulkan_recipe vulkan_resource vulkan_shared vulkan_swapchain
 vulkan_layout: allocator tlsf vulkan_frame vulkan_heap vulkan_memory vulkan_object vulkan_pipeline vulkan_swapchain
 vulkan_shared: allocator driver invariant vulkan_adapter vulkan_api vulkan_label vulkan_object vulkan_resource
 vulkan_frame: invariant vulkan_api vulkan_heap vulkan_memory vulkan_object vulkan_pipeline vulkan_resource vulkan_swapchain
@@ -39,7 +40,7 @@ vulkan_label: invariant vulkan_api
 vulkan_api:
 instance: allocator chain diagnostics driver driver_d3d12 driver_metal driver_test driver_vulkan driver_webgpu instance_core invariant outputs validation
 driver_d3d12: allocator d3d12_api d3d12_device d3d12_surface driver format_caps invariant
-d3d12_device: allocator d3d12_api d3d12_frame d3d12_heap d3d12_names d3d12_pipeline d3d12_resource d3d12_shared d3d12_swapchain driver invariant
+d3d12_device: allocator d3d12_api d3d12_frame d3d12_heap d3d12_names d3d12_pipeline d3d12_resource d3d12_shared d3d12_swapchain driver driver_untimed invariant
 d3d12_swapchain: allocator d3d12_api d3d12_names d3d12_slots d3d12_surface driver invariant
 d3d12_surface: d3d12_api driver invariant
 d3d12_heap: d3d12_frame d3d12_resource d3d12_slots driver invariant
@@ -61,7 +62,7 @@ d3d12_view: d3d12_names d3d12_resource d3d12_slots driver invariant
 d3d12_names: capabilities_core d3d12_api driver invariant
 d3d12_api:
 driver_metal: allocator driver format_caps invariant metal_device metal_frame metal_shared metal_surface
-metal_device: allocator driver invariant metal_frame metal_lanes metal_native metal_pipeline metal_resource metal_shared metal_surface
+metal_device: allocator driver driver_untimed invariant metal_frame metal_lanes metal_native metal_pipeline metal_resource metal_shared metal_surface
 metal_shared: driver invariant metal_names metal_resource
 metal_surface: allocator driver invariant metal_names
 metal_frame: invariant metal_encode metal_lanes metal_pipeline metal_resource metal_shared metal_state metal_surface
@@ -74,7 +75,7 @@ metal_graphics: capabilities_core invariant metal_names
 metal_resource: capabilities_core driver invariant metal_names
 metal_names: capabilities_core invariant
 driver_webgpu: allocator driver format_caps invariant web_js webgpu_device webgpu_names
-webgpu_device: allocator capabilities_core driver driver_unshared invariant web_js webgpu_frame webgpu_names webgpu_pipeline
+webgpu_device: allocator capabilities_core driver driver_unshared driver_untimed invariant web_js webgpu_frame webgpu_names webgpu_pipeline
 webgpu_frame: capabilities_core driver invariant web_js webgpu_names
 webgpu_pipeline: container driver invariant reflection web_js webgpu_names
 webgpu_names: capabilities_core invariant
@@ -111,6 +112,7 @@ copy: copy_core
 upload: copy_core
 query: device_core encoder_core invariant label
 readback: copy_core invariant outputs
+present_time: device_core invariant outputs
 submit: device_core invariant
 copy_core: capabilities_core encoder_core
 cache: bytes device_core outputs sha256

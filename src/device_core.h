@@ -56,6 +56,30 @@ typedef struct mrhiReadback
     uint64_t size;
 } mrhiReadback;
 
+// Where a present time stands: free, requested in the open frame,
+// submitted with its frame and owed by the driver, or answered and
+// waiting to be taken.
+typedef enum mrhiPresentTimeState
+{
+    mrhiPresentTimeFree,
+    mrhiPresentTimeRequested,
+    mrhiPresentTimeSubmitted,
+    mrhiPresentTimeAnswered,
+} mrhiPresentTimeState;
+
+// A present time as its device keeps it: its request and state; its
+// frame's token once submitted and its image's slot in that frame plus
+// one, which the driver's answer names; and the answer.
+typedef struct mrhiPresentTimeRecord
+{
+    uint32_t request;
+    mrhiPresentTimeState state;
+    uint32_t token;
+    uint32_t resource;
+    mrhiResult outcome;
+    mrhiPresentTime time;
+} mrhiPresentTimeRecord;
+
 // A sampler as its device keeps it: its driver handle, and what binding
 // it takes.
 typedef struct mrhiSamplerSlot
@@ -223,8 +247,10 @@ typedef struct mrhiFrameResource
     bool shared;
     uint64_t turn;
     bool handOver;
-    // A surface image's driver image; its handle is its swapchain's.
+    // A surface image's driver image, its handle being its swapchain's,
+    // and whether its present time was requested.
     uint64_t image;
+    bool timed;
     // Whether a pass declared so far writes it; imports count as written.
     bool written;
     // Whether it begins the program's passes in the state the first
@@ -576,6 +602,10 @@ struct mrhiDevice
     uint64_t frameRingFirst;
     uint32_t* runningReadbackFirst;
     uint32_t* runningReadbackCount;
+    // Present times: presentTimings records, and those requested or
+    // submitted and not yet answered, each with room for its answer.
+    mrhiPresentTimeRecord* presentTimes;
+    uint32_t presentTimesOwed;
     // The frames' staging: framesInFlight regions of frameUploadBytes,
     // the open frame's region, the bytes taken of it, and the region of
     // each running frame, beside its token in running.
@@ -881,6 +911,19 @@ uint32_t mrhiAnswerRoom(const mrhiDevice* device);
 void mrhiMarkReadbacks(mrhiDevice* device);
 void mrhiDropReadbacks(mrhiDevice* device);
 void mrhiAnswerReadbacks(mrhiDevice* device, uint32_t first, uint32_t count, mrhiResult outcome);
+
+// Present times as frames are dropped, submitted, finish and the device
+// is lost: the open frame's requests freed, or given its token; a frame
+// that finished with an error answering its own with that error; the
+// driver's answers taken in; and every one owed answered as lost.
+void mrhiDropPresentTimes(mrhiDevice* device);
+void mrhiSubmitPresentTimes(mrhiDevice* device, uint32_t token);
+void mrhiFailPresentTimes(mrhiDevice* device, uint32_t token, mrhiResult outcome);
+void mrhiTakePresentTimes(mrhiDevice* device);
+void mrhiLosePresentTimes(mrhiDevice* device);
+
+// Whether a present time of a submitted frame is still owed.
+MRHI_NODISCARD bool mrhiPresentTimesSubmitted(const mrhiDevice* device);
 
 // Queues an answer the device made room for.
 void mrhiQueueAnswer(mrhiDevice* device, mrhiDeviceNotificationKind kind, uint32_t request,
