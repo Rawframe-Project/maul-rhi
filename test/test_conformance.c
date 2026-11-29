@@ -4790,17 +4790,26 @@ static uint64_t HostNs(void)
 // The frames whose present times the case asks for.
 #define TIMED_FRAMES 16
 
-// How long after a frame's submission its time is waited for: the
-// second the contract bounds an answer by, with room for a slow host.
+// The contract's bound on an answer: a second after the driver first
+// sees the frame finished. From the frame's submission, each answer is
+// checked against that second plus BOUND_ROOM_NS, the time the frame
+// takes to finish behind the frames in flight and for the answer to be
+// polled. The case waits for answers ANSWER_WAIT_NS from the last
+// submission at most, so that one later than the bound is seen and
+// failed rather than given up on.
+#define BOUND_NS       UINT64_C(1000000000)
+#define BOUND_ROOM_NS  UINT64_C(250000000)
 #define ANSWER_WAIT_NS UINT64_C(2500000000)
 
 // What the case has asked and been answered: each timed frame's request,
-// the host time just before its submission, its answers and its time.
+// the host time just before its submission, its answers, the host time
+// its answer was taken, and its time.
 typedef struct Timings
 {
     mrhiRequestId requests[TIMED_FRAMES];
     uint64_t submittedNs[TIMED_FRAMES];
     uint32_t answers[TIMED_FRAMES];
+    uint64_t answeredNs[TIMED_FRAMES];
     mrhiPresentTime times[TIMED_FRAMES];
     uint32_t answered;
 } Timings;
@@ -4829,6 +4838,7 @@ static void TakeTimings(mrhiDevice* device, Timings* timings)
             continue;
         }
         timings->answers[i] += 1;
+        timings->answeredNs[i] = HostNs();
         timings->answered += 1;
         mrhiPresentTime again;
         CHECK(mrhiRequest_TakePresentTime(device, record.request, &timings->times[i]) ==
@@ -4934,7 +4944,7 @@ static void CheckIdle(mrhiDevice* device, mrhiSurfaceId surface)
         CHECK(waited, "waited");
         TakeTimings(device, &timings);
     }
-    CHECK(timings.answered == 1 && HostNs() - submitted < ANSWER_WAIT_NS,
+    CHECK(timings.answered == 1 && timings.answeredNs[0] - submitted < BOUND_NS + BOUND_ROOM_NS,
           "an idle present answered within the bound");
     CHECK(s_runs || timings.times[0].outcome == mrhi_presentUnknown,
           "unknown where the display never reports it");
@@ -5034,7 +5044,13 @@ static void CheckPresentTiming(mrhiInstance* instance, mrhiAdapterId adapter, mr
         PresentTimed(device, surface, frame, &timings);
         frame += frame < TIMED_FRAMES ? 1 : 0;
     }
-    CHECK(timings.answered == TIMED_FRAMES, "every time answered within the bound");
+    CHECK(timings.answered == TIMED_FRAMES, "every time answered");
+    for (uint32_t i = 0; i < TIMED_FRAMES; ++i)
+    {
+        CHECK(timings.answers[i] == 0 ||
+                  timings.answeredNs[i] - timings.submittedNs[i] < BOUND_NS + BOUND_ROOM_NS,
+              "each time answered within the bound");
+    }
     if (s_runs)
     {
         CheckShownTimes(&timings);
