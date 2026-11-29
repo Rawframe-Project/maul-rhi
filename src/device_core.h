@@ -248,9 +248,11 @@ typedef struct mrhiFrameResource
     uint64_t turn;
     bool handOver;
     // A surface image's driver image, its handle being its swapchain's,
-    // and whether its present time was requested.
+    // whether its present time was requested, and the time it is shown
+    // no earlier than (0 for none).
     uint64_t image;
     bool timed;
+    uint64_t targetNs;
     // Whether a pass declared so far writes it; imports count as written.
     bool written;
     // Whether it begins the program's passes in the state the first

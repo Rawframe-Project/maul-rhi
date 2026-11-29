@@ -159,6 +159,8 @@ mrhiResult mrhiRefreshAdapters(mrhiInstance* instance, const mrhiPending* search
         adapter->info.nameLength = mrhiValidTextLength(adapter->info.name, room);
         mrhiMaskFeatures(&adapter->features, adapter->info.driver);
         adapter->features.presentTiming = adapter->features.presentTiming && MRHI_PRESENT_TIMES;
+        adapter->features.presentTimingTarget =
+            adapter->features.presentTimingTarget && MRHI_PRESENT_TIMES;
         if ((!search->allowSoftware && adapter->info.kind == mrhi_adapterSoftware) ||
             !MeetsFloor(instance, adapter) || !Presents(instance, search, adapter))
         {

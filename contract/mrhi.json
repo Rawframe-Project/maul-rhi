@@ -1088,6 +1088,11 @@
               "name": "diagnostic_present_time_request",
               "value": 167,
               "doc": "A present time requested for a resource that is not a surface image, or twice for an image."
+            },
+            {
+              "name": "diagnostic_present_target",
+              "value": 168,
+              "doc": "A target time set on a resource that is not a surface image."
             }
           ],
           "library": "names the library's own checks"
@@ -2297,6 +2302,29 @@
                 "metal": {
                   "class": "direct",
                   "note": "a drawable's presented handler and presentedTime"
+                },
+                "web_gpu": {
+                  "class": "absent_rejected",
+                  "note": "the browser paces presentation"
+                }
+              }
+            },
+            {
+              "name": "present_timing_target",
+              "type": "bool",
+              "doc": "Surface images shown no earlier than a time the program sets (mrhiResource_SetTargetTime).",
+              "mapping": {
+                "vulkan": {
+                  "class": "restricted",
+                  "note": "VK_EXT_present_timing's absolute targetTime, where the device has presentAtAbsoluteTime; granted only once a surface offering it is proven"
+                },
+                "d3d12": {
+                  "class": "absent_rejected",
+                  "note": "DXGI presents at a sync interval, never at a time; not emulated, since the library starts no thread and never sleeps for the program"
+                },
+                "metal": {
+                  "class": "direct",
+                  "note": "MTLCommandBuffer presentDrawable:atTime:"
                 },
                 "web_gpu": {
                   "class": "absent_rejected",
@@ -13091,7 +13119,7 @@
           "kind": "function",
           "name": "resource_request_present_time",
           "object": "resource",
-          "doc": "Asks when a surface image of the open frame reaches the screen. The answer comes once, as a mrhi_devicePresentTimed record after the frame's mrhi_deviceFrameDone, often a few frames later and at most a second after it, unknown when the display has not reported the image by then, whether the program presents again or not; mrhiRequest_TakePresentTime reads it. A request of a frame dropped, or refused at its submission, is never answered. Needs the present_timing feature.",
+          "doc": "Asks when a surface image of the open frame reaches the screen. The answer comes once, as a mrhi_devicePresentTimed record after the frame's mrhi_deviceFrameDone, often a few frames later and at most a second after it (or after the image's target time, when that is later), unknown when the display has not reported the image by then, whether the program presents again or not; mrhiRequest_TakePresentTime reads it. A request of a frame dropped, or refused at its submission, is never answered. Needs the present_timing feature.",
           "returns": {
             "type": "result",
             "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device or request out, a resource that is not a surface image, or an image whose time the frame already requested; `mrhi_errorUnsupported` without the present_timing feature; `mrhi_errorState` for a device without an open frame or with a compiled one; `mrhi_errorStale` for a resource not of the open frame; `mrhi_errorCapacity` when the device's presentTimings budget of times wait to be taken, or its notification queue has no room for the answer and the frame's; `mrhi_errorBusy` for a call from inside the device's allocator."
@@ -13135,6 +13163,56 @@
             "web_gpu": {
               "class": "absent_rejected",
               "note": "the browser paces presentation and reports nothing: unsupported"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "resource_set_target_time",
+          "object": "resource",
+          "doc": "Asks that a surface image of the open frame be shown no earlier than a time, in nanoseconds of the host's monotonic clock present times are given in. The image is shown at the first refresh the display can give at or after the time, and at once for a time already past; a program paces its frames by setting their times a refresh or more apart. 0 clears the target, and a later call for the image replaces it. A present time requested for the image is answered at most a second after the later of its frame's end and its target, unknown when the display has not reported it by then. Needs the present_timing_target feature.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device or a resource that is not a surface image; `mrhi_errorUnsupported` without the present_timing_target feature; `mrhi_errorState` for a device without an open frame or with a compiled one; `mrhi_errorStale` for a resource not of the open frame; `mrhi_errorBusy` for a call from inside the device's allocator."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "resource",
+              "type": "id.resource_id",
+              "doc": "The surface image."
+            },
+            {
+              "name": "target_ns",
+              "type": "uint64",
+              "doc": "The earliest time to show the image, in the host's monotonic nanoseconds; 0 for none."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the device"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "restricted",
+              "note": "VkPresentTimingInfoEXT's targetTime without PRESENT_AT_RELATIVE_TIME, moved into the swapchain's time domain, where the surface offers presentAtAbsoluteTime"
+            },
+            "d3d12": {
+              "class": "absent_rejected",
+              "note": "DXGI presents at a sync interval, never at a time: unsupported"
+            },
+            "metal": {
+              "class": "direct",
+              "note": "MTLCommandBuffer presentDrawable:atTime:, the time moved from mach_absolute_time into CFTimeInterval seconds"
+            },
+            "web_gpu": {
+              "class": "absent_rejected",
+              "note": "the browser paces presentation: unsupported"
             }
           }
         },
@@ -23443,5 +23521,5 @@
       ]
     }
   ],
-  "contract_version": 43
+  "contract_version": 44
 }

@@ -67,6 +67,9 @@ extern "C"
         // When surface images reach the screen
         // (mrhiResource_RequestPresentTime).
         bool presentTiming;
+        // Surface images shown no earlier than a time the program sets
+        // (mrhiResource_SetTargetTime).
+        bool presentTimingTarget;
         // Textures shared with a device in another process, the two taking
         // turns on each (mrhi_textureShared, mrhiTexture_ExportShared,
         // mrhiImportSharedTexture).

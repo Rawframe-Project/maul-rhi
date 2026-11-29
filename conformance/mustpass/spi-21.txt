@@ -41,6 +41,7 @@ transfers.zeroed_textures
 swapchain.foreign_sources
 swapchain.present
 swapchain.present_timing
+swapchain.present_target
 loss.simulated
 threads.recording
 limits.retirement

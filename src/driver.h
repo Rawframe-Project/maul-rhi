@@ -23,7 +23,7 @@
 #define MRHI_SPI_VERSION 21
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: 50ed96567717b34968d15df6cb2cbc63b895a838732ccd1a1ccbf2cc4f9304dd
+// SPI digest: e9b3ee0c6380877a7ad466fd991ae712001bc4b3022ebebe81b861b26ddc46ce
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -136,7 +136,11 @@ typedef enum mrhiDriverResourceKind
 // kept pass uses it (needed is false), and its signal is still owed.
 //
 // A surface image is timed when the program asked when it reaches the
-// screen: the driver answers it once through presentTimes.
+// screen: the driver answers it once through presentTimes. Its targetNs,
+// on a device granted present_timing_target, is the time in the host's
+// monotonic nanoseconds it is shown no earlier than (0 for none); a
+// timed image with a target is answered at most a second after the later
+// of its frame's end and the target.
 typedef struct mrhiDriverResource
 {
     mrhiDriverResourceKind kind;
@@ -152,6 +156,7 @@ typedef struct mrhiDriverResource
     uint64_t sharedWait;
     uint64_t sharedSignal;
     bool timed;
+    uint64_t targetNs;
 } mrhiDriverResource;
 
 // A resource a kept pass declares, its targets among them: its frame

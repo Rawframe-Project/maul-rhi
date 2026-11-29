@@ -82,6 +82,7 @@ static inline void mrhiOutFeatures(
     out->bindlessSampling = value.bindlessSampling;
     out->bindlessHeterogeneous = value.bindlessHeterogeneous;
     out->presentTiming = value.presentTiming;
+    out->presentTimingTarget = value.presentTimingTarget;
     out->sharedTextures = value.sharedTextures;
 }
 
