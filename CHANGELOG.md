@@ -5,6 +5,29 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.32.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.31.0...v0.32.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **tools:** pin the shader tools of Vulkan SDK 1.4.341.1 on every host ([#573](https://github.com/Rawframe-Project/maul-rhi/issues/573))
+
+### Added
+
+* **contract:** ask when surface images reach the screen ([#555](https://github.com/Rawframe-Project/maul-rhi/issues/555)) ([503d5d3](https://github.com/Rawframe-Project/maul-rhi/commit/503d5d3026a2c460ecd373fbf1874362e44e4248))
+* **contract:** show surface images no earlier than a time ([#564](https://github.com/Rawframe-Project/maul-rhi/issues/564)) ([49e10be](https://github.com/Rawframe-Project/maul-rhi/commit/49e10be1b651c5641c9acff4f97afbd87767baa7)), closes [#6](https://github.com/Rawframe-Project/maul-rhi/issues/6)
+* **d3d12:** tell when surface images reach the screen ([#557](https://github.com/Rawframe-Project/maul-rhi/issues/557)) ([3f82fc1](https://github.com/Rawframe-Project/maul-rhi/commit/3f82fc154c46296c5b60699d1a57798c41dd8828)), closes [#6](https://github.com/Rawframe-Project/maul-rhi/issues/6)
+* **tools:** pin the shader tools of Vulkan SDK 1.4.341.1 on every host ([#573](https://github.com/Rawframe-Project/maul-rhi/issues/573)) ([05f6eb9](https://github.com/Rawframe-Project/maul-rhi/commit/05f6eb9106adad3263611b752f4ab7a609fbcfff)), closes [#571](https://github.com/Rawframe-Project/maul-rhi/issues/571)
+* **vulkan:** tell when surface images reach the screen ([#560](https://github.com/Rawframe-Project/maul-rhi/issues/560)) ([bf4ec1e](https://github.com/Rawframe-Project/maul-rhi/commit/bf4ec1ef457f0cbe6677fd08dbd4b92af93dcbd0)), closes [#6](https://github.com/Rawframe-Project/maul-rhi/issues/6)
+
+
+### Fixed
+
+* **conformance:** run the window cases with Vulkan on Windows ([#559](https://github.com/Rawframe-Project/maul-rhi/issues/559)) ([d32532b](https://github.com/Rawframe-Project/maul-rhi/commit/d32532bb89d27f7d088c122278f5b9a014a79f38)), closes [#558](https://github.com/Rawframe-Project/maul-rhi/issues/558)
+* **conformance:** wait for present times by the bound, not by frames ([#569](https://github.com/Rawframe-Project/maul-rhi/issues/569)) ([f27e13d](https://github.com/Rawframe-Project/maul-rhi/commit/f27e13d759ea53231b3a797ea1d4993f155561cc)), closes [#568](https://github.com/Rawframe-Project/maul-rhi/issues/568)
+* **contract:** refuse a target time more than a second ahead ([#567](https://github.com/Rawframe-Project/maul-rhi/issues/567)) ([81b011a](https://github.com/Rawframe-Project/maul-rhi/commit/81b011a3e04e468d860a35e122a7fb80e8ce50a9)), closes [#565](https://github.com/Rawframe-Project/maul-rhi/issues/565)
+* **vulkan:** never fail a present for want of room for its time ([#562](https://github.com/Rawframe-Project/maul-rhi/issues/562)) ([ce336c1](https://github.com/Rawframe-Project/maul-rhi/commit/ce336c175d2e79a56a98ae57c0e0e4806859e6fe)), closes [#6](https://github.com/Rawframe-Project/maul-rhi/issues/6)
+
 ## [0.31.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.30.0...v0.31.0) (2026-11-29)
 
 ### Added
