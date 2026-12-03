@@ -3,21 +3,28 @@
 # Copyright (c) 2026 Sirac Ozmen
 #
 # tools/shader_tools.py's pins, with each installed tool's answer faked:
-# the pinned spirv-cross and DXC pass; another DXC build, a spirv-cross
-# naming a revision of its own and a missing one are each named with its
-# pin; tools/mrhi_dxil.py refuses another DXC or spirv-cross before it
+# the pinned spirv-cross and DXC pass as the Vulkan SDK's Windows and
+# Linux builds answer, each built at another time; another DXC, a
+# spirv-cross naming another revision, a distribution's spirv-cross
+# naming none and a missing one are each named with its pin; tools/mrhi_dxil.py refuses another DXC or spirv-cross before it
 # reads anything, and tools/mrhi_msl.py another spirv-cross but not
 # another DXC, which it does not run; `tools/mrhi_container.py --tools`
 # prints the pins as the committed headers' stamps name them.
+# tools/fetch_shader_tools.py keeps a download whose SHA-256 is the
+# pinned one and removes one whose is not, and from a Linux SDK unpacks
+# only the tools and DXC's library, refusing a link out of its folder.
 #
 # usage: test_shader_tools.py
 
 import contextlib
 import glob
+import hashlib
 import importlib.util
 import io
 import os
 import sys
+import tarfile
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, "tools")
@@ -35,12 +42,16 @@ def expect(condition, what):
         print(f"FAIL: {what}")
 
 
-# What each probe prints: the family's DXC, and the distribution's
-# spirv-cross, which names no revision but its package's version.
+# What each probe of the pinned SDK prints: its Windows build's, and its
+# Linux build's, built on another day.
 PINNED_ANSWERS = {
-    ("dxc", "--version"): "dxcompiler.so: 1.9(1-0d3ee6b5)(1.9.0.1)\n",
-    ("spirv-cross", "--revision"): "(Debian package)\n",
-    ("dpkg-query", "-W", "-f=${Version}", "spirv-cross"): "2021.01.15+1.3.239.0-1build1",
+    ("dxc", "--version"):
+        "dxcompiler.dll: 1.10(5180-e3554182)(1.9.0.5180) - 1.9.0.5180 (e35541826)\n",
+    ("spirv-cross", "--revision"): "Git commit: vulkan-sdk-1.4.341.0 Timestamp: 2026-02-03T16:24:03\n",
+}
+LINUX_ANSWERS = {
+    ("dxc", "--version"): "libdxcompiler.so: 1.10(5180-e3554182)(1.9.0.5180)\n",
+    ("spirv-cross", "--revision"): "Git commit: vulkan-sdk-1.4.341.0 Timestamp: 2026-04-21T14:54:36\n",
 }
 
 
@@ -91,12 +102,15 @@ def run_main(module, answers):
 found = with_answers(PINNED_ANSWERS, lambda: shader_tools.identities(shader_tools.CROSSING))
 expect(shader_tools.unpinned(found, shader_tools.CROSSING) == [],
        f"the pinned spirv-cross and DXC pass: {found}")
+found = with_answers(LINUX_ANSWERS, lambda: shader_tools.identities(shader_tools.CROSSING))
+expect(shader_tools.unpinned(found, shader_tools.CROSSING) == [],
+       f"and so do their builds for another host, built at another time: {found}")
 
 other_dxc = dict(PINNED_ANSWERS)
-other_dxc[("dxc", "--version")] = "dxcompiler.so: 1.8(2-1a2b3c4d)(1.8.0.2)\n"
+other_dxc[("dxc", "--version")] = "dxcompiler.so: 1.9(1-0d3ee6b5)(1.9.0.1)\n"
 found = with_answers(other_dxc, lambda: shader_tools.identities(shader_tools.CROSSING))
 expect(shader_tools.unpinned(found, shader_tools.CROSSING) ==
-       ["dxc: installed libdxcompiler 1.8.0.2, 1a2b3c4d, pinned libdxcompiler 1.9.0.1, 0d3ee6b5"],
+       ["dxc: installed libdxcompiler 1.9.0.1, 0d3ee6b5, pinned libdxcompiler 1.9.0.5180, e3554182"],
        "another DXC named with its pin")
 
 own_revision = dict(PINNED_ANSWERS)
@@ -105,6 +119,21 @@ found = with_answers(own_revision, lambda: shader_tools.identities(("spirv-cross
 expect(found == {"spirv-cross": "spirv-cross 2024-06-11"},
        "a spirv-cross naming its own revision read as it")
 expect(len(shader_tools.unpinned(found, ("spirv-cross",))) == 1, "and refused")
+
+other_tag = dict(PINNED_ANSWERS)
+other_tag[("spirv-cross", "--revision")] = "Git commit: vulkan-sdk-1.4.335.0 Timestamp: 2025-12-01T10:00:00\n"
+found = with_answers(other_tag, lambda: shader_tools.identities(("spirv-cross",)))
+expect(shader_tools.unpinned(found, ("spirv-cross",)) ==
+       ["spirv-cross: installed spirv-cross vulkan-sdk-1.4.335.0, "
+        "pinned spirv-cross vulkan-sdk-1.4.341.0"],
+       "another SDK's spirv-cross named with its pin")
+
+debian = dict(PINNED_ANSWERS)
+debian[("spirv-cross", "--revision")] = "(Debian package)\n"
+found = with_answers(debian, lambda: shader_tools.identities(("spirv-cross",)))
+expect(found == {"spirv-cross": "spirv-cross (Debian package)"} and
+       len(shader_tools.unpinned(found, ("spirv-cross",))) == 1,
+       f"a distribution's spirv-cross, naming no revision, refused: {found}")
 
 found = with_answers({}, lambda: shader_tools.identities(shader_tools.CROSSING))
 expect(found == {"spirv-cross": "spirv-cross: not found", "dxc": "dxc: not found"},
@@ -143,6 +172,68 @@ for header in glob.glob(os.path.join(ROOT, "test", "shaders", "*_container.h")):
         stamped.update(line[3:].rstrip("\n") for line in f
                        if line.startswith("// tool spirv-cross") or line.startswith("// tool dxc"))
 expect(stamped == set(lines), f"the committed headers stamp the same tools: {sorted(stamped)}")
+
+fetcher = load("fetch_shader_tools")
+
+
+def fetched(payload, digest):
+    """fetch()'s path for a download of the payload with the digest
+    pinned, or its refusal, and whether the file is left."""
+    real_open, real_files = fetcher.urllib.request.urlopen, dict(shader_tools.SDK_FILES)
+    fetcher.urllib.request.urlopen = lambda request: io.BytesIO(payload)
+    shader_tools.SDK_FILES["linux"] = ("sdk.tar.xz", digest)
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                result = refusal(lambda: fetcher.fetch("linux", folder)) or "kept"
+            return result, os.path.exists(os.path.join(folder, "sdk.tar.xz"))
+        finally:
+            fetcher.urllib.request.urlopen = real_open
+            shader_tools.SDK_FILES.clear()
+            shader_tools.SDK_FILES.update(real_files)
+
+
+payload = b"an SDK"
+expect(fetched(payload, hashlib.sha256(payload).hexdigest()) == ("kept", True),
+       "a download with the pinned SHA-256 kept")
+result, left = fetched(payload, "0" * 64)
+expect(result.startswith("fetch_shader_tools: sdk.tar.xz has SHA-256") and not left,
+       "a download with another SHA-256 refused and removed")
+
+
+def unpacked(members):
+    """What unpack_linux() leaves from an archive of the members (name
+    and bytes, or name and "-> target" for a link), or its refusal."""
+    with tempfile.TemporaryDirectory() as folder:
+        archive = os.path.join(folder, "sdk.tar.xz")
+        with tarfile.open(archive, "w:xz") as tar:
+            for name, content in members:
+                info = tarfile.TarInfo(f"{shader_tools.SDK}/x86_64/{name}")
+                if content.startswith(b"-> "):
+                    info.type, info.linkname = tarfile.SYMTYPE, content[3:].decode()
+                    tar.addfile(info)
+                else:
+                    info.size = len(content)
+                    tar.addfile(info, io.BytesIO(content))
+        out = os.path.join(folder, "out")
+        stopped = refusal(lambda: fetcher.unpack_linux(archive, out))
+        if stopped is not None:
+            return stopped
+        return sorted(os.path.relpath(os.path.join(root, name), out).replace(os.sep, "/")
+                      for root, _, names in os.walk(out) for name in names)
+
+
+SDK_MEMBERS = [("bin/dxc-3.7", b"dxc"), ("bin/spirv-cross", b"cross"), ("bin/vkcube", b"cube"),
+               ("lib/libdxcompiler.so", b"lib"), ("lib/cmake/libdxcompiler.so", b"deep"),
+               ("lib/libvulkan.so", b"loader")]
+expect(unpacked(SDK_MEMBERS) == ["bin/dxc-3.7", "bin/spirv-cross", "lib/libdxcompiler.so"],
+       "only the tools and DXC's library unpacked")
+if os.name != "nt":
+    expect(unpacked(SDK_MEMBERS + [("bin/dxc", b"-> dxc-3.7")]) ==
+           ["bin/dxc", "bin/dxc-3.7", "bin/spirv-cross", "lib/libdxcompiler.so"],
+           "a tool's link to another unpacked")
+stopped = unpacked([("bin/spirv-link", b"-> ../../../../etc/passwd")])
+expect(stopped is not None and "links outside" in stopped, "a link out of the folder refused")
 
 print(f"test_shader_tools: {failures} failures")
 sys.exit(1 if failures else 0)

@@ -51,18 +51,20 @@ The options a developer uses besides the user's: `MAUL_RHI_SANITIZE` (AddressSan
 | the `// SPI digest:` line of `src/driver.h` | `python3 tools/check_spi_version.py --write` | the declarations the SPI headers reach, parsed by clang-20 | recomputed, and any difference fails; a digest that moved since the latest release needs a higher `MRHI_SPI_VERSION` ([contract.md](../internals/contract.md#versions)) |
 | `maul-rhi.mjs` (in the build tree) | `tools/gen_web_glue.py`, run by the build | the `EM_JS` functions of the WebGPU driver | built every time |
 
-`gen_test_shaders.py` needs `glslangValidator`, `spirv-link`, `spirv-val`, `spirv-cross` and `dxc` on the path, and runs `tools/mrhi_msl.py`, `tools/mrhi_dxil.py` and `tools/mrhi_container.py` for each container. `gen_kernels.py` needs `dxc`, `glslangValidator`, `spirv-link` and `spirv-val`, and signs the DXIL when DXC's validator (`libdxil`) sits beside it. Run a generator again whenever its inputs change, and commit what it writes.
+`gen_test_shaders.py` needs `glslangValidator`, `spirv-link`, `spirv-val`, `spirv-cross` and `dxc` on the path, and runs `tools/mrhi_msl.py`, `tools/mrhi_dxil.py` and `tools/mrhi_container.py` for each container. `gen_kernels.py` needs `dxc`, `glslangValidator`, `spirv-link` and `spirv-val`, and refuses DXIL that DXC did not sign. Run a generator again whenever its inputs change, and commit what it writes.
 
-Both generators make only with the pinned tools, compared exactly, and refuse others by name. `tools/shader_tools.py` holds the pins, and `tools/mrhi_dxil.py` and `tools/mrhi_msl.py`, which cooks outside the tree run too, refuse a `spirv-cross` or `dxc` other than its pin the same way (`test/test_shader_tools.py` proves both refusals with each tool's answer faked):
+Both generators make only with the pinned tools, compared exactly, and refuse others by name. `tools/shader_tools.py` holds the pins, and `tools/mrhi_dxil.py` and `tools/mrhi_msl.py`, which cooks outside the tree run too, refuse a `spirv-cross` or `dxc` other than its pin the same way (`test/test_shader_tools.py` proves both refusals with each tool's answer faked). Every pinned tool is the one of [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) 1.4.341.1, on every host:
 
-| Tool | Pinned version | Where it comes from |
-|---|---|---|
-| `glslangValidator` | 15.1.0 | Ubuntu 24.04's `glslang-tools` (15.1.0-2~ubuntu0.24.04.2) |
-| `spirv-link`, `spirv-val` | SPIRV-Tools v2025.1 | Ubuntu 24.04's `spirv-tools` (2025.1~rc1-1~ubuntu0.24.04.2) |
-| `spirv-cross` | 2021.01.15+1.3.239.0 | Ubuntu 24.04's `spirv-cross` |
-| `dxc`, `libdxcompiler`, `libdxil` | v1.9.2607: libdxcompiler 1.9.0.1, commit 0d3ee6b5 | the release asset `linux_dxc_2026_07_29.x86_x64.tar.gz` of [microsoft/DirectXShaderCompiler](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.9.2607), SHA-256 `55665c87824051ed4774ff3280a79ccbbb7d39243b9736ca5e98222134112d54`; unpack it anywhere, put its `bin` on `PATH` and its `lib` on `LD_LIBRARY_PATH` |
+| Tool | Pinned identity |
+|---|---|
+| `glslangValidator` | glslang 16.2.0 |
+| `spirv-link`, `spirv-val` | SPIRV-Tools v2026.1 |
+| `spirv-cross` | Git revision `vulkan-sdk-1.4.341.0` |
+| `dxc`, `libdxcompiler` | libdxcompiler 1.9.0.5180, commit e3554182 |
 
-Check the tarball's SHA-256 against that digest, which the release API reports for the asset, before running it. The Maul family pins the same DXC.
+An identity names the tool's source, never its build: `spirv-cross --revision` also names when it was built, which differs between the SDK's builds for each host and is not compared. The SDK's builds for Windows, macOS and Linux name the same identities and cook the same bytes: every committed container and kernel comes out byte for byte the same from each. The crossing scripts write the MSL and HLSL they pass on with LF line ends on every host, since `spirv-cross` on Windows ends its lines with CRLF.
+
+`python3 tools/fetch_shader_tools.py DIR` fetches the SDK's download for the host from LunarG and checks it against the SHA-256 LunarG publishes, which `tools/shader_tools.py` keeps, before anything in it runs. On Linux it unpacks the tools into `DIR/bin` and DXC's library into `DIR/lib`; on macOS it runs the SDK's installer with its root in `DIR/sdk` and `copy_only=1`, which writes nothing outside `DIR` and needs no admin rights. Either way it then refuses any tool that is not its pin and prints the `PATH` to run them with. On Windows the SDK is an installer that sets up the system, so it only fetches and checks it; install it and put its `Bin` on `PATH`. `python3 tools/shader_tools.py` prints each installed tool's identity beside its pin and exits 1 when any differs.
 
 Each generated header carries a stamp: `// inputs sha256:` over every input it was made from (each named by its path, CRLF read as LF; for a container, also every value the writer reads from `contract/mrhi.json`, so renumbering one stales the containers while rewording the contract does not), a `// tool` line per pinned tool, and `// bytes sha256:` over its array. `--check` on either generator needs no tools: it fails on a changed input, a moved pin or an edited header, naming the header. `--self-test` proves that check on a copy of the tree: it passes as committed and with CRLF line ends, and fails on each of the three; for the containers it also fails when two of the contract's sample type values are swapped and passes when only the contract's prose changes. With `--skip-inputs`, which turns off the input comparison, the self-test exits 1; either generator refuses `--skip-inputs` without `--self-test`, so it never weakens `--check`, and the self-test proves that refusal too. `tools/check.sh` and CI's `checks` job run all four. Moving a pin means regenerating every header with the new tool, in a pull request of its own that says why its bytes changed.
 
