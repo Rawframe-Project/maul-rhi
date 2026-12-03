@@ -43,6 +43,7 @@ static PFN_vkCmdResetQueryPool s_resetQueries;
 static PFN_vkCmdWriteTimestamp2 s_timestamp;
 static PFN_vkQueueSubmit2 s_submit;
 static PFN_vkResetCommandPool s_reset;
+static PFN_vkGetDeviceQueue s_getQueue;
 
 // The begins of the frame so far, the one that fails (0 for none), and
 // the command buffer it failed.
@@ -53,11 +54,20 @@ static VkCommandBuffer s_failed;
 static uint32_t s_misuses;
 // Whether the next reset of a command pool fails.
 static bool s_failReset;
+// The queue handles the device took and their families. A driver may
+// hand out another handle for the same queue on each call: in the
+// Android emulator no submission went to a handle the test fetched
+// itself. So a submission's queue is known by a handle the device took,
+// not by one the test asks for.
+static VkQueue s_taken[8];
+static uint32_t s_takenFamilies[8];
+static uint32_t s_takenCount;
 // The submissions of the frame so far, the one that fails (0 for none),
-// and the queue each went to.
+// and the family of the queue each went to (UINT32_MAX for a queue the
+// device did not take).
 static uint32_t s_submits;
 static uint32_t s_failSubmitAt;
-static VkQueue s_queues[16];
+static uint32_t s_queueFamilies[16];
 
 static VKAPI_ATTR VkResult VKAPI_CALL Begin(VkCommandBuffer commands,
                                             const VkCommandBufferBeginInfo* info)
@@ -122,8 +132,28 @@ static VKAPI_ATTR VkResult VKAPI_CALL Submit(VkQueue queue, uint32_t count,
     {
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
-    s_queues[(s_submits - 1) % 16] = queue;
+    uint32_t family = UINT32_MAX;
+    for (uint32_t i = 0; i < s_takenCount; ++i)
+    {
+        family = s_taken[i] == queue ? s_takenFamilies[i] : family;
+    }
+    s_queueFamilies[(s_submits - 1) % 16] = family;
     return s_submit(queue, count, submits, fence);
+}
+
+// Records each queue handle the device takes, always a family's first
+// queue.
+static VKAPI_ATTR void VKAPI_CALL GetQueue(VkDevice device, uint32_t family, uint32_t index,
+                                           VkQueue* queue)
+{
+    s_getQueue(device, family, index, queue);
+    CHECK(index == 0, "a family's first queue");
+    CHECK(s_takenCount < 8, "room for the queues taken");
+    if (s_takenCount < 8)
+    {
+        s_taken[s_takenCount] = *queue;
+        s_takenFamilies[s_takenCount++] = family;
+    }
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL Reset(VkDevice device, VkCommandPool pool,
@@ -154,6 +184,7 @@ static PFN_vkVoidFunction Wrap(const char* name, PFN_vkVoidFunction own)
         {"vkCmdWriteTimestamp2", (PFN_vkVoidFunction*)&s_timestamp, (PFN_vkVoidFunction)Timestamp},
         {"vkQueueSubmit2", (PFN_vkVoidFunction*)&s_submit, (PFN_vkVoidFunction)Submit},
         {"vkResetCommandPool", (PFN_vkVoidFunction*)&s_reset, (PFN_vkVoidFunction)Reset},
+        {"vkGetDeviceQueue", (PFN_vkVoidFunction*)&s_getQueue, (PFN_vkVoidFunction)GetQueue},
     };
     for (size_t i = 0; own != nullptr && i < sizeof(wrapped) / sizeof(wrapped[0]); ++i)
     {
@@ -381,9 +412,11 @@ static void CheckFailedBegins(mrhiDevice* device, bool timestamps)
     CHECK(!timestamps || mrhiDestroyQuerySet(device, times) == mrhi_success, "destroyed");
 }
 
-// The device's queue of each pass class: its family's where the adapter
-// has one, else the graphics queue; and whether any class has its own.
-static bool ClassQueues(mrhiDevice* device, VkInstance made, VkQueue queuesOut[MRHI_PASS_CLASSES])
+// The family of the device's queue of each pass class: the class's own
+// where the adapter has one, else the graphics queue's; and whether any
+// class has its own.
+static bool ClassQueues(mrhiDevice* device, VkInstance made,
+                        uint32_t familiesOut[MRHI_PASS_CLASSES])
 {
     void* instance = nullptr;
     void* physical = nullptr;
@@ -400,8 +433,6 @@ static bool ClassQueues(mrhiDevice* device, VkInstance made, VkQueue queuesOut[M
     vulkan.vkGetPhysicalDeviceQueueFamilyProperties =
         (PFN_vkGetPhysicalDeviceQueueFamilyProperties)s_vulkan.vkGetInstanceProcAddr(
             made, "vkGetPhysicalDeviceQueueFamilyProperties");
-    PFN_vkGetDeviceQueue getQueue =
-        (PFN_vkGetDeviceQueue)s_getDevice((VkDevice)native, "vkGetDeviceQueue");
     uint32_t families[MRHI_PASS_CLASSES];
     mrhiVulkanQueueFamilies(&vulkan, (VkPhysicalDevice)physical, families);
     printf("families by class: %u %u %u\n", families[0], families[1], families[2]);
@@ -410,7 +441,7 @@ static bool ClassQueues(mrhiDevice* device, VkInstance made, VkQueue queuesOut[M
     for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
     {
         bool apart = c != mrhi_passGraphics && families[c] != UINT32_MAX;
-        getQueue((VkDevice)native, apart ? families[c] : family, 0, &queuesOut[c]);
+        familiesOut[c] = apart ? families[c] : family;
         own = own || apart;
     }
     return own;
@@ -487,8 +518,8 @@ static mrhiResult SubmitTimed(mrhiDevice* device, mrhiQuerySetId times)
 // next one runs.
 static void CheckTimedRuns(mrhiDevice* device, VkInstance made)
 {
-    VkQueue queues[MRHI_PASS_CLASSES];
-    bool own = ClassQueues(device, made, queues);
+    uint32_t classFamilies[MRHI_PASS_CLASSES];
+    bool own = ClassQueues(device, made, classFamilies);
     mrhiQuerySetDef def = mrhiDefaultQuerySetDef();
     def.kind = mrhi_queryTimestamp;
     def.count = 2;
@@ -517,14 +548,14 @@ static void CheckTimedRuns(mrhiDevice* device, VkInstance made)
 // the graphics queue, in one submission.
 static void CheckQueues(mrhiDevice* device, VkInstance made)
 {
-    VkQueue queues[MRHI_PASS_CLASSES];
-    bool own = ClassQueues(device, made, queues);
+    uint32_t classFamilies[MRHI_PASS_CLASSES];
+    bool own = ClassQueues(device, made, classFamilies);
     s_submits = 0;
     CHECK(SubmitFrame(device, (mrhiQuerySetId){0}) == mrhi_success, "a frame");
     uint32_t submits = s_submits;
     CHECK(submits >= 1 && submits <= 16, "submitted");
-    CHECK(s_queues[0] == queues[mrhi_passGraphics] &&
-              s_queues[submits - 1] == queues[mrhi_passGraphics],
+    CHECK(s_queueFamilies[0] == classFamilies[mrhi_passGraphics] &&
+              s_queueFamilies[submits - 1] == classFamilies[mrhi_passGraphics],
           "the first and last batches on the graphics queue");
     CHECK(own || submits == 1, "one submission on one queue");
     for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
@@ -532,7 +563,7 @@ static void CheckQueues(mrhiDevice* device, VkInstance made)
         bool used = false;
         for (uint32_t i = 0; i < submits; ++i)
         {
-            used = used || s_queues[i] == queues[c];
+            used = used || s_queueFamilies[i] == classFamilies[c];
         }
         CHECK(used, "each class's queue used");
     }
@@ -541,7 +572,7 @@ static void CheckQueues(mrhiDevice* device, VkInstance made)
         bool known = false;
         for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
         {
-            known = known || s_queues[i] == queues[c];
+            known = known || s_queueFamilies[i] == classFamilies[c];
         }
         CHECK(known, "no other queue");
     }
