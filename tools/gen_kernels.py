@@ -5,8 +5,8 @@
 # Compiles the library's own kernels and writes each as bytes to
 # src/generated/NAME.h: the D3D12 ones (.hlsl) to DXIL with DXC, each with
 # its root signature embedded, and the Vulkan ones (.comp) to SPIR-V with
-# glslangValidator, checked by spirv-val for Vulkan 1.3. DXC signs the
-# DXIL when its validator (libdxil) sits beside it. CI runs none of these
+# glslangValidator, checked by spirv-val for Vulkan 1.3. The pinned DXC
+# signs the DXIL, and DXIL it did not sign is refused. CI runs none of these
 # tools; the headers are committed, and this script is run again
 # whenever a kernel's source changes.
 #
@@ -114,7 +114,7 @@ def main():
                 code = f.read()
             # DXC leaves the hash zero when it cannot sign.
             if source.endswith(".hlsl") and code[4:20] == bytes(16):
-                sys.exit(f"{source}: DXC did not sign the DXIL; is libdxil beside it?")
+                sys.exit(f"{source}: DXC did not sign the DXIL")
             stamp = shader_stamp.stamp_lines(ROOT, stamped[f"src/generated/{name}"], PINS, code)
             with open(os.path.join(ROOT, "src", "generated", name), "w", encoding="utf-8",
                       newline="\n") as f:
