@@ -5,6 +5,21 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.33.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.32.0...v0.33.0) (2026-12-04)
+
+
+### Added
+
+* **encoder:** draw every record of a multi-draw without a count ([#587](https://github.com/Rawframe-Project/maul-rhi/issues/587)) ([3b19572](https://github.com/Rawframe-Project/maul-rhi/commit/3b19572054a353245d51911f827badfa2caaf807)), closes [#585](https://github.com/Rawframe-Project/maul-rhi/issues/585)
+* **metal:** record timestamps at stage boundaries behind the grant ([#577](https://github.com/Rawframe-Project/maul-rhi/issues/577)) ([9bb9823](https://github.com/Rawframe-Project/maul-rhi/commit/9bb9823ebbbf8dd75949347c88cf3ccfab091e0b))
+
+
+### Fixed
+
+* **device:** keep request ids and frame order right across the wrap ([#580](https://github.com/Rawframe-Project/maul-rhi/issues/580)) ([432c399](https://github.com/Rawframe-Project/maul-rhi/commit/432c39964272ac4e85176824a3182a13224c6e82)), closes [#563](https://github.com/Rawframe-Project/maul-rhi/issues/563)
+* **shader:** refuse a read-only bgra8unorm storage texture ([#589](https://github.com/Rawframe-Project/maul-rhi/issues/589)) ([f6f47c6](https://github.com/Rawframe-Project/maul-rhi/commit/f6f47c6776bc65045d3aa8f78a5fc614445ffff3)), closes [#588](https://github.com/Rawframe-Project/maul-rhi/issues/588)
+* **tools:** name the contract with a slash in generated files on Windows ([#575](https://github.com/Rawframe-Project/maul-rhi/issues/575)) ([4789dfa](https://github.com/Rawframe-Project/maul-rhi/commit/4789dfa030f77e2c8f7d25b15ff1cd15b3edf812)), closes [#574](https://github.com/Rawframe-Project/maul-rhi/issues/574)
+
 ## [0.32.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.31.0...v0.32.0) (2026-12-03)
 
 ### Added
