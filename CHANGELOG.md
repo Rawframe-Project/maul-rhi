@@ -7,16 +7,31 @@ may change the API, the ABI and every data format.
 
 ## [0.35.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.34.0...v0.35.0) (2026-12-04)
 
-
 ### Added
 
-* **metal:** grant timestampQuery where stage-boundary sampling is found ([#605](https://github.com/Rawframe-Project/maul-rhi/issues/605)) ([5aeed1d](https://github.com/Rawframe-Project/maul-rhi/commit/5aeed1d5f818220f3bcccebbf9609b42aae9348a)), closes [#579](https://github.com/Rawframe-Project/maul-rhi/issues/579)
-
+- The Metal driver grants `timestampQuery` on devices with the timestamp
+  counter set sampled at stage boundaries, as on Apple silicon: a pass's
+  start and end are sampled at its encoders' boundaries and resolved as
+  on the other drivers. The conformance, `metal_native` and
+  `metal_queues` suites pass with it on an Apple M5 Pro; CI's
+  paravirtual device has no such counters, so CI still runs without it.
+  ([#605](https://github.com/Rawframe-Project/maul-rhi/pull/605))
 
 ### Fixed
 
-* **tools:** rename the Linux SDK's members without TarInfo.replace ([#602](https://github.com/Rawframe-Project/maul-rhi/issues/602)) ([3ec4f7b](https://github.com/Rawframe-Project/maul-rhi/commit/3ec4f7be5824db2e3c5eadcb7d102df861dbdd09)), closes [#601](https://github.com/Rawframe-Project/maul-rhi/issues/601)
-* **tools:** take the macOS SDK's spirv-cross as the pin ([#603](https://github.com/Rawframe-Project/maul-rhi/issues/603)) ([21e2acc](https://github.com/Rawframe-Project/maul-rhi/commit/21e2acc374d713560826b53a2c114e5d3275be51)), closes [#600](https://github.com/Rawframe-Project/maul-rhi/issues/600)
+- The shader tool pins take the macOS Vulkan SDK's own spirv-cross. Its
+  build names its revision as Git describes it from an earlier tag,
+  `vulkan-sdk-1.4.335.0-28-ga0fba56c`, which is the commit of the pinned
+  tag `vulkan-sdk-1.4.341.0`; `tools/fetch_shader_tools.py`,
+  `tools/mrhi_msl.py`, `tools/mrhi_dxil.py` and the generators refused
+  it on macOS. Any other revision is still refused. Cooked with the
+  macOS SDK, every committed container and kernel is the same bytes as
+  on Windows and Linux.
+  ([#603](https://github.com/Rawframe-Project/maul-rhi/pull/603))
+- `tools/fetch_shader_tools.py` unpacks the Linux SDK's tools on Python
+  versions without `TarInfo.replace` (before 3.12 and its 3.8.17,
+  3.9.17, 3.10.12 and 3.11.4 backports), such as macOS's own `python3`.
+  ([#602](https://github.com/Rawframe-Project/maul-rhi/pull/602))
 
 ## [0.34.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.33.0...v0.34.0) (2026-12-04)
 
