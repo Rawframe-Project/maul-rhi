@@ -5,6 +5,91 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.32.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.31.0...v0.32.0) (2026-12-03)
+
+### Added
+
+- A program can ask when a surface image reaches the screen, with the
+  new `presentTiming` feature.
+  ([#555](https://github.com/Rawframe-Project/maul-rhi/pull/555),
+  [#557](https://github.com/Rawframe-Project/maul-rhi/pull/557),
+  [#560](https://github.com/Rawframe-Project/maul-rhi/pull/560),
+  [#562](https://github.com/Rawframe-Project/maul-rhi/pull/562),
+  [#569](https://github.com/Rawframe-Project/maul-rhi/pull/569))
+  - **Asking.** `mrhiResource_RequestPresentTime` asks, during a frame,
+    for one of its surface images. The answer comes once, as a
+    `mrhi_devicePresentTimed` record after the frame's
+    `mrhi_deviceFrameDone`, often frames later.
+    `mrhiRequest_TakePresentTime` reads it as an `mrhiPresentTime`.
+  - **The answer.** Its outcome is `mrhi_presentShown`,
+    `mrhi_presentSkipped` (a later image replaced it) or
+    `mrhi_presentUnknown`. A shown image also has `shownNs`, in the
+    host's monotonic nanoseconds (`QueryPerformanceCounter`,
+    `CLOCK_MONOTONIC`, `mach_absolute_time`), and `refreshNs`, the
+    display's refresh period, or 0 where the refresh varies.
+  - **The bound.** Every request is answered within a second of its
+    frame finishing, or of its target time when that is later.
+  - **The budget.** `presentTimings` (16 by default) bounds the times
+    requested and not yet taken.
+  - **Vulkan** grants it where the adapter offers
+    `VK_EXT_present_timing`, `VK_KHR_present_id2` and
+    `VK_KHR_calibrated_timestamps`, and the host's clock can be
+    calibrated against. An adopted instance must name
+    `VK_KHR_get_surface_capabilities2` for it.
+  - **D3D12** grants it on a hardware adapter with an output, from
+    DXGI's frame statistics. Where those read all zero, as a windowed
+    swapchain's do on some runs, presents are answered unknown.
+  - **Metal** does not grant it yet.
+  - **The web** never has it, since the browser reports nothing.
+- A program can ask for a surface image to be shown no earlier than a
+  time, with the new `presentTimingTarget` feature and
+  `mrhiResource_SetTargetTime`. The time is in the host's monotonic
+  nanoseconds, at most a second ahead; a later time is refused with
+  `mrhi_diagnosticPresentTargetHorizon`. Only the test driver grants it
+  so far: Vulkan waits for surfaces that present at absolute times,
+  and Metal comes later. D3D12 and the web never will.
+  ([#564](https://github.com/Rawframe-Project/maul-rhi/pull/564),
+  [#567](https://github.com/Rawframe-Project/maul-rhi/pull/567))
+- `tools/fetch_shader_tools.py DIR` fetches the pinned shader tools for
+  the host from LunarG. It checks the download against the SHA-256
+  LunarG publishes before anything in it runs. On Linux it unpacks the
+  tools; on macOS it installs them into `DIR` only; on Windows it only
+  checks the installer. `python3 tools/shader_tools.py` prints each
+  installed tool's identity beside its pin.
+  ([#573](https://github.com/Rawframe-Project/maul-rhi/pull/573))
+
+### Changed
+
+- **Shader cooks: the pinned shader tools are now Vulkan SDK
+  1.4.341.1's, on every host.** They are glslang 16.2.0, SPIRV-Tools
+  v2026.1, spirv-cross `vulkan-sdk-1.4.341.0`, and DXC libdxcompiler
+  1.9.0.5180, commit e3554182.
+  ([#573](https://github.com/Rawframe-Project/maul-rhi/pull/573))
+  - **Why.** The old pins were Ubuntu's spirv-cross package and DXC's
+    Linux release, which no Windows or macOS build could match. So
+    `tools/mrhi_dxil.py` and `tools/mrhi_msl.py` refused to cook on
+    those hosts.
+  - **Same bytes on every host.** The SDK's Windows and Linux builds
+    cook every committed container and kernel to the same bytes.
+  - **What a cook does.** Install the SDK's tools.
+    `tools/mrhi_container.py --tools` prints new `tool` lines.
+  - **Programs.** The committed containers and kernels were cooked
+    again with the new tools, so their bytes changed. The API did not.
+- `contract_version` rises to 45. The driver interface is SPI 21: a
+  driver built outside the tree answers present times and honors
+  target times, and its conformance list is
+  `conformance/mustpass/spi-21.txt`.
+
+### Fixed
+
+- The crossing scripts write the MSL and HLSL they pass on with LF line
+  ends. Before, MSL cooked on Windows kept spirv-cross's CRLF, so its
+  containers differed from those cooked elsewhere.
+  ([#573](https://github.com/Rawframe-Project/maul-rhi/pull/573))
+- On Windows, the conformance suite's window cases now run with the
+  Vulkan driver too, not only with D3D12.
+  ([#559](https://github.com/Rawframe-Project/maul-rhi/pull/559))
+
 ## [0.31.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.30.0...v0.31.0) (2026-11-29)
 
 ### Added
