@@ -7,14 +7,24 @@ may change the API, the ABI and every data format.
 
 ## [0.36.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.35.0...v0.36.0) (2026-12-04)
 
+### Changed
 
-### ⚠ BREAKING CHANGES
-
-* **shader:** the shader container format is version 4. Containers of version 3 are refused with `mrhi_errorVersion`; every cook must cook its containers again with this release's tools.
-
-### Added
-
-* **shader:** carry MSL for heap entries in container version 4 ([#606](https://github.com/Rawframe-Project/maul-rhi/issues/606)) ([32cdffc](https://github.com/Rawframe-Project/maul-rhi/commit/32cdffc320d06432506574a37f4c6ad68898599a)), closes [#5](https://github.com/Rawframe-Project/maul-rhi/issues/5)
+- **Breaking:** shader containers are format version 4. A version 3
+  container is refused with `mrhi_errorVersion` and must be cooked again
+  with this release's `tools/mrhi_container.py` and `tools/mrhi_msl.py`:
+  maul-ui re-cooks its committed containers at version 4, and the
+  engine re-cooks its `.mrsc` containers when it takes this release.
+  The Metal map gains the heaps' buffer indices (bytes 1 and 2, 255 for
+  none) and is present whenever a container has MSL or a metallib. An
+  entry that reads a heap now carries MSL 3.0, which reads each heap as
+  an argument buffer of 8-byte entries. The Metal driver does not grant
+  heaps yet, so a container that reads a heap is still refused on Metal.
+  ([#606](https://github.com/Rawframe-Project/maul-rhi/pull/606))
+- **Breaking:** for drivers built outside the tree, the SPI is version
+  23. A container's Metal map may now come with heap uses, and
+  `mrhiContainerMetalHeaps` reads the heaps' buffer indices. The
+  mustpass list is `conformance/mustpass/spi-23.txt`.
+  ([#606](https://github.com/Rawframe-Project/maul-rhi/pull/606))
 
 ## [0.35.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.34.0...v0.35.0) (2026-12-04)
 
