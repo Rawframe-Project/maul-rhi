@@ -1975,24 +1975,33 @@ typedef enum DrawMode
     // would cover the whole target.
     DRAW_INDEXED_INDIRECT,
     DRAW_INDEXED_COUNTED,
+    // A multi-draw without a count of maxCount 2 over three records: the
+    // first draws no instances, the second the half, the third, past the
+    // most, the whole target; so the half is drawn only if the second
+    // record is, and the rest only if the third is too. Feature or not.
+    DRAW_MULTI,
+    DRAW_INDEXED_MULTI,
 } DrawMode;
 
 // One frame uploads the scene, draws the upper left half of the target
 // (vertices 2 to 4, the triangle y > x with +Y up), directly, from
-// indirect arguments or by counted multi-draws, of vertices or of
-// indices, scales the storage buffer in a compute pass and reads both
+// indirect arguments, or by multi-draws with a count or without, of
+// vertices or of indices, scales the storage buffer in a compute pass and reads both
 // back. The vertex entry reads its vertex index, which includes the
 // first vertex or the base vertex either way.
 static void CheckDrawFrame(Scene* scene, DrawMode mode)
 {
     mrhiDevice* device = scene->device;
     bool indirect = mode != DRAW_DIRECT;
-    bool indexed = mode == DRAW_INDEXED_INDIRECT || mode == DRAW_INDEXED_COUNTED;
+    bool indexed =
+        mode == DRAW_INDEXED_INDIRECT || mode == DRAW_INDEXED_COUNTED || mode == DRAW_INDEXED_MULTI;
     BeginScene(scene);
     mrhiBufferDef argumentsDef = mrhiDefaultBufferDef();
     const size_t argumentBytes = mode == DRAW_COUNTED            ? 40
                                  : mode == DRAW_INDEXED_INDIRECT ? 20
                                  : mode == DRAW_INDEXED_COUNTED  ? 48
+                                 : mode == DRAW_MULTI            ? 48
+                                 : mode == DRAW_INDEXED_MULTI    ? 60
                                                                  : 16;
     argumentsDef.size = argumentBytes;
     mrhiResourceId a = {0};
@@ -2030,7 +2039,13 @@ static void CheckDrawFrame(Scene* scene, DrawMode mode)
     // index 0 at base vertex 0, then at base vertex -2.
     const uint32_t vertexArguments[10] = {3, 1, 2, 0, 3, 1, 0, 0, 7, 1};
     const uint32_t indexArguments[12] = {3, 1, 0, 0, 0, 3, 1, 0, (uint32_t)-2, 0, 7, 1};
-    const uint32_t* arguments = indexed ? indexArguments : vertexArguments;
+    // Without a count: no instances, then the half, then the whole target.
+    const uint32_t vertexRecords[12] = {3, 0, 2, 0, 3, 1, 2, 0, 3, 1, 0, 0};
+    const uint32_t indexRecords[15] = {3, 0, 0, 0, 0, 3, 1, 0, 0, 0, 3, 1, 0, (uint32_t)-2, 0};
+    bool multi = mode == DRAW_MULTI || mode == DRAW_INDEXED_MULTI;
+    const uint32_t* arguments = multi     ? (indexed ? indexRecords : vertexRecords)
+                                : indexed ? indexArguments
+                                          : vertexArguments;
     const uint16_t indices[4] = {2, 3, 4, 0};
     const mrhiTextureCopy texel = {.resource = scene->w};
     const mrhiTexelLayout layout = {.bytesPerRow = 4, .rowsPerImage = 1};
@@ -2085,6 +2100,16 @@ static void CheckDrawFrame(Scene* scene, DrawMode mode)
                     mrhi_success &&
                 mrhiPass_DrawIndexedIndirectCount(device, draw, a, 0, a, 40, 1) == mrhi_success &&
                 mrhiPass_DrawIndexedIndirectCount(device, draw, a, 0, a, 44, 2) == mrhi_success;
+        break;
+    case DRAW_MULTI:
+        drawn = mrhiPass_DrawIndirectCount(device, draw, a, 0, (mrhiResourceId){0}, 0, 2) ==
+                mrhi_success;
+        break;
+    case DRAW_INDEXED_MULTI:
+        drawn = mrhiPass_SetIndexBuffer(device, draw, x, mrhi_indexUint16, 0, MRHI_WHOLE_SIZE) ==
+                    mrhi_success &&
+                mrhiPass_DrawIndexedIndirectCount(device, draw, a, 0, (mrhiResourceId){0}, 0, 2) ==
+                    mrhi_success;
         break;
     }
     CHECK(drawn && mrhiPass_PopDebugGroup(device, draw) == mrhi_success &&
@@ -4075,6 +4100,8 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
         CheckSampledTwin(&scene);
         CheckDrawFrame(&scene, DRAW_INDIRECT);
         CheckDrawFrame(&scene, DRAW_INDEXED_INDIRECT);
+        CheckDrawFrame(&scene, DRAW_MULTI);
+        CheckDrawFrame(&scene, DRAW_INDEXED_MULTI);
         if (features.multiDrawIndirectCount)
         {
             CheckDrawFrame(&scene, DRAW_COUNTED);

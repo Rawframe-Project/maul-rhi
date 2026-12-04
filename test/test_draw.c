@@ -854,10 +854,12 @@ static void CountedFrame(mrhiBufferId records, mrhiBufferId counts, mrhiResource
           "the render pass begun");
 }
 
-// Counted multi-draws: unsupported without their feature; with it, recorded
-// with both buffers, the offsets and the most draws, and refused for records
-// or a count outside their buffers, offsets off 4, a most of 0 or past
-// MRHI_MAX_INDIRECT_DRAWS, and buffers the pass does not declare as indirect.
+// Counted multi-draws: unsupported with a count without their feature,
+// and recorded without one, drawing every record, feature or not; with
+// it, recorded with both buffers, the offsets and the most draws, and
+// refused for records or a count outside their buffers, offsets off 4, a
+// most of 0 or past MRHI_MAX_INDIRECT_DRAWS, and buffers the pass does
+// not declare as indirect.
 static void TestCountedDraws(void)
 {
     Open();
@@ -871,6 +873,19 @@ static void TestCountedDraws(void)
                   mrhi_errorUnsupported &&
               mrhiDevice_GetMisuse(s_device) == 0,
           "unsupported without the feature, and no misuse");
+    mrhiResourceId none = {0};
+    CHECK(mrhiPass_DrawIndirectCount(s_device, s_render, s_a, 0, none, 2, 3) == mrhi_success,
+          "three records without a count, its offset ignored");
+    const mrhiCommand* command = Nth(s_render, 3);
+    CHECK(command != nullptr && command->type == mrhiCommandDrawIndirectCount &&
+              command->a == s_a.index1 && command->b == (uint64_t)3 << 32 && command->c == 0 &&
+              command->d == 0,
+          "recorded without a count");
+    CHECK(mrhiPass_DrawIndirectCount(s_device, s_render, s_a, 4, none, 0, 4) == mrhi_errorInvalid &&
+              mrhiPass_DrawIndirectCount(s_device, s_render, s_a, 2, none, 0, 1) ==
+                  mrhi_errorInvalid &&
+              mrhiDevice_GetMisuse(s_device) == 2,
+          "records past the buffer, or off 4, without a count");
     Drop();
     CloseDevice();
     s_adapter.features.multiDrawIndirectCount = true;
@@ -891,7 +906,7 @@ static void TestCountedDraws(void)
           "indices");
     CHECK(mrhiPass_DrawIndirectCount(s_device, s_render, s_a, 0, s_a, 60, 3) == mrhi_success,
           "three records and the count after them");
-    const mrhiCommand* command = Nth(s_render, 4);
+    command = Nth(s_render, 4);
     CHECK(command != nullptr && command->type == mrhiCommandDrawIndirectCount &&
               command->a == s_a.index1 && command->b == ((uint64_t)3 << 32 | s_a.index1) &&
               command->c == 0 && command->d == 60,
@@ -926,11 +941,12 @@ static void TestCountedDraws(void)
     CHECK(mrhiPass_DrawIndirectCount(s_device, s_compute, s_a, 0, s_a, 60, 1) == mrhi_errorInvalid,
           "a pass without targets");
     CHECK(mrhiDevice_GetMisuse(s_device) == 11, "each counted");
-    mrhiResourceId none = {0};
     CHECK(mrhiPass_DrawIndirectCount(s_device, s_render, none, 0, s_a, 60, 1) == mrhi_errorStale &&
-              mrhiPass_DrawIndexedIndirectCount(s_device, s_render, s_a, 0, none, 0, 1) ==
+              mrhiPass_DrawIndexedIndirectCount(s_device, s_render, none, 0, none, 0, 1) ==
                   mrhi_errorStale,
-          "none");
+          "no records");
+    CHECK(mrhiPass_DrawIndexedIndirectCount(s_device, s_render, s_a, 0, none, 0, 1) == mrhi_success,
+          "no count");
     CHECK(mrhiPass_DrawIndirectCount(nullptr, s_render, s_a, 0, s_a, 60, 1) == mrhi_errorInvalid &&
               mrhiPass_DrawIndexedIndirectCount(nullptr, s_render, s_a, 0, s_a, 60, 1) ==
                   mrhi_errorInvalid,
@@ -979,7 +995,7 @@ static void TestCountedDraws(void)
         CHECK(mrhiPass_DrawIndirectCount(s_device, s_render, s_a, 0, s_a, 60, 3) == mrhi_success &&
                   mrhiPass_DrawIndirectCount(s_device, s_render, s_a, 0, s_a, 60, 3) ==
                       mrhi_errorCapacity &&
-                  mrhiPass_DrawIndirectCount(s_device, s_render, s_a, 0, s_a, 60, 2) ==
+                  mrhiPass_DrawIndirectCount(s_device, s_render, s_a, 0, none, 0, 2) ==
                       mrhi_success &&
                   mrhiPass_DrawIndirectCount(s_device, s_render, s_a, 0, s_a, 60, 1) ==
                       mrhi_errorCapacity &&
