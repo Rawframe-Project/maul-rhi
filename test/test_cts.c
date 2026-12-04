@@ -52,6 +52,22 @@
 #include "shaders/linear_container.h"
 #include "shaders/noop_container.h"
 #include "shaders/outputs_container.h"
+#include "shaders/storage_bgra8_unorm_container.h"
+#include "shaders/storage_r16_float_container.h"
+#include "shaders/storage_r32_float_container.h"
+#include "shaders/storage_r32_sint_container.h"
+#include "shaders/storage_r32_uint_container.h"
+#include "shaders/storage_r8_unorm_container.h"
+#include "shaders/storage_rg11b10_ufloat_container.h"
+#include "shaders/storage_rg16_float_container.h"
+#include "shaders/storage_rg32_float_container.h"
+#include "shaders/storage_rg8_unorm_container.h"
+#include "shaders/storage_rgb10a2_unorm_container.h"
+#include "shaders/storage_rgba16_float_container.h"
+#include "shaders/storage_rgba32_float_container.h"
+#include "shaders/storage_rgba8_unorm_container.h"
+#include "shaders/storage_rw_float_uint_container.h"
+#include "shaders/storage_rw_sint_container.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -8865,8 +8881,7 @@ static mrhiResult MakeVertexOnlyPipeline(mrhiShaderId shader, const mrhiGraphics
 // no pipeline layout object: pipeline_layout,device_mismatch's same
 // device case is basic's pipeline, and the mismatched device's is
 // counted, as is external_texture, whose texture_external has no
-// counterpart. storage_texture,format needs containers the suite
-// lacks.
+// counterpart. storage_texture,format is TestStorageTextureFormats.
 static void TestRenderPipelineMisc(void)
 {
     mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
@@ -8918,6 +8933,112 @@ static void TestRenderPipelineMisc(void)
     }
     s_inexpressible += 2 + 2;
     CHECK(mrhiDestroyShader(s_device, shader) == mrhi_success, "the noop shader destroyed");
+}
+
+// A container of storage textures, each of one format, access and
+// dimension, as the storage_* containers bind them.
+typedef struct StorageContainer
+{
+    const uint8_t* bytes;
+    size_t size;
+    const char* format;
+    // The library's format and whether WebGPU stores it on a device
+    // without optional features.
+    mrhiFormat value;
+    // Each binding's CTS access and dimension.
+    uint32_t count;
+    const char* accesses[4];
+    const char* dimensions[4];
+} StorageContainer;
+
+#define STORAGE_FOUR   4, {"read", "write", "read", "write"}, {"2d", "2d", "3d", "3d"}
+#define STORAGE_WRITES 2, {"write", "write"}, {"2d", "3d"}
+#define STORAGE_BOTH   2, {"read_write", "read_write"}, {"2d", "3d"}
+#define STORAGE(name)  s_storage_##name##Container, sizeof(s_storage_##name##Container)
+
+// misc:storage_texture,format: a fragment entry declaring a storage
+// texture of a format, access and dimension, with auto layout. A
+// storage_* container binds up to the default storageTexturesPerStage
+// of 4 for its fragment entry, all of one outcome:
+// - a format the device stores, read or written in 2D or 3D, and the
+//   32-bit single-channel formats read and written: the pipeline is
+//   made;
+// - bgra8unorm written, and the formats texture-formats-tier1 adds read
+//   or written: the test adapter grants no storage of them, so the
+//   shader is refused when it is made (mrhi_errorUnsupported), as the
+//   CTS's device without bgra8unorm-storage or texture-formats-tier1
+//   refuses the pipeline.
+// Counted: the CTS's 26 formats without a counterpart; 1D, which a
+// storage texture never is in the library; and the accesses the cook
+// tool and the container check refuse as malformed (test_shader proves
+// the check), so no container holds them: read of bgra8unorm, which
+// WebGPU never allows, and read_write of a format other than r32float,
+// r32uint and r32sint, which WebGPU allows only with its
+// texture-formats-tier2 feature, which the library does not have.
+static void TestStorageTextureFormats(void)
+{
+    static const StorageContainer containers[] = {
+        {STORAGE(rgba8_unorm), "rgba8unorm", RGBA8, STORAGE_FOUR},
+        {STORAGE(rgba16_float), "rgba16float", mrhi_formatRgba16Float, STORAGE_FOUR},
+        {STORAGE(rg32_float), "rg32float", mrhi_formatRg32Float, STORAGE_FOUR},
+        {STORAGE(rgba32_float), "rgba32float", mrhi_formatRgba32Float, STORAGE_FOUR},
+        {STORAGE(r32_float), "r32float", mrhi_formatR32Float, STORAGE_FOUR},
+        {STORAGE(r32_uint), "r32uint", mrhi_formatR32Uint, STORAGE_FOUR},
+        {STORAGE(r32_sint), "r32sint", mrhi_formatR32Sint, STORAGE_FOUR},
+        {STORAGE(r8_unorm), "r8unorm", mrhi_formatR8Unorm, STORAGE_FOUR},
+        {STORAGE(rg8_unorm), "rg8unorm", mrhi_formatRg8Unorm, STORAGE_FOUR},
+        {STORAGE(r16_float), "r16float", mrhi_formatR16Float, STORAGE_FOUR},
+        {STORAGE(rg16_float), "rg16float", mrhi_formatRg16Float, STORAGE_FOUR},
+        {STORAGE(rgb10a2_unorm), "rgb10a2unorm", mrhi_formatRgb10a2Unorm, STORAGE_FOUR},
+        {STORAGE(rg11b10_ufloat), "rg11b10ufloat", mrhi_formatRg11b10Ufloat, STORAGE_FOUR},
+        {STORAGE(bgra8_unorm), "bgra8unorm", mrhi_formatBgra8Unorm, STORAGE_WRITES},
+    };
+    // The 32-bit single-channel formats read and written, two to a
+    // container.
+    static const StorageContainer readWrite[] = {
+        {STORAGE(rw_float_uint), "r32float", mrhi_formatR32Float, STORAGE_BOTH},
+        {STORAGE(rw_float_uint), "r32uint", mrhi_formatR32Uint, STORAGE_BOTH},
+        {STORAGE(rw_sint), "r32sint", mrhi_formatR32Sint, STORAGE_BOTH},
+    };
+    const size_t single = sizeof(containers) / sizeof(containers[0]);
+    const size_t all = single + sizeof(readWrite) / sizeof(readWrite[0]);
+    mrhiGraphicsPipelineDef def = OneTarget(RGBA8);
+    char name[128];
+    for (size_t i = 0; i < all; ++i)
+    {
+        const StorageContainer* c = i < single ? &containers[i] : &readWrite[i - single];
+        mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+        shaderDef.bytes = c->bytes;
+        shaderDef.byteCount = c->size;
+        mrhiShaderId shader = {0};
+        mrhiResult status = mrhiCreateShader(s_device, &shaderDef, &shader);
+        bool stores = Stores(c->value);
+        for (uint32_t a = 0; a < 2; ++a)
+        {
+            for (uint32_t b = 0; b < c->count; ++b)
+            {
+                snprintf(name, sizeof(name), "misc:storage_texture,format %s, %s, %s, %s",
+                         c->format, s_bools[a], c->accesses[b], c->dimensions[b]);
+                if (stores)
+                {
+                    Expect(name,
+                           status == mrhi_success ? MakeFragmentPipeline(shader, &def) : status,
+                           true);
+                }
+                else
+                {
+                    ExpectUngranted(name, status, false);
+                }
+            }
+        }
+        if (status == mrhi_success)
+        {
+            CHECK(mrhiDestroyShader(s_device, shader) == mrhi_success,
+                  "a storage_* shader destroyed");
+        }
+    }
+    // 40 formats, 2 isAsync, 3 accesses and 3 dimensions; 120 run.
+    s_inexpressible += 26 * 2 * 3 * 3 + 14 * 2 * 3 + (11 + 1) * 2 * 2;
 }
 
 // api,validation,render_pipeline,shader_module. A pipeline's two stages
@@ -9202,12 +9323,15 @@ int main(void)
           "the multisample_state target cases set aside");
     TestRenderPipelineMisc();
     CHECK(s_differs == 2170 && s_inexpressible == 9980, "the render pipeline misc cases set aside");
+    TestStorageTextureFormats();
+    CHECK(s_differs == 2170 && s_inexpressible == 10580,
+          "the misc storage_texture,format cases set aside");
     TestShaderModules();
-    CHECK(s_differs == 2170 && s_inexpressible == 9984, "the shader_module cases set aside");
+    CHECK(s_differs == 2170 && s_inexpressible == 10584, "the shader_module cases set aside");
     Close(s_device);
     TestFloat32Blendable();
     TestRg11b10Renderable();
-    CHECK(s_differs == 2170 && s_inexpressible == 9985,
+    CHECK(s_differs == 2170 && s_inexpressible == 10585,
           "the rg11b10ufloat_renderable cases set aside");
     TestBindGroupsPlusVertexBuffers();
     return s_failures == 0 ? 0 : 1;
