@@ -28,7 +28,9 @@
     {"name": "oi2", "stage": "fragment",
      "outputs": [{"location": 0, "type": "sint32", "components": 2}]},
     {"name": "oi3", "stage": "fragment",
-     "outputs": [{"location": 0, "type": "sint32", "components": 3}]}
+     "outputs": [{"location": 0, "type": "sint32", "components": 3}]},
+    {"name": "fd", "stage": "fragment", "builtins": ["frag_depth"],
+     "outputs": [{"location": 0, "type": "float32", "components": 4}]}
   ],
   "bindings": [],
   "constants": []

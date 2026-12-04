@@ -5,7 +5,7 @@
 // from test/shaders/lone_table.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:89b4906491061c60bf1bda3c2866d9189421c00d7782cefbbae41b05cd9afc87
+// inputs sha256:32dd338f67cc5ce48b1558536bf63aa7777dff3776ff50b371d79bbc05f3a8c7
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

@@ -85,3 +85,13 @@ fn oi2() -> @location(0) vec2i {
 fn oi3() -> @location(0) vec3i {
     return vec3i();
 }
+
+struct Deep {
+    @builtin(frag_depth) depth: f32,
+    @location(0) color: vec4f,
+}
+
+@fragment
+fn fd() -> Deep {
+    return Deep(0.5, vec4f(1.0));
+}

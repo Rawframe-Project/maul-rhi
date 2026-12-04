@@ -7959,6 +7959,44 @@ static mrhiGraphicsPipelineDef OneTarget(mrhiFormat format)
     return def;
 }
 
+// depth_write,frag_depth: the outputs container's entry that writes
+// frag_depth ("fd"), with an rgba8unorm target, takes a depth-stencil
+// state only of a format with depth, and needs one. The CTS's four
+// formats without a counterpart are counted.
+static void TestFragDepth(void)
+{
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_outputsContainer;
+    shaderDef.byteCount = sizeof(s_outputsContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(s_device, &shaderDef, &shader) == mrhi_success, "the outputs shader");
+    char name[128];
+    for (uint32_t a = 0; a < 2; ++a)
+    {
+        mrhiGraphicsPipelineDef def = OneTarget(RGBA8);
+        snprintf(name, sizeof(name), "depth_stencil_state:depth_write,frag_depth %s, none",
+                 s_bools[a]);
+        ExpectMismatch(name, MakeEntryPipeline(shader, "fd", &def), false);
+        for (size_t f = 0; f < DEPTH_STENCIL_FORMATS; ++f)
+        {
+            const DepthStencilFormat* format = &s_depthStencilFormats[f];
+            if (format->format == mrhi_formatNone)
+            {
+                ++s_inexpressible;
+                continue;
+            }
+            def = OneTarget(RGBA8);
+            def.depthStencilFormat = format->format;
+            def.depthWrite = true;
+            def.depthCompare = mrhi_compareAlways;
+            snprintf(name, sizeof(name), "depth_stencil_state:depth_write,frag_depth %s, %s",
+                     s_bools[a], format->name);
+            Expect(name, MakeEntryPipeline(shader, "fd", &def), format->depth);
+        }
+    }
+    CHECK(mrhiDestroyShader(s_device, shader) == mrhi_success, "the outputs shader destroyed");
+}
+
 // color_target_exists, targets_format_is_color_format, targets_write_mask
 // and limits,maxColorAttachments. A depth format is no color format: the
 // library's two run, and the CTS's four others are counted. Its f32
@@ -9022,22 +9060,23 @@ int main(void)
     TestMultisampleState();
     CHECK(s_differs == 2120 && s_inexpressible == 8583, "the multisample_state cases set aside");
     TestDepthStencilState();
-    CHECK(s_differs == 2160 && s_inexpressible == 9439, "the depth_stencil_state cases set aside");
+    TestFragDepth();
+    CHECK(s_differs == 2160 && s_inexpressible == 9447, "the depth_stencil_state cases set aside");
     TestVertexState();
-    CHECK(s_differs == 2160 && s_inexpressible == 9943, "the vertex_state cases set aside");
+    CHECK(s_differs == 2160 && s_inexpressible == 9951, "the vertex_state cases set aside");
     TestFragmentState();
-    CHECK(s_differs == 2160 && s_inexpressible == 9951, "the fragment_state cases set aside");
+    CHECK(s_differs == 2160 && s_inexpressible == 9959, "the fragment_state cases set aside");
     TestMultisampleTargets();
-    CHECK(s_differs == 2170 && s_inexpressible == 9951,
+    CHECK(s_differs == 2170 && s_inexpressible == 9959,
           "the multisample_state target cases set aside");
     TestRenderPipelineMisc();
-    CHECK(s_differs == 2170 && s_inexpressible == 9959, "the render pipeline misc cases set aside");
+    CHECK(s_differs == 2170 && s_inexpressible == 9967, "the render pipeline misc cases set aside");
     TestShaderModules();
-    CHECK(s_differs == 2170 && s_inexpressible == 9963, "the shader_module cases set aside");
+    CHECK(s_differs == 2170 && s_inexpressible == 9971, "the shader_module cases set aside");
     Close(s_device);
     TestFloat32Blendable();
     TestRg11b10Renderable();
-    CHECK(s_differs == 2170 && s_inexpressible == 9964,
+    CHECK(s_differs == 2170 && s_inexpressible == 9972,
           "the rg11b10ufloat_renderable cases set aside");
     TestBindGroupsPlusVertexBuffers();
     return s_failures == 0 ? 0 : 1;
