@@ -5,7 +5,7 @@
 // from samples/shaders/shadow_scene.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:b53fc3a5a1f60e209d07409ffed694996761c581ade51ad7ee51af54f1dadab9
+// inputs sha256:c2453096e4ae6895d2497e8fcb18c5b7cf80667f99a23dbb11822643cfd2af97
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

@@ -5,7 +5,7 @@
 // from test/shaders/bindless.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:d497308ec1177de37ad0b08ad0984e986bcbafb6e7c474f81ebce7eb07cec54f
+// inputs sha256:8196685c1f13025e26c13d6d6656892e3603481ca05b8aba07278841d4324eed
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0
