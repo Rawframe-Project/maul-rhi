@@ -8,7 +8,7 @@ Every `mrhi_errorInvalid`, `mrhi_errorLimit` and `mrhi_errorBusy` counts one mis
 
 To learn which check refused a call, give the instance's limits or the device's budgets a `diagnostics` capacity (0 by default, keeping none). Each refusal, `mrhi_errorInvalid`, `mrhi_errorLimit`, `mrhi_errorBusy` or `mrhi_errorFormat`, is then also a record in a bounded queue, as is each `mrhi_errorCapacity` of a frame call and each refusal past one of the device's limits (`mrhiLimits`), capacity or unsupported, under a code naming the limit it reached or, for a submission its driver refused, the driver's budget that ran out, taken with `mrhiInstance_TakeDiagnostic` or `mrhiDevice_TakeDiagnostic`. A record holds an `mrhiDiagnosticCode`, which names the check, and `callsRefused`, the calls in a row that check refused: a refusal by the same check as the newest record adds one to it. A full queue keeps its first records and drops new ones; the misuse counts stay exact.
 
-`mrhiGetDiagnosticText` gives each code's English sentence. Compare codes, not texts: texts may be reworded.
+`mrhiGetDiagnosticText` gives each code's English sentence. A web build without the test driver gives the code's name instead, such as `"mrhi_diagnosticNullArgument"`, which keeps the library within its wasm budget; look the name up in `base.h`. Compare codes, not texts: texts may be reworded.
 
 Results other than `mrhi_errorInvalid` and `mrhi_errorLimit` say what went wrong by themselves; [getting started](getting-started.md#the-rules-every-call-follows) lists them, and each function's documentation says when it returns each.
 

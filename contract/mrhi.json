@@ -1126,7 +1126,7 @@
           "doc": "Returns the text of a diagnostic code, for people; programs compare codes, never texts.",
           "returns": {
             "type": "static_cstring",
-            "doc": "A static, NUL-terminated English sentence."
+            "doc": "A static, NUL-terminated English sentence; in a web build without the test driver, the code's name, such as \"mrhi_diagnosticNullArgument\"."
           },
           "args": [
             {

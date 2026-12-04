@@ -760,7 +760,9 @@ extern "C"
     /// codes, never texts.
     ///
     /// @param code  Any value; an unknown one has a text saying so.
-    /// @return A static, NUL-terminated English sentence.
+    /// @return A static, NUL-terminated English sentence; in a web build
+    /// without the test driver, the code's name, such as
+    /// "mrhi_diagnosticNullArgument".
     /// @par Thread safety
     /// Safe from any thread.
     MRHI_API const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code);
