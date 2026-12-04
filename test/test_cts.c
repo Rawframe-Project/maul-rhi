@@ -36,6 +36,7 @@
 //   WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 //   POSSIBILITY OF SUCH DAMAGE.
 
+#include "test_container.h"
 #include "test_device_setup.h"
 
 #include "maul-rhi/device.h"
@@ -9525,6 +9526,311 @@ static void TestShaderModules(void)
     CHECK(mrhiDestroyShader(s_device, shader) == mrhi_success, "the noop shader destroyed");
 }
 
+// The variables a case of the inter_stage tests declares at most: one
+// past the suite's adapter's interStageVariables.
+#define INTER_STAGE_ROOM 33
+
+// An inter-stage variable as a CTS case declares it: its location, type
+// and components, and its @interpolate attribute's WGSL ("" for none).
+typedef struct InterStageVariable
+{
+    uint32_t location;
+    mrhiScalarType type;
+    uint8_t components;
+    const char* interpolate;
+} InterStageVariable;
+
+// An @interpolate attribute's interpolation and sampling: perspective at
+// the center without one or without a sampling, as WGSL defaults them.
+static void Interpolation(const char* wgsl, uint8_t* interpolation, uint8_t* sampling)
+{
+    *interpolation = strstr(wgsl, "linear") != nullptr ? mrhi_interpolationLinear
+                     : strstr(wgsl, "flat") != nullptr ? mrhi_interpolationFlat
+                                                       : mrhi_interpolationPerspective;
+    *sampling = strstr(wgsl, "either") != nullptr     ? mrhi_samplingEither
+                : strstr(wgsl, "sample)") != nullptr  ? mrhi_samplingSample
+                : strstr(wgsl, "centroid") != nullptr ? mrhi_samplingCentroid
+                                                      : mrhi_samplingCenter;
+}
+
+// A pipeline of the CTS's getDescriptorWithStates: a container of a
+// vertex entry "vs" writing the outputs and the position, and a fragment
+// entry "fs" reading the inputs and the builtins and writing one color,
+// with an rgba8unorm target and the topology: the shader's refusal, the
+// pipeline's, or success, destroying both.
+static mrhiResult InterStagePipeline(const InterStageVariable* outputs, uint32_t outputCount,
+                                     const InterStageVariable* inputs, uint32_t inputCount,
+                                     mrhiShaderBuiltins builtins, mrhiPrimitiveTopology topology)
+{
+    Reset();
+    s_sections[INPUTS].size = 0;
+    s_sections[VARIABLES].size = 0;
+    for (uint32_t i = 0; i < outputCount + inputCount; ++i)
+    {
+        const InterStageVariable* variable =
+            i < outputCount ? &outputs[i] : &inputs[i - outputCount];
+        uint8_t* at =
+            Variable(VARIABLES, i, variable->location, variable->type, variable->components, 0, 0);
+        Interpolation(variable->interpolate, &at[6], &at[7]);
+    }
+    uint8_t* vertex = Record(ENTRIES, 0, 48);
+    Put16(vertex + 26, 0);
+    Put16(vertex + 32, 0);
+    Put16(vertex + 34, (uint16_t)outputCount);
+    uint8_t* fragment = Record(ENTRIES, 1, 48);
+    Put16(fragment + 32, (uint16_t)outputCount);
+    Put16(fragment + 34, (uint16_t)inputCount);
+    Put32(fragment + 36, builtins);
+    Assemble();
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_container;
+    shaderDef.byteCount = s_size;
+    mrhiShaderId shader = {0};
+    mrhiResult status = mrhiCreateShader(s_device, &shaderDef, &shader);
+    if (status != mrhi_success)
+    {
+        return status;
+    }
+    mrhiGraphicsPipelineDef def = OneTarget(RGBA8);
+    def.topology = topology;
+    status = MakeEntryPipeline(shader, "fs", &def);
+    CHECK(mrhiDestroyShader(s_device, shader) == mrhi_success, "an inter-stage shader destroyed");
+    return status;
+}
+
+// A pair of one variable at location 0, as the CTS's type,
+// interpolation_type and interpolation_sampling cases declare it.
+static mrhiResult InterStagePair(InterStageVariable output, InterStageVariable input)
+{
+    return InterStagePipeline(&output, 1, &input, 1, 0, mrhi_topologyTriangleList);
+}
+
+// The locations of a case's variables, for its name.
+static void Locations(const InterStageVariable* variables, uint32_t count, char* text, size_t size)
+{
+    size_t at = 0;
+    text[0] = '\0';
+    for (uint32_t i = 0; i < count && at < size; ++i)
+    {
+        at += (size_t)snprintf(text + at, size - at, i == 0 ? "%u" : ",%u", variables[i].location);
+    }
+}
+
+// count vec4<f32> variables at locations 0 on.
+static uint32_t Vec4s(InterStageVariable* variables, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        variables[i] = (InterStageVariable){i, mrhi_scalarFloat32, 4, ""};
+    }
+    return count;
+}
+
+// api,validation,render_pipeline,inter_stage, on containers built in
+// memory: each case's vertex outputs and fragment inputs become the
+// entries' inter-stage variables, its builtins the fragment entry's,
+// and its isAsync cases both make the pipeline the library's one way.
+// Stages whose interfaces do not match are refused for their format, as
+// the reflection decides. A location or a count past the device's
+// interStageVariables is refused with the shader, for capacity, since
+// the suite's adapter allows twice the device's; a point list's point
+// size past it, with the pipeline.
+// Builtins the device has no feature for are left out, as the CTS leaves
+// them out of a device without the feature.
+static void TestInterStage(void)
+{
+    static const InterStageVariable f32 = {0, mrhi_scalarFloat32, 1, ""};
+    static const struct
+    {
+        uint32_t outputs[2];
+        uint32_t inputs[2];
+        uint32_t count;
+        bool succeeds;
+    } mismatches[] = {
+        {{0}, {0}, 1, true},       {{0}, {1}, 1, false},      {{1}, {0}, 1, false},
+        {{0, 1}, {1, 0}, 2, true}, {{1, 0}, {0, 1}, 2, true},
+    };
+    static const struct
+    {
+        const char* wgsl;
+        mrhiScalarType type;
+        uint8_t components;
+    } types[] = {
+        {"f32", mrhi_scalarFloat32, 1},       {"i32", mrhi_scalarSint32, 1},
+        {"u32", mrhi_scalarUint32, 1},        {"vec2<f32>", mrhi_scalarFloat32, 2},
+        {"vec3<f32>", mrhi_scalarFloat32, 3},
+    };
+    static const uint32_t typePairs[][2] = {{0, 0}, {1, 0}, {2, 0}, {2, 1}, {1, 2},
+                                            {3, 3}, {4, 3}, {3, 4}, {3, 0}, {0, 3}};
+    static const struct
+    {
+        const char* output;
+        const char* input;
+        int succeeds;
+    } interpolations[] = {
+        {"", "", -1},
+        {"", "@interpolate(perspective)", 1},
+        {"", "@interpolate(perspective, center)", 1},
+        {"@interpolate(perspective)", "", 1},
+        {"", "@interpolate(linear)", -1},
+        {"@interpolate(perspective)", "@interpolate(perspective)", -1},
+        {"@interpolate(linear)", "@interpolate(perspective)", -1},
+        {"@interpolate(flat, either)", "@interpolate(perspective)", -1},
+        {"@interpolate(linear)", "@interpolate(flat, either)", -1},
+        {"@interpolate(linear, center)", "@interpolate(linear, center)", -1},
+    };
+    static const struct
+    {
+        const char* output;
+        const char* input;
+        int succeeds;
+    } samplings[] = {
+        {"@interpolate(perspective)", "@interpolate(perspective)", -1},
+        {"@interpolate(perspective)", "@interpolate(perspective, center)", 1},
+        {"@interpolate(linear, center)", "@interpolate(linear)", 1},
+        {"@interpolate(flat, either)", "@interpolate(flat, either)", -1},
+        {"@interpolate(perspective)", "@interpolate(perspective, sample)", -1},
+        {"@interpolate(perspective, center)", "@interpolate(perspective, sample)", -1},
+        {"@interpolate(perspective, center)", "@interpolate(perspective, centroid)", -1},
+        {"@interpolate(perspective, centroid)", "@interpolate(perspective)", -1},
+    };
+    uint32_t limit = mrhiDefaultLimits().interStageVariables;
+    mrhiShaderBuiltins all =
+        mrhi_builtinFrontFacing | mrhi_builtinSampleIndex | mrhi_builtinSampleMaskIn |
+        (s_adapter.features.subgroups ? mrhi_builtinSubgroupInvocationId | mrhi_builtinSubgroupSize
+                                      : 0);
+    const struct
+    {
+        const char* name;
+        mrhiShaderBuiltins builtins;
+    } builtinSets[] = {{"none", 0}, {"compat", mrhi_builtinFrontFacing}, {"all", all}};
+    InterStageVariable outputs[INTER_STAGE_ROOM];
+    InterStageVariable inputs[INTER_STAGE_ROOM];
+    char name[192];
+    char from[16];
+    char to[16];
+    for (uint32_t a = 0; a < 2; ++a)
+    {
+        for (size_t i = 0; i < sizeof(mismatches) / sizeof(mismatches[0]); ++i)
+        {
+            for (uint32_t v = 0; v < mismatches[i].count; ++v)
+            {
+                outputs[v] = f32;
+                outputs[v].location = mismatches[i].outputs[v];
+                inputs[v] = f32;
+                inputs[v].location = mismatches[i].inputs[v];
+            }
+            Locations(outputs, mismatches[i].count, from, sizeof(from));
+            Locations(inputs, mismatches[i].count, to, sizeof(to));
+            snprintf(name, sizeof(name), "inter_stage:location,mismatch %s, %s, %s", s_bools[a],
+                     from, to);
+            ExpectMismatch(name,
+                           InterStagePipeline(outputs, mismatches[i].count, inputs,
+                                              mismatches[i].count, 0, mrhi_topologyTriangleList),
+                           mismatches[i].succeeds);
+        }
+        outputs[0] = f32;
+        outputs[1] = f32;
+        outputs[1].location = 1;
+        snprintf(name, sizeof(name), "inter_stage:location,superset %s", s_bools[a]);
+        ExpectMismatch(name,
+                       InterStagePipeline(outputs, 2, &outputs[1], 1, 0, mrhi_topologyTriangleList),
+                       true);
+        snprintf(name, sizeof(name), "inter_stage:location,subset %s", s_bools[a]);
+        ExpectMismatch(
+            name, InterStagePipeline(outputs, 1, outputs, 2, 0, mrhi_topologyTriangleList), false);
+        for (size_t i = 0; i < sizeof(typePairs) / sizeof(typePairs[0]); ++i)
+        {
+            uint32_t o = typePairs[i][0];
+            uint32_t n = typePairs[i][1];
+            snprintf(name, sizeof(name), "inter_stage:type %s, %s, %s", s_bools[a], types[o].wgsl,
+                     types[n].wgsl);
+            ExpectMismatch(
+                name,
+                InterStagePair((InterStageVariable){0, types[o].type, types[o].components,
+                                                    "@interpolate(flat, either)"},
+                               (InterStageVariable){0, types[n].type, types[n].components,
+                                                    "@interpolate(flat, either)"}),
+                o == n);
+        }
+        for (size_t i = 0; i < sizeof(interpolations) / sizeof(interpolations[0]); ++i)
+        {
+            snprintf(name, sizeof(name), "inter_stage:interpolation_type %s, '%s', '%s'",
+                     s_bools[a], interpolations[i].output, interpolations[i].input);
+            InterStageVariable output = f32;
+            InterStageVariable input = f32;
+            output.interpolate = interpolations[i].output;
+            input.interpolate = interpolations[i].input;
+            bool same = strcmp(interpolations[i].output, interpolations[i].input) == 0;
+            ExpectMismatch(name, InterStagePair(output, input),
+                           interpolations[i].succeeds < 0 ? same : interpolations[i].succeeds == 1);
+        }
+        for (size_t i = 0; i < sizeof(samplings) / sizeof(samplings[0]); ++i)
+        {
+            snprintf(name, sizeof(name), "inter_stage:interpolation_sampling %s, '%s', '%s'",
+                     s_bools[a], samplings[i].output, samplings[i].input);
+            InterStageVariable output = f32;
+            InterStageVariable input = f32;
+            output.interpolate = samplings[i].output;
+            input.interpolate = samplings[i].input;
+            bool same = strcmp(samplings[i].output, samplings[i].input) == 0;
+            ExpectMismatch(name, InterStagePair(output, input),
+                           samplings[i].succeeds < 0 ? same : samplings[i].succeeds == 1);
+        }
+        for (uint32_t delta = 0; delta < 3; ++delta)
+        {
+            uint32_t location = limit - delta;
+            snprintf(name, sizeof(name), "inter_stage:max_shader_variable_location %s, -%u",
+                     s_bools[a], delta);
+            InterStageVariable at = f32;
+            at.location = location;
+            ExpectPastLimit(name, InterStagePair(at, at), location < limit);
+        }
+        static const struct
+        {
+            int delta;
+            mrhiPrimitiveTopology topology;
+            const char* wgsl;
+            bool succeeds;
+        } counts[] = {
+            {0, mrhi_topologyTriangleList, "triangle-list", true},
+            {1, mrhi_topologyTriangleList, "triangle-list", false},
+            {0, mrhi_topologyPointList, "point-list", false},
+            {-1, mrhi_topologyPointList, "point-list", true},
+        };
+        for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); ++i)
+        {
+            uint32_t count = Vec4s(outputs, (uint32_t)((int)limit + counts[i].delta));
+            Vec4s(inputs, count);
+            snprintf(name, sizeof(name), "inter_stage:max_variables_count,output %s, %d, %s",
+                     s_bools[a], counts[i].delta, counts[i].wgsl);
+            ExpectPastLimit(
+                name, InterStagePipeline(outputs, count, inputs, count, 0, counts[i].topology),
+                counts[i].succeeds);
+        }
+        for (size_t b = 0; b < sizeof(builtinSets) / sizeof(builtinSets[0]); ++b)
+        {
+            uint32_t builtins = 0;
+            for (mrhiShaderBuiltins bits = builtinSets[b].builtins; bits != 0; bits &= bits - 1)
+            {
+                ++builtins;
+            }
+            for (uint32_t over = 0; over < 2; ++over)
+            {
+                uint32_t count = Vec4s(outputs, limit - builtins + over);
+                Vec4s(inputs, count);
+                snprintf(name, sizeof(name), "inter_stage:max_variables_count,input %s, %s, %s",
+                         s_bools[a], builtinSets[b].name, s_bools[over]);
+                ExpectPastLimit(name,
+                                InterStagePipeline(outputs, count, inputs, count,
+                                                   builtinSets[b].builtins,
+                                                   mrhi_topologyTriangleList),
+                                over == 0);
+            }
+        }
+    }
+}
+
 // float32_blendable:create_render_pipeline's cases of one format and
 // one device, the noop container's output written to one target of the
 // format, blended or not.
@@ -9646,6 +9952,7 @@ int main(void)
     s_adapter.limits.vertexBuffers = 16;
     s_adapter.limits.vertexAttributes = 2 * mrhiDefaultLimits().vertexAttributes;
     s_adapter.limits.vertexStride = 2 * mrhiDefaultLimits().vertexStride;
+    s_adapter.limits.interStageVariables = 2 * mrhiDefaultLimits().interStageVariables;
     s_adapter.limits.textureDimension2d = 16384;
     s_adapter.limits.textureDimension3d = 4096;
     s_adapter.limits.textureArrayLayers = 2048;
@@ -9776,6 +10083,8 @@ int main(void)
           "the attachment_compatibility cases set aside");
     TestShaderModules();
     CHECK(s_differs == 2170 && s_inexpressible == 17322, "the shader_module cases set aside");
+    TestInterStage();
+    CHECK(s_differs == 2170 && s_inexpressible == 17322, "the inter_stage cases set aside");
     Close(s_device);
     TestFloat32Blendable();
     TestRg11b10Renderable();
