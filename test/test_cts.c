@@ -1787,6 +1787,8 @@ typedef struct Attachment
 {
     mrhiFormat format;
     uint32_t size;
+    // Its height where it is not square; 0 for its size.
+    uint32_t height;
     uint32_t layers;
     uint32_t mips;
     uint32_t samples;
@@ -1803,7 +1805,7 @@ static mrhiTextureId MakeAttachment(const Attachment* a)
     mrhiTextureDef def = mrhiDefaultTextureDef();
     def.format = a->format;
     def.width = a->size != 0 ? a->size : 16;
-    def.height = def.width;
+    def.height = a->height != 0 ? a->height : def.width;
     def.depthOrLayers = a->layers != 0 ? a->layers : 1;
     def.kind = def.depthOrLayers > 1 ? mrhi_texture2dArray : mrhi_texture2d;
     def.mipLevels = a->mips != 0 ? a->mips : 1;
@@ -3897,6 +3899,110 @@ static void TestRenderPasses(void)
             Expect(name, RenderPass(&color, nullptr, 1, cleared), load == 0 || inRange);
         }
     }
+}
+
+// A resolve_attachment case: the resolving attachment, its resolve
+// target, the other attachments' format, and the outcome.
+typedef struct ResolveCase
+{
+    const char* params;
+    Attachment color;
+    Attachment resolve;
+    mrhiFormat other;
+    bool valid;
+} ResolveCase;
+
+// api,validation,render_pass,resolve:resolve_attachment. Each case puts
+// the resolving attachment in each of the CTS's four slots, beside
+// attachments of the other format, each resolving into a single-sampled
+// texture of its own size. Binding the texture rather than its view is
+// the library's one import. Its invalid view is a layer past the
+// texture's, as resolveTarget,error_state; the four cases of a view of
+// two mips or two layers are counted, as a target names one of each.
+static void TestResolveAttachment(void)
+{
+    const mrhiTextureUsage both = mrhi_textureCopySource | mrhi_textureRenderTarget;
+    const mrhiFormat srgb = mrhi_formatRgba8UnormSrgb;
+    const mrhiFormat bgra = mrhi_formatBgra8Unorm;
+    // The resolving attachment's format, width, height and samples; the
+    // resolve target's format, width, height, samples, usage, mips, mip,
+    // layers and layer.
+#define COLOR(f, w, h, n) {.format = f, .size = w, .height = h, .samples = n, .usage = both}
+#define RESOLVE(f, w, h, n, u, mips_, mip_, layers_, layer_)                                       \
+    {                                                                                              \
+        .format = f, .size = w, .height = h, .samples = n, .usage = u, .mips = mips_, .mip = mip_, \
+        .layers = layers_, .layer = layer_                                                         \
+    }
+    const mrhiTextureUsage rt = mrhi_textureRenderTarget;
+    const ResolveCase cases[] = {
+        {"", COLOR(RGBA8, 2, 2, 4), RESOLVE(RGBA8, 2, 2, 1, both, 1, 0, 1, 0), RGBA8, true},
+        {"bindTextureResource", COLOR(RGBA8, 2, 2, 4), RESOLVE(RGBA8, 2, 2, 1, both, 1, 0, 1, 0),
+         RGBA8, true},
+        {"resolveTargetUsage RENDER_ATTACHMENT", COLOR(RGBA8, 2, 2, 4),
+         RESOLVE(RGBA8, 2, 2, 1, rt, 1, 0, 1, 0), RGBA8, true},
+        {"colorAttachmentSamples 1", COLOR(RGBA8, 2, 2, 1),
+         RESOLVE(RGBA8, 2, 2, 1, both, 1, 0, 1, 0), RGBA8, false},
+        {"resolveTargetSamples 4", COLOR(RGBA8, 2, 2, 4), RESOLVE(RGBA8, 2, 2, 4, both, 1, 0, 1, 0),
+         RGBA8, false},
+        {"resolveTargetUsage COPY_SRC", COLOR(RGBA8, 2, 2, 4),
+         RESOLVE(RGBA8, 2, 2, 1, mrhi_textureCopySource, 1, 0, 1, 0), RGBA8, false},
+        {"resolveTargetUsage RENDER_ATTACHMENT|TRANSIENT_ATTACHMENT", COLOR(RGBA8, 2, 2, 4),
+         RESOLVE(RGBA8, 2, 2, 1, rt | mrhi_textureTransient, 1, 0, 1, 0), RGBA8, false},
+        {"resolveTargetViewBaseMipLevel 1, 4x4", COLOR(RGBA8, 2, 2, 4),
+         RESOLVE(RGBA8, 4, 4, 1, both, 2, 1, 1, 0), RGBA8, true},
+        {"resolveTargetInvalid", COLOR(RGBA8, 2, 2, 4), RESOLVE(RGBA8, 2, 2, 1, both, 1, 0, 1, 2),
+         RGBA8, false},
+        {"resolveTargetViewBaseArrayLayer 1", COLOR(RGBA8, 2, 2, 4),
+         RESOLVE(RGBA8, 2, 2, 1, both, 1, 0, 2, 1), RGBA8, true},
+        {"otherAttachmentFormat bgra8unorm", COLOR(RGBA8, 2, 2, 4),
+         RESOLVE(RGBA8, 2, 2, 1, both, 1, 0, 1, 0), bgra, true},
+        {"colorAttachmentFormat bgra8unorm", COLOR(bgra, 2, 2, 4),
+         RESOLVE(RGBA8, 2, 2, 1, both, 1, 0, 1, 0), RGBA8, false},
+        {"colorAttachmentFormat rgba8unorm-srgb", COLOR(srgb, 2, 2, 4),
+         RESOLVE(RGBA8, 2, 2, 1, both, 1, 0, 1, 0), RGBA8, false},
+        {"resolveTargetFormat bgra8unorm", COLOR(RGBA8, 2, 2, 4),
+         RESOLVE(bgra, 2, 2, 1, both, 1, 0, 1, 0), RGBA8, false},
+        {"resolveTargetFormat rgba8unorm-srgb", COLOR(RGBA8, 2, 2, 4),
+         RESOLVE(srgb, 2, 2, 1, both, 1, 0, 1, 0), RGBA8, false},
+        {"colorAttachmentHeight 4", COLOR(RGBA8, 2, 4, 4),
+         RESOLVE(RGBA8, 2, 2, 1, both, 1, 0, 1, 0), RGBA8, false},
+        {"colorAttachmentWidth 4", COLOR(RGBA8, 4, 2, 4), RESOLVE(RGBA8, 2, 2, 1, both, 1, 0, 1, 0),
+         RGBA8, false},
+        {"resolveTargetHeight 4", COLOR(RGBA8, 2, 2, 4), RESOLVE(RGBA8, 2, 4, 1, both, 1, 0, 1, 0),
+         RGBA8, false},
+        {"resolveTargetWidth 4", COLOR(RGBA8, 2, 2, 4), RESOLVE(RGBA8, 4, 2, 1, both, 1, 0, 1, 0),
+         RGBA8, false},
+    };
+#undef COLOR
+#undef RESOLVE
+    char name[160];
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        const ResolveCase* k = &cases[i];
+        for (uint32_t slot = 0; slot < 4; ++slot)
+        {
+            Attachment colors[4];
+            Attachment resolves[4];
+            for (uint32_t s = 0; s < 4; ++s)
+            {
+                colors[s] = slot == s ? k->color
+                                      : (Attachment){.format = k->other,
+                                                     .size = k->color.size,
+                                                     .height = k->color.height,
+                                                     .samples = k->color.samples,
+                                                     .usage = both};
+                resolves[s] = slot == s ? k->resolve
+                                        : (Attachment){.format = k->other,
+                                                       .size = k->color.size,
+                                                       .height = k->color.height,
+                                                       .usage = both};
+            }
+            snprintf(name, sizeof(name), "resolve:resolve_attachment %s, slot %u", k->params,
+                     (unsigned)slot);
+            Expect(name, RenderPass(colors, resolves, 4, s_none), k->valid);
+        }
+    }
+    s_inexpressible += 4;
 }
 
 static mrhiQuerySetId MakeQuerySet(mrhiQueryKind kind, uint32_t count)
@@ -9240,6 +9346,7 @@ int main(void)
     TestVertexIndexBuffers();
     CHECK(s_differs == 878 && s_inexpressible == 0, "the draw cases set aside");
     TestRenderPasses();
+    TestResolveAttachment();
     TestTransientTargets();
     TestDepthOps();
     TestViewUsages();
@@ -9269,69 +9376,69 @@ int main(void)
     TestColorBytes();
     TestQuerySets();
     TestQueries();
-    CHECK(s_differs == 2058 && s_inexpressible == 7048, "the pass and query cases set aside");
+    CHECK(s_differs == 2058 && s_inexpressible == 7052, "the pass and query cases set aside");
     TestBufferDestroys();
     TestTextureDestroys();
     TestDestroyedTargets();
     TestQuerySetDestroys();
-    CHECK(s_differs == 2064 && s_inexpressible == 7079, "the destroy cases set aside");
+    CHECK(s_differs == 2064 && s_inexpressible == 7083, "the destroy cases set aside");
     TestWriteBuffers();
-    CHECK(s_differs == 2064 && s_inexpressible == 7141, "the write cases set aside");
+    CHECK(s_differs == 2064 && s_inexpressible == 7145, "the write cases set aside");
     TestQueueDestroys();
-    CHECK(s_differs == 2086 && s_inexpressible == 7151, "the queue destroy cases set aside");
+    CHECK(s_differs == 2086 && s_inexpressible == 7155, "the queue destroy cases set aside");
     TestCopyBuffers();
     TestBytesPerRowAlignments();
-    CHECK(s_differs == 2086 && s_inexpressible == 7641, "the buffer copy cases set aside");
+    CHECK(s_differs == 2086 && s_inexpressible == 7645, "the buffer copy cases set aside");
     TestDepthCopies();
     TestCopyUsages();
     TestOffsetRows();
-    CHECK(s_differs == 2086 && s_inexpressible == 8317, "the buffer texture copy cases set aside");
+    CHECK(s_differs == 2086 && s_inexpressible == 8321, "the buffer texture copy cases set aside");
     TestWriteTextures();
-    CHECK(s_differs == 2086 && s_inexpressible == 8318, "the writeTexture cases set aside");
+    CHECK(s_differs == 2086 && s_inexpressible == 8322, "the writeTexture cases set aside");
     TestViewports();
     TestScissors();
-    CHECK(s_differs == 2086 && s_inexpressible == 8322, "the dynamic state cases set aside");
+    CHECK(s_differs == 2086 && s_inexpressible == 8326, "the dynamic state cases set aside");
     TestDebugGroups();
-    CHECK(s_differs == 2104 && s_inexpressible == 8341, "the debug group cases set aside");
+    CHECK(s_differs == 2104 && s_inexpressible == 8345, "the debug group cases set aside");
     TestSetPipeline();
-    CHECK(s_differs == 2104 && s_inexpressible == 8346, "the setPipeline cases set aside");
+    CHECK(s_differs == 2104 && s_inexpressible == 8350, "the setPipeline cases set aside");
     TestStateTracking();
-    CHECK(s_differs == 2104 && s_inexpressible == 8346, "the state tracking cases set aside");
+    CHECK(s_differs == 2104 && s_inexpressible == 8350, "the state tracking cases set aside");
     TestIndexAccess();
-    CHECK(s_differs == 2104 && s_inexpressible == 8346, "the index access cases set aside");
+    CHECK(s_differs == 2104 && s_inexpressible == 8350, "the index access cases set aside");
     TestBeginComputePass();
-    CHECK(s_differs == 2104 && s_inexpressible == 8347, "the beginComputePass cases set aside");
+    CHECK(s_differs == 2104 && s_inexpressible == 8351, "the beginComputePass cases set aside");
     TestDrawIndexBuffers();
-    CHECK(s_differs == 2104 && s_inexpressible == 8347, "the draw index buffer cases set aside");
+    CHECK(s_differs == 2104 && s_inexpressible == 8351, "the draw index buffer cases set aside");
     TestDrawVertexBuffers();
-    CHECK(s_differs == 2120 && s_inexpressible == 8391, "the draw vertex buffer cases set aside");
+    CHECK(s_differs == 2120 && s_inexpressible == 8395, "the draw vertex buffer cases set aside");
     TestPrimitiveState();
-    CHECK(s_differs == 2120 && s_inexpressible == 8391, "the primitive_state cases set aside");
+    CHECK(s_differs == 2120 && s_inexpressible == 8395, "the primitive_state cases set aside");
     TestSetImmediates();
-    CHECK(s_differs == 2120 && s_inexpressible == 8583, "the setImmediates cases set aside");
+    CHECK(s_differs == 2120 && s_inexpressible == 8587, "the setImmediates cases set aside");
     TestMultisampleState();
-    CHECK(s_differs == 2120 && s_inexpressible == 8583, "the multisample_state cases set aside");
+    CHECK(s_differs == 2120 && s_inexpressible == 8587, "the multisample_state cases set aside");
     TestDepthStencilState();
     TestFragDepth();
-    CHECK(s_differs == 2160 && s_inexpressible == 9447, "the depth_stencil_state cases set aside");
+    CHECK(s_differs == 2160 && s_inexpressible == 9451, "the depth_stencil_state cases set aside");
     TestVertexState();
-    CHECK(s_differs == 2160 && s_inexpressible == 9964, "the vertex_state cases set aside");
+    CHECK(s_differs == 2160 && s_inexpressible == 9968, "the vertex_state cases set aside");
     TestFragmentState();
-    CHECK(s_differs == 2160 && s_inexpressible == 9972, "the fragment_state cases set aside");
+    CHECK(s_differs == 2160 && s_inexpressible == 9976, "the fragment_state cases set aside");
     TestMultisampleTargets();
-    CHECK(s_differs == 2170 && s_inexpressible == 9972,
+    CHECK(s_differs == 2170 && s_inexpressible == 9976,
           "the multisample_state target cases set aside");
     TestRenderPipelineMisc();
-    CHECK(s_differs == 2170 && s_inexpressible == 9980, "the render pipeline misc cases set aside");
+    CHECK(s_differs == 2170 && s_inexpressible == 9984, "the render pipeline misc cases set aside");
     TestStorageTextureFormats();
-    CHECK(s_differs == 2170 && s_inexpressible == 10580,
+    CHECK(s_differs == 2170 && s_inexpressible == 10584,
           "the misc storage_texture,format cases set aside");
     TestShaderModules();
-    CHECK(s_differs == 2170 && s_inexpressible == 10584, "the shader_module cases set aside");
+    CHECK(s_differs == 2170 && s_inexpressible == 10588, "the shader_module cases set aside");
     Close(s_device);
     TestFloat32Blendable();
     TestRg11b10Renderable();
-    CHECK(s_differs == 2170 && s_inexpressible == 10585,
+    CHECK(s_differs == 2170 && s_inexpressible == 10589,
           "the rg11b10ufloat_renderable cases set aside");
     TestBindGroupsPlusVertexBuffers();
     return s_failures == 0 ? 0 : 1;
