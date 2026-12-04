@@ -7,18 +7,55 @@ may change the API, the ABI and every data format.
 
 ## [0.33.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.32.0...v0.33.0) (2026-12-04)
 
-
 ### Added
 
-* **encoder:** draw every record of a multi-draw without a count ([#587](https://github.com/Rawframe-Project/maul-rhi/issues/587)) ([3b19572](https://github.com/Rawframe-Project/maul-rhi/commit/3b19572054a353245d51911f827badfa2caaf807)), closes [#585](https://github.com/Rawframe-Project/maul-rhi/issues/585)
-* **metal:** record timestamps at stage boundaries behind the grant ([#577](https://github.com/Rawframe-Project/maul-rhi/issues/577)) ([9bb9823](https://github.com/Rawframe-Project/maul-rhi/commit/9bb9823ebbbf8dd75949347c88cf3ccfab091e0b))
+- A counted multi-draw without a count resource draws all `maxCount`
+  records, on every device and without the `multiDrawIndirectCount`
+  feature: `mrhiPass_DrawIndirectCount` and
+  `mrhiPass_DrawIndexedIndirectCount` take a null `countResource`. A
+  program that draws GPU-written records where no GPU count is
+  available, as on the web, makes one call for many draws instead of
+  one call per draw. Vulkan draws them in one call where
+  `multiDrawIndirect` is enabled, D3D12 with `ExecuteIndirect` and no
+  count buffer, Metal from the records in place, and WebGPU one draw per
+  record. A counted record may now carry no count, so drivers built
+  outside the tree see SPI version 22
+  (`conformance/mustpass/spi-22.txt`).
+  ([#587](https://github.com/Rawframe-Project/maul-rhi/pull/587))
 
+### Changed
+
+- The contract now says that a timestamp is written only at a pass's
+  start and end, never at a draw or a dispatch inside it
+  (`timestampQuery`, `mrhi_queryTimestamp`). Every driver already worked
+  this way.
+  ([#577](https://github.com/Rawframe-Project/maul-rhi/pull/577))
+- The Metal driver records timestamps at stage boundaries, but does not
+  grant `timestampQuery` yet. It will once the conformance and Metal
+  suites have run with timestamps on Apple silicon
+  ([#579](https://github.com/Rawframe-Project/maul-rhi/issues/579)).
+  ([#577](https://github.com/Rawframe-Project/maul-rhi/pull/577))
 
 ### Fixed
 
-* **device:** keep request ids and frame order right across the wrap ([#580](https://github.com/Rawframe-Project/maul-rhi/issues/580)) ([432c399](https://github.com/Rawframe-Project/maul-rhi/commit/432c39964272ac4e85176824a3182a13224c6e82)), closes [#563](https://github.com/Rawframe-Project/maul-rhi/issues/563)
-* **shader:** refuse a read-only bgra8unorm storage texture ([#589](https://github.com/Rawframe-Project/maul-rhi/issues/589)) ([f6f47c6](https://github.com/Rawframe-Project/maul-rhi/commit/f6f47c6776bc65045d3aa8f78a5fc614445ffff3)), closes [#588](https://github.com/Rawframe-Project/maul-rhi/issues/588)
-* **tools:** name the contract with a slash in generated files on Windows ([#575](https://github.com/Rawframe-Project/maul-rhi/issues/575)) ([4789dfa](https://github.com/Rawframe-Project/maul-rhi/commit/4789dfa030f77e2c8f7d25b15ff1cd15b3edf812)), closes [#574](https://github.com/Rawframe-Project/maul-rhi/issues/574)
+- A device's request ids stay right when its 32-bit counter wraps, after
+  2^32 requests. The id after `UINT32_MAX` is 1, never the null id; a
+  wait on a frame given its token before the wrap waits instead of being
+  refused as misuse; the wait for the next notification ends the frame
+  submitted first; and a heap entry emptied, or a texture opened from an
+  export, just before the wrap is no longer held while later frames run.
+  ([#580](https://github.com/Rawframe-Project/maul-rhi/pull/580))
+- A container whose storage texture reads `bgra8_unorm` is refused on
+  every device. WebGPU never reads `bgra8unorm` through a storage
+  texture, but an adapter that stores the format, as Vulkan reports
+  wherever it has storage image support, took one. `mrhiCreateShader`
+  refuses it with `mrhi_errorFormat`, and `tools/mrhi_container.py` no
+  longer cooks it; write-only `bgra8_unorm` is unchanged.
+  ([#589](https://github.com/Rawframe-Project/maul-rhi/pull/589))
+- `tools/gen_contract.py` names the contract `contract/mrhi.json` in the
+  files it generates on every host. On Windows it wrote a backslash, so
+  headers and sources generated there differed from the committed ones.
+  ([#575](https://github.com/Rawframe-Project/maul-rhi/pull/575))
 
 ## [0.32.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.31.0...v0.32.0) (2026-12-03)
 
