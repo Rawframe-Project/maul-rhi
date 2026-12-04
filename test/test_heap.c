@@ -5,8 +5,9 @@
 // features and the size limits; entries of each kind with the usages
 // and ranges they need; entries written only while empty and written
 // again only once the frames submitted before their emptying finish;
-// objects whose destruction empties the entries naming them; and the
-// heap a pass names.
+// objects whose destruction empties the entries naming them, also when
+// the device's request ids wrap between the frames; and the heap a pass
+// names.
 
 #include "device_core.h"
 #include "test_device_setup.h"
@@ -333,6 +334,33 @@ static void TestFreedAfterFrames(void)
     Close(device);
 }
 
+// An entry emptied while the frame given UINT32_MAX runs is free once
+// that frame finishes, though the frame after it, given 1, still runs.
+static void TestFreedAcrossWrap(void)
+{
+    s_adapter.holdFrames = true;
+    mrhiDevice* device = Open(1, true, false);
+    mrhiHeapId heap = MakeHeap(device, 4, 0);
+    mrhiTextureId texture = MakeTexture(device, mrhi_textureSampled);
+    mrhiHeapEntry entry = Sampled(MakeView(device, texture));
+    CHECK(mrhiHeap_SetEntry(device, heap, 0, &entry) == mrhi_success, "set");
+    device->lastRequest = UINT32_MAX - 1;
+    mrhiRequestId last = SubmitWith(device, heap);
+    CHECK(mrhiHeap_ClearEntry(device, heap, 0) == mrhi_success, "cleared while it runs");
+    mrhiRequestId wrapped = SubmitWith(device, heap);
+    CHECK(last.index1 == UINT32_MAX && wrapped.index1 == 1, "the ids wrap");
+    mrhiDeviceNotification record;
+    CHECK(mrhiRequest_WaitFrame(device, last, 1) == mrhi_success &&
+              mrhiDevice_TakeNotification(device, &record) == mrhi_success &&
+              record.request.index1 == UINT32_MAX,
+          "the frame before the wrap finished");
+    CHECK(mrhiHeap_SetEntry(device, heap, 0, &entry) == mrhi_success,
+          "free while only the frame after the clear runs");
+    CHECK(mrhiRequest_WaitFrame(device, wrapped, 1) == mrhi_success, "the other finished");
+    Drain(device);
+    Close(device);
+}
+
 static void TestDestroyEmpties(void)
 {
     mrhiDevice* device = Open(2, true, true);
@@ -416,6 +444,7 @@ int main(void)
     TestStorage();
     TestSamplers();
     TestFreedAfterFrames();
+    TestFreedAcrossWrap();
     TestDestroyEmpties();
     TestSameSlots();
     TestPassHeap();

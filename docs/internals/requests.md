@@ -17,7 +17,7 @@ Taking from a queue first polls the driver for what it finished, a small batch a
 
 Each queue is a fixed ring sized by its owner's `notifications` count. A request is accepted only when the ring has room for its answer beside every answer already owed (`mrhiHasRoomForAnswer`): a search, an opening, a pipeline, a submission or a readback that would overfill it is refused with `mrhi_errorCapacity` at the call. An accepted request therefore always finds room. A readback reserves room for its own record and its frame's. A device also keeps one record free from its creation for the loss notice, so every device holds at least two notifications.
 
-Request ids come from one counter per owner, skipping zero, so every answer's id is unique on its owner and a null id never names a request. Frames' tokens, pipelines and readbacks share the device's counter.
+Request ids come from one counter per owner, skipping zero, so every answer's id is unique on its owner and a null id never names a request. Frames' tokens, pipelines, readbacks and present times share the device's counter. The 32-bit counter wraps after 2<sup>32</sup> requests, months of rendering, so nothing compares ids by size: once the device's ids have wrapped, a frame token is waited on whatever its value, and the device orders its running frames by a 64-bit count of the frames it submitted. That count also decides when an emptied heap entry and a texture opened from an export are past every frame that could still use them.
 
 ## Answers for objects that went away
 
