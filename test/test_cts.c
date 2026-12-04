@@ -8969,11 +8969,12 @@ typedef struct StorageContainer
 //   CTS's device without bgra8unorm-storage or texture-formats-tier1
 //   refuses the pipeline.
 // Counted: the CTS's 26 formats without a counterpart; 1D, which a
-// storage texture never is in the library; and the accesses WebGPU
-// never allows a format, read_write of a format other than r32float,
-// r32uint and r32sint and read of bgra8unorm, which the cook tool and
-// the container check refuse as malformed (test_shader proves the
-// check), so no container holds them.
+// storage texture never is in the library; and the accesses the cook
+// tool and the container check refuse as malformed (test_shader proves
+// the check), so no container holds them: read of bgra8unorm, which
+// WebGPU never allows, and read_write of a format other than r32float,
+// r32uint and r32sint, which WebGPU allows only with its
+// texture-formats-tier2 feature, which the library does not have.
 static void TestStorageTextureFormats(void)
 {
     static const StorageContainer containers[] = {
