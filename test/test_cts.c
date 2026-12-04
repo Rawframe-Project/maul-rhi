@@ -9147,6 +9147,344 @@ static void TestStorageTextureFormats(void)
     s_inexpressible += 26 * 2 * 3 * 3 + 14 * 2 * 3 + (11 + 1) * 2 * 2;
 }
 
+// A pass of attachment_compatibility: color targets of the formats (none
+// leaves one undefined) and a depth target of a format or none, all
+// 16x16 of the sample count, read-only or not; and the pipeline of the
+// outputs container's entry that writes no output ("on"), of the state
+// given, its sample count included. The pipeline's setting in the pass: the refusal, or success.
+static mrhiResult SetInPass(const mrhiFormat* colors, uint32_t count, mrhiFormat depth,
+                            bool readOnly, uint32_t samples, mrhiShaderId shader,
+                            const mrhiGraphicsPipelineDef* state)
+{
+    mrhiGraphicsPipelineDef pipelineDef = *state;
+    pipelineDef.shader = shader;
+    pipelineDef.vertexEntry = "vs";
+    pipelineDef.vertexEntryLength = 2;
+    pipelineDef.fragmentEntry = "on";
+    pipelineDef.fragmentEntryLength = 2;
+    mrhiGraphicsPipelineId pipeline = {0};
+    mrhiRequestId request;
+    CHECK(mrhiCreateGraphicsPipeline(s_device, &pipelineDef, &pipeline, &request) == mrhi_success,
+          "an attachment_compatibility pipeline");
+    Answered(request);
+    mrhiTextureId textures[MRHI_MAX_COLOR_TARGETS + 1] = {0};
+    uint32_t made = 0;
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(s_device, &frame) == mrhi_success, "a frame");
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.neverCull = true;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if (colors[i] == mrhi_formatNone)
+        {
+            continue;
+        }
+        textures[made] = MakeAttachment(&(Attachment){.format = colors[i], .samples = samples});
+        CHECK(mrhiImportTexture(s_device, textures[made++], &def.colorTargets[i].resource) ==
+                  mrhi_success,
+              "imported");
+        def.colorTargets[i].load = mrhi_loadClear;
+        def.colorTargets[i].store = mrhi_storeKeep;
+    }
+    def.colorTargetCount = count;
+    if (depth != mrhi_formatNone)
+    {
+        textures[made] = MakeAttachment(&(Attachment){.format = depth, .samples = samples});
+        CHECK(mrhiImportTexture(s_device, textures[made++], &def.depthTarget.resource) ==
+                  mrhi_success,
+              "imported");
+        def.depthTarget.depthLoad = readOnly ? mrhi_loadKeep : mrhi_loadClear;
+        def.depthTarget.depthStore = mrhi_storeKeep;
+        def.depthTarget.stencilLoad = readOnly || depth != DEPTH ? mrhi_loadKeep : mrhi_loadClear;
+        def.depthTarget.stencilStore = mrhi_storeKeep;
+        def.depthTarget.readOnly = readOnly;
+    }
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(s_device, &def, &pass) == mrhi_success &&
+              mrhiDevice_CompileFrame(s_device) == mrhi_success &&
+              mrhiPass_Begin(s_device, pass) == mrhi_success,
+          "an attachment_compatibility pass begun");
+    mrhiResult status = mrhiPass_SetGraphicsPipeline(s_device, pass, pipeline);
+    CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+    for (uint32_t i = 0; i < made; ++i)
+    {
+        CHECK(mrhiDestroyTexture(s_device, textures[i]) == mrhi_success, "destroyed");
+    }
+    CHECK(mrhiDestroyGraphicsPipeline(s_device, pipeline) == mrhi_success,
+          "an attachment_compatibility pipeline destroyed");
+    return status;
+}
+
+// A pipeline state of color targets of the formats, writing nothing,
+// none leaving one out.
+static mrhiGraphicsPipelineDef Targets(const mrhiFormat* formats, uint32_t count)
+{
+    mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        def.colorTargets[i].format = formats[i];
+        def.colorTargets[i].writeMask = 0;
+    }
+    def.colorTargetCount = count;
+    return def;
+}
+
+// The CTS's kColorAttachments: for a count of attachments, which are
+// defined: all; all but one; and, up to 4, all but two. Its masks for
+// the count, bit i for attachment i, and how many.
+static uint32_t SparseMasks(uint32_t count, uint32_t* masks)
+{
+    uint32_t all = (1u << count) - 1u;
+    if (count == 1)
+    {
+        masks[0] = 1;
+        return 1;
+    }
+    if (count == 2)
+    {
+        masks[0] = 3;
+        masks[1] = 2;
+        masks[2] = 1;
+        return 3;
+    }
+    uint32_t n = 0;
+    masks[n++] = all;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        masks[n++] = all & ~(1u << i);
+    }
+    for (uint32_t i = 0; count <= 4 && i + 1 < count; ++i)
+    {
+        for (uint32_t j = i + 1; j < count; ++j)
+        {
+            masks[n++] = all & ~(1u << i) & ~(1u << j);
+        }
+    }
+    return n;
+}
+
+// The CTS's name of a format of s_renderable.
+static const char* RenderableName(mrhiFormat format)
+{
+    switch (format)
+    {
+    case mrhi_formatR8Unorm:
+        return "r8unorm";
+    case mrhi_formatRg8Unorm:
+        return "rg8unorm";
+    case RGBA8:
+        return "rgba8unorm";
+    case mrhi_formatRgba8UnormSrgb:
+        return "rgba8unorm-srgb";
+    case mrhi_formatBgra8Unorm:
+        return "bgra8unorm";
+    case mrhi_formatBgra8UnormSrgb:
+        return "bgra8unorm-srgb";
+    case mrhi_formatR16Float:
+        return "r16float";
+    case mrhi_formatRg16Float:
+        return "rg16float";
+    case mrhi_formatRgba16Float:
+        return "rgba16float";
+    case mrhi_formatR32Float:
+        return "r32float";
+    case mrhi_formatRg32Float:
+        return "rg32float";
+    case mrhi_formatRgba32Float:
+        return "rgba32float";
+    case mrhi_formatR32Uint:
+        return "r32uint";
+    case mrhi_formatR32Sint:
+        return "r32sint";
+    default:
+        return "rgb10a2unorm";
+    }
+}
+
+// api,validation,render_pass,attachment_compatibility: the
+// render_pass_or_bundle_and_pipeline cases in a render pass. The library
+// refuses a pipeline whose targets differ from its pass's when it is
+// set, where the CTS's encoder refuses at finish. The pipelines'
+// fragment entry writes no output, as the CTS's, with each target's
+// write mask 0. Counted:
+// - every render bundle case, and render_pass_and_bundle's, as the
+//   library has no bundles;
+// - color_format's pairs of the CTS's 39 renderable formats beyond the
+//   library's 15;
+// - depth_format's formats beyond depth32float, depth24plus-stencil8 and
+//   none, and depth_stencil_read_only_write_state's on them;
+// - depth_stencil_read_only_write_state's cases on depth24plus-stencil8
+//   whose depth and stencil differ in being read-only, as a depth target
+//   is read-only or not as a whole.
+// color_count and color_sparse take r32uint for the CTS's rgba8uint,
+// which the library lacks; the cases count targets, not formats.
+static void TestAttachmentCompatibility(void)
+{
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_outputsContainer;
+    shaderDef.byteCount = sizeof(s_outputsContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(s_device, &shaderDef, &shader) == mrhi_success, "the outputs shader");
+    const char* prefix = "attachment_compatibility:render_pass_or_bundle_and_pipeline";
+    char name[192];
+    const uint32_t formats = sizeof(s_renderable) / sizeof(s_renderable[0]);
+    for (uint32_t e = 0; e < formats; ++e)
+    {
+        for (uint32_t p = 0; p < formats; ++p)
+        {
+            mrhiFormat encoder = s_renderable[e].format;
+            mrhiFormat pipeline = s_renderable[p].format;
+            mrhiGraphicsPipelineDef state = Targets(&pipeline, 1);
+            snprintf(name, sizeof(name), "%s,color_format render pass, %s, %s", prefix,
+                     RenderableName(encoder), RenderableName(pipeline));
+            Expect(name, SetInPass(&encoder, 1, mrhi_formatNone, false, 1, shader, &state), e == p);
+        }
+    }
+    const mrhiFormat uints[MRHI_MAX_COLOR_TARGETS] = {
+        mrhi_formatR32Uint, mrhi_formatR32Uint, mrhi_formatR32Uint, mrhi_formatR32Uint,
+        mrhi_formatR32Uint, mrhi_formatR32Uint, mrhi_formatR32Uint, mrhi_formatR32Uint};
+    for (uint32_t e = 1; e <= MRHI_MAX_COLOR_TARGETS; ++e)
+    {
+        for (uint32_t p = 1; p <= MRHI_MAX_COLOR_TARGETS; ++p)
+        {
+            mrhiGraphicsPipelineDef state = Targets(uints, p);
+            snprintf(name, sizeof(name), "%s,color_count render pass, %u, %u", prefix, (unsigned)e,
+                     (unsigned)p);
+            Expect(name, SetInPass(uints, e, mrhi_formatNone, false, 1, shader, &state), e == p);
+        }
+    }
+    for (uint32_t count = 1; count <= MRHI_MAX_COLOR_TARGETS; ++count)
+    {
+        uint32_t masks[16];
+        uint32_t n = SparseMasks(count, masks);
+        for (uint32_t e = 0; e < n; ++e)
+        {
+            for (uint32_t p = 0; p < n; ++p)
+            {
+                mrhiFormat encoder[MRHI_MAX_COLOR_TARGETS];
+                mrhiFormat pipeline[MRHI_MAX_COLOR_TARGETS];
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    encoder[i] = (masks[e] >> i & 1u) != 0 ? mrhi_formatR32Uint : mrhi_formatNone;
+                    pipeline[i] = (masks[p] >> i & 1u) != 0 ? mrhi_formatR32Uint : mrhi_formatNone;
+                }
+                mrhiGraphicsPipelineDef state = Targets(pipeline, count);
+                snprintf(name, sizeof(name), "%s,color_sparse render pass, %u, %#x, %#x", prefix,
+                         (unsigned)count, (unsigned)masks[e], (unsigned)masks[p]);
+                Expect(name, SetInPass(encoder, count, mrhi_formatNone, false, 1, shader, &state),
+                       e == p);
+            }
+        }
+    }
+    // The depth formats with a counterpart, none first.
+    static const struct
+    {
+        mrhiFormat format;
+        const char* name;
+    } depths[] = {
+        {mrhi_formatNone, "none"},
+        {mrhi_formatDepth32Float, "depth32float"},
+        {DEPTH, "depth24plus-stencil8"},
+    };
+    for (uint32_t e = 0; e < 3; ++e)
+    {
+        for (uint32_t p = 0; p < 3; ++p)
+        {
+            mrhiGraphicsPipelineDef state = Targets(&(mrhiFormat){RGBA8}, 1);
+            state.depthStencilFormat = depths[p].format;
+            state.depthWrite = false;
+            state.depthCompare = mrhi_compareAlways;
+            snprintf(name, sizeof(name), "%s,depth_format render pass, %s, %s", prefix,
+                     depths[e].name, depths[p].name);
+            Expect(name,
+                   SetInPass(&(mrhiFormat){RGBA8}, 1, depths[e].format, false, 1, shader, &state),
+                   e == p);
+        }
+    }
+    static const mrhiCullMode culls[] = {mrhi_cullNone, mrhi_cullFront, mrhi_cullBack};
+    static const char* const cullNames[] = {"none", "front", "back"};
+    for (uint32_t f = 0; f < 3; ++f)
+    {
+        mrhiFormat format = depths[f].format;
+        bool stencil = format == DEPTH;
+        for (uint32_t c = 0; c < 2 * 2 * 2 * 2 * 2 * 2 * 3; ++c)
+        {
+            bool depthReadOnly = (c & 1u) != 0;
+            bool stencilReadOnly = (c & 2u) != 0;
+            bool zeroFront = (c & 4u) != 0;
+            bool zeroBack = (c & 8u) != 0;
+            bool depthWrite = (c & 16u) != 0;
+            uint32_t writeMask = (c & 32u) != 0 ? 0xFFFFFFFFu : 0u;
+            uint32_t cull = c / 64;
+            if (format == mrhi_formatDepth32Float && (zeroFront || zeroBack))
+            {
+                continue;
+            }
+            if (stencil && depthReadOnly != stencilReadOnly)
+            {
+                continue;
+            }
+            mrhiGraphicsPipelineDef state = Targets(&(mrhiFormat){RGBA8}, 1);
+            state.cullMode = culls[cull];
+            if (format != mrhi_formatNone)
+            {
+                mrhiStencilOperation front = zeroFront ? mrhi_stencilZero : mrhi_stencilKeep;
+                mrhiStencilOperation back = zeroBack ? mrhi_stencilZero : mrhi_stencilKeep;
+                state.depthStencilFormat = format;
+                state.depthWrite = depthWrite;
+                state.depthCompare = mrhi_compareAlways;
+                state.stencilWriteMask = writeMask;
+                state.stencilFront.failOp = front;
+                state.stencilFront.depthFailOp = front;
+                state.stencilFront.passOp = front;
+                state.stencilBack.failOp = back;
+                state.stencilBack.depthFailOp = back;
+                state.stencilBack.passOp = back;
+            }
+            bool writesStencil = format != mrhi_formatNone && writeMask != 0 &&
+                                 ((cull != 1 && zeroFront) || (cull != 2 && zeroBack));
+            bool writesDepth = format != mrhi_formatNone && depthWrite;
+            bool valid = !(writesDepth && depthReadOnly) && !(writesStencil && stencilReadOnly);
+            snprintf(name, sizeof(name),
+                     "%s,depth_stencil_read_only_write_state render pass, %s, %s, %s, %s, %s, "
+                     "%s, %#x, %s",
+                     prefix, depths[f].name, s_bools[depthReadOnly], s_bools[stencilReadOnly],
+                     zeroFront ? "zero" : "keep", zeroBack ? "zero" : "keep", s_bools[depthWrite],
+                     (unsigned)writeMask, cullNames[cull]);
+            Expect(name,
+                   SetInPass(&(mrhiFormat){RGBA8}, 1, format, depthReadOnly, 1, shader, &state),
+                   valid);
+        }
+    }
+    for (uint32_t depthAttachment = 0; depthAttachment < 2; ++depthAttachment)
+    {
+        for (uint32_t e = 1; e <= 4; e += 3)
+        {
+            for (uint32_t p = 1; p <= 4; p += 3)
+            {
+                mrhiGraphicsPipelineDef state =
+                    Targets(&(mrhiFormat){RGBA8}, depthAttachment != 0 ? 0 : 1);
+                if (depthAttachment != 0)
+                {
+                    state.depthStencilFormat = DEPTH;
+                    state.depthWrite = false;
+                    state.depthCompare = mrhi_compareAlways;
+                }
+                state.sampleCount = p;
+                snprintf(name, sizeof(name), "%s,sample_count render pass, %s, %u, %u", prefix,
+                         depthAttachment != 0 ? "depthstencil" : "color", (unsigned)e, (unsigned)p);
+                mrhiResult status = depthAttachment != 0
+                                        ? SetInPass(nullptr, 0, DEPTH, false, e, shader, &state)
+                                        : SetInPass(&(mrhiFormat){RGBA8}, 1, mrhi_formatNone, false,
+                                                    e, shader, &state);
+                Expect(name, status, e == p);
+            }
+        }
+    }
+    s_inexpressible += 6734;
+    CHECK(mrhiDestroyShader(s_device, shader) == mrhi_success, "the outputs shader destroyed");
+}
+
 // api,validation,render_pipeline,shader_module. A pipeline's two stages
 // are entries of one shader, the noop container's. The CTS's invalid
 // module is a container the library refuses, here one cut short, which
@@ -9433,12 +9771,15 @@ int main(void)
     TestStorageTextureFormats();
     CHECK(s_differs == 2170 && s_inexpressible == 10584,
           "the misc storage_texture,format cases set aside");
+    TestAttachmentCompatibility();
+    CHECK(s_differs == 2170 && s_inexpressible == 17318,
+          "the attachment_compatibility cases set aside");
     TestShaderModules();
-    CHECK(s_differs == 2170 && s_inexpressible == 10588, "the shader_module cases set aside");
+    CHECK(s_differs == 2170 && s_inexpressible == 17322, "the shader_module cases set aside");
     Close(s_device);
     TestFloat32Blendable();
     TestRg11b10Renderable();
-    CHECK(s_differs == 2170 && s_inexpressible == 10589,
+    CHECK(s_differs == 2170 && s_inexpressible == 17323,
           "the rg11b10ufloat_renderable cases set aside");
     TestBindGroupsPlusVertexBuffers();
     return s_failures == 0 ? 0 : 1;
