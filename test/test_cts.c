@@ -46,6 +46,8 @@
 #include "maul-rhi/shader.h"
 #include "shaders/blends_container.h"
 #include "shaders/dual_container.h"
+#include "shaders/inputs_container.h"
+#include "shaders/inputs_past_container.h"
 #include "shaders/instanced_container.h"
 #include "shaders/linear_container.h"
 #include "shaders/noop_container.h"
@@ -87,6 +89,20 @@ static void ExpectPastLimit(const char* test, mrhiResult result, bool succeeds)
     {
         printf("FAIL: %s: %d, the CTS expects %s\n", test, (int)result,
                succeeds ? "success" : "a validation error at a device limit");
+        ++s_failures;
+    }
+}
+
+// Reports a case whose outcome differs from the CTS's where the CTS's
+// validation error is one the shader's reflection decides, which the
+// library refuses as mrhi_errorFormat: a shader may come from content.
+static void ExpectMismatch(const char* test, mrhiResult result, bool succeeds)
+{
+    bool ok = result == (succeeds ? mrhi_success : mrhi_errorFormat);
+    if (!ok)
+    {
+        printf("FAIL: %s: %d, the CTS expects %s\n", test, (int)result,
+               succeeds ? "success" : "a validation error of the shader's interface");
         ++s_failures;
     }
 }
@@ -7497,15 +7513,15 @@ static void AddTestAttributes(VertexState* s, uint32_t buffer, const mrhiVertexA
     ++s->attributeCount;
 }
 
-// A pipeline of the CTS's vertex_state descriptor, the suite's noop
-// pipeline, whose vertex entry has no inputs, with the state's buffers
-// and attributes: the refusal, or success, destroying it.
-static mrhiResult MakeVertexStatePipeline(mrhiShaderId shader, const VertexState* s)
+// A pipeline of the CTS's vertex_state descriptor, of the shader's
+// vertex entry and its "fs", which writes rgba8unorm's target, with the
+// state's buffers and attributes: the refusal, or success, destroying it.
+static mrhiResult MakeInputPipeline(mrhiShaderId shader, const char* vertex, const VertexState* s)
 {
     mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
     def.shader = shader;
-    def.vertexEntry = "vs";
-    def.vertexEntryLength = 2;
+    def.vertexEntry = vertex;
+    def.vertexEntryLength = strlen(vertex);
     def.fragmentEntry = "fs";
     def.fragmentEntryLength = 2;
     def.colorTargets[0].format = mrhi_formatRgba8Unorm;
@@ -7524,6 +7540,13 @@ static mrhiResult MakeVertexStatePipeline(mrhiShaderId shader, const VertexState
               "a vertex state pipeline destroyed");
     }
     return status;
+}
+
+// MakeInputPipeline of the noop container, whose vertex entry has no
+// inputs, as the CTS's tests of the vertex state alone build theirs.
+static mrhiResult MakeVertexStatePipeline(mrhiShaderId shader, const VertexState* s)
+{
+    return MakeInputPipeline(shader, "vs", s);
 }
 
 // max_vertex_buffer_limit and max_vertex_attribute_limit: 0, 1, the
@@ -7797,15 +7820,129 @@ static void TestVertexOverlaps(mrhiShaderId shader, const mrhiLimits* limits)
     Expect("vertex_state:many_attributes_overlapping", MakeVertexStatePipeline(shader, &s), true);
 }
 
+// vertex_shader_input_location_limit: a vec4<f32> input and a float32
+// attribute at location 0, 1 or the limit's last, which the inputs
+// container's entries read, and at the limit, the inputs_past
+// container's entry: the library refuses that container when it is
+// made, its input past the device's limit. The CTS's location
+// 2^31 - 1 is none GLSL compiles, and is counted.
+static void TestVertexInputLocationLimit(mrhiShaderId inputs, const mrhiLimits* limits)
+{
+    CHECK(limits->vertexAttributes == 16, "the vertexAttributes limit the entries' locations take");
+    char name[128];
+    static const char* const entries[] = {"vf4", "vl1", "vl15"};
+    static const uint32_t locations[] = {0, 1, 15};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        VertexState s = {0};
+        SetVertexBuffer(&s, 0, 512);
+        PushAttribute(&s, (mrhiVertexAttribute){0, locations[i], mrhi_vertexFloat32, 0});
+        snprintf(name, sizeof(name), "vertex_state:vertex_shader_input_location_limit location %u",
+                 locations[i]);
+        Expect(name, MakeInputPipeline(inputs, entries[i], &s), true);
+    }
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_inputs_pastContainer;
+    shaderDef.byteCount = sizeof(s_inputs_pastContainer);
+    mrhiShaderId past = {0};
+    mrhiResult status = mrhiCreateShader(s_device, &shaderDef, &past);
+    ExpectPastLimit("vertex_state:vertex_shader_input_location_limit location 16", status, false);
+    if (status == mrhi_success)
+    {
+        CHECK(mrhiDestroyShader(s_device, past) == mrhi_success,
+              "the inputs_past shader destroyed");
+    }
+    ++s_inexpressible;
+}
+
+// vertex_shader_input_location_in_vertex_state: a vec4<f32> input at
+// location 0, 1, 4, 5 or the limit's last, with 0, 1 or all but one of
+// the other locations' float32 attributes in the first, second or last
+// buffer: refused as a mismatch of the shader's inputs until the input's
+// own attribute joins them, at the start or the end.
+static void TestVertexInputInState(mrhiShaderId inputs, const mrhiLimits* limits)
+{
+    char name[192];
+    uint32_t most = limits->vertexAttributes;
+    const uint32_t extras[] = {0, 1, most - 1};
+    static const uint32_t locations[] = {0, 1, 4, 5, 15};
+    static const char* const entries[] = {"vf4", "vl1", "vl4", "vl5", "vl15"};
+    for (uint32_t c = 0; c < 3 * 3 * 2 * 5; ++c)
+    {
+        uint32_t index = VertexBufferIndex(limits, c / 30);
+        uint32_t extra = extras[c / 10 % 3];
+        bool atStart = c / 5 % 2 == 1;
+        uint32_t location = locations[c % 5];
+        VertexState s = {0};
+        SetVertexBuffer(&s, index, 256);
+        AddTestAttributes(&s, index, nullptr, atStart, extra, 1u << location);
+        snprintf(name, sizeof(name),
+                 "vertex_state:vertex_shader_input_location_in_vertex_state buffer %u, %u extra, "
+                 "%s, location %u, without its attribute",
+                 index, extra, atStart ? "at start" : "at end", location);
+        ExpectMismatch(name, MakeInputPipeline(inputs, entries[c % 5], &s), false);
+        const mrhiVertexAttribute test = {index, location, mrhi_vertexFloat32, 0};
+        AddTestAttributes(&s, index, &test, atStart, 0, 0);
+        snprintf(name, sizeof(name),
+                 "vertex_state:vertex_shader_input_location_in_vertex_state buffer %u, %u extra, "
+                 "%s, location %u, with its attribute",
+                 index, extra, atStart ? "at start" : "at end", location);
+        Expect(name, MakeInputPipeline(inputs, entries[c % 5], &s), true);
+    }
+}
+
+// vertex_shader_type_matches_attribute_format: an input of u32, i32 or
+// f32, a scalar or a vector of 2 to 4, at location 0, against an
+// attribute of each vertex format: taken only where the format's
+// scalar class is the input's, and refused as a mismatch of the shader's
+// inputs otherwise. The packed snorm format's cases are counted.
+static void TestVertexInputTypes(mrhiShaderId inputs)
+{
+    char name[160];
+    static const char* const bases[] = {"u32", "i32", "f32"};
+    static const char* const prefixes[] = {"vu", "vi", "vf"};
+    for (size_t f = 0; f < VERTEX_FORMATS; ++f)
+    {
+        const char* format = s_vertexFormats[f].name;
+        uint32_t required = strncmp(format, "uint", 4) == 0   ? 0
+                            : strncmp(format, "sint", 4) == 0 ? 1
+                                                              : 2;
+        for (uint32_t c = 0; c < 3 * 4; ++c)
+        {
+            if (f + 1 == VERTEX_FORMATS)
+            {
+                ++s_inexpressible;
+                continue;
+            }
+            uint32_t base = c / 4;
+            uint32_t count = c % 4 + 1;
+            VertexState s = {0};
+            SetVertexBuffer(&s, 0, 0);
+            PushAttribute(&s, (mrhiVertexAttribute){0, 0, (mrhiVertexFormat)(f + 1), 0});
+            char entry[8];
+            snprintf(entry, sizeof(entry), "%s%u", prefixes[base], count);
+            char type[16];
+            if (count == 1)
+            {
+                snprintf(type, sizeof(type), "%s", bases[base]);
+            }
+            else
+            {
+                snprintf(type, sizeof(type), "vec%u<%s>", count, bases[base]);
+            }
+            snprintf(name, sizeof(name),
+                     "vertex_state:vertex_shader_type_matches_attribute_format %s, %s, %s", format,
+                     bases[base], type);
+            ExpectMismatch(name, MakeInputPipeline(inputs, entry, &s), base == required);
+        }
+    }
+}
+
 // api,validation,render_pipeline,vertex_state: its tests whose vertex
-// shader has no inputs, on the suite's noop container. The CTS's limits
-// are the device's; the adapter's are above them, so a case past one is
-// mrhi_errorCapacity. vertex_shader_input_location_limit,
-// vertex_shader_input_location_in_vertex_state and
-// vertex_shader_type_matches_attribute_format need vertex entries with
-// inputs, which no committed container has, so their cases are not
-// counted: CheckVertex already refuses a vertex input without an
-// attribute of its scalar class.
+// shader has no inputs on the suite's noop container, and those of
+// vertex inputs on the inputs container. The CTS's limits are the
+// device's; the adapter's are above them, so a case past one is
+// mrhi_errorCapacity.
 static void TestVertexState(void)
 {
     mrhiLimits limits = {0};
@@ -7823,20 +7960,14 @@ static void TestVertexState(void)
     TestVertexContainedInStride(shader, &limits);
     TestVertexOverlaps(shader, &limits);
     CHECK(mrhiDestroyShader(s_device, shader) == mrhi_success, "the noop shader destroyed");
-}
-
-// Reports a case whose outcome differs from the CTS's where the CTS's
-// validation error is one the shader's reflection decides, which the
-// library refuses as mrhi_errorFormat: a shader may come from content.
-static void ExpectMismatch(const char* test, mrhiResult result, bool succeeds)
-{
-    bool ok = result == (succeeds ? mrhi_success : mrhi_errorFormat);
-    if (!ok)
-    {
-        printf("FAIL: %s: %d, the CTS expects %s\n", test, (int)result,
-               succeeds ? "success" : "a validation error of the shader's outputs");
-        ++s_failures;
-    }
+    shaderDef.bytes = s_inputsContainer;
+    shaderDef.byteCount = sizeof(s_inputsContainer);
+    mrhiShaderId inputs = {0};
+    CHECK(mrhiCreateShader(s_device, &shaderDef, &inputs) == mrhi_success, "the inputs shader");
+    TestVertexInputLocationLimit(inputs, &limits);
+    TestVertexInputInState(inputs, &limits);
+    TestVertexInputTypes(inputs);
+    CHECK(mrhiDestroyShader(s_device, inputs) == mrhi_success, "the inputs shader destroyed");
 }
 
 // The library's color formats the CTS may render to, in the library's
@@ -9063,20 +9194,20 @@ int main(void)
     TestFragDepth();
     CHECK(s_differs == 2160 && s_inexpressible == 9447, "the depth_stencil_state cases set aside");
     TestVertexState();
-    CHECK(s_differs == 2160 && s_inexpressible == 9951, "the vertex_state cases set aside");
+    CHECK(s_differs == 2160 && s_inexpressible == 9964, "the vertex_state cases set aside");
     TestFragmentState();
-    CHECK(s_differs == 2160 && s_inexpressible == 9959, "the fragment_state cases set aside");
+    CHECK(s_differs == 2160 && s_inexpressible == 9972, "the fragment_state cases set aside");
     TestMultisampleTargets();
-    CHECK(s_differs == 2170 && s_inexpressible == 9959,
+    CHECK(s_differs == 2170 && s_inexpressible == 9972,
           "the multisample_state target cases set aside");
     TestRenderPipelineMisc();
-    CHECK(s_differs == 2170 && s_inexpressible == 9967, "the render pipeline misc cases set aside");
+    CHECK(s_differs == 2170 && s_inexpressible == 9980, "the render pipeline misc cases set aside");
     TestShaderModules();
-    CHECK(s_differs == 2170 && s_inexpressible == 9971, "the shader_module cases set aside");
+    CHECK(s_differs == 2170 && s_inexpressible == 9984, "the shader_module cases set aside");
     Close(s_device);
     TestFloat32Blendable();
     TestRg11b10Renderable();
-    CHECK(s_differs == 2170 && s_inexpressible == 9972,
+    CHECK(s_differs == 2170 && s_inexpressible == 9985,
           "the rg11b10ufloat_renderable cases set aside");
     TestBindGroupsPlusVertexBuffers();
     return s_failures == 0 ? 0 : 1;
