@@ -5,6 +5,32 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.34.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.33.0...v0.34.0) (2026-12-04)
+
+### Changed
+
+- In a web build without the test driver, `mrhiGetDiagnosticText` gives
+  the code's name, such as `"mrhi_diagnosticNullArgument"`, instead of
+  its English sentence; look the name up in `base.h`. The sentences took
+  about 17 KB of the 128 KiB wasm budget, which the library had nearly
+  reached. Codes, results and every other build are unchanged, and
+  programs should compare codes, never texts.
+  ([#591](https://github.com/Rawframe-Project/maul-rhi/pull/591))
+
+### Fixed
+
+- A render pipeline whose depth format has no stencil, such as
+  `depth32float`, takes stencil read and write masks other than the
+  default (`stencilReadMask`, `stencilWriteMask`), which then mean
+  nothing, as WebGPU does. `mrhiCreateGraphicsPipeline` refused them
+  with `mrhi_errorInvalid`; masks without a depth or stencil format are
+  still refused.
+  ([#596](https://github.com/Rawframe-Project/maul-rhi/pull/596))
+- `tools/check_nodiscard.py` names places with forward slashes on every
+  host. On Windows it wrote backslashes, so its self-test failed there
+  although the check found the right problems.
+  ([#584](https://github.com/Rawframe-Project/maul-rhi/pull/584))
+
 ## [0.33.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.32.0...v0.33.0) (2026-12-04)
 
 ### Added
