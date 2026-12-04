@@ -27,6 +27,7 @@ typedef struct MetalShader
     uint32_t entryCount;
     uint32_t bindingCount;
     uint8_t root;
+    mrhiMetalHeaps heaps;
     id<MTLLibrary>* libraries;
     uint8_t* sizes;
     uint8_t* indices;
@@ -140,6 +141,7 @@ mrhiResult mrhiMetalCreateShader(const mrhiMetalPipelines* pipelines, const mrhi
         .entryCount = container->entryCount,
         .bindingCount = container->bindingCount,
         .root = mrhiContainerMetalRoot(container),
+        .heaps = mrhiContainerMetalHeaps(container),
         .libraries = (id<MTLLibrary>*)(void*)(block + librariesAt),
         .sizes = block + sizesAt,
         .indices = block + indicesAt,
@@ -269,6 +271,7 @@ static mrhiMetalPipeline* NewPipeline(const mrhiMetalPipelines* pipelines,
         .compute = compute,
         .rootBytes = reflection->rootBlockBytes,
         .root = shader->root,
+        .heaps = shader->heaps,
         .sizes = {MRHI_METAL_NONE, MRHI_METAL_NONE},
         .bindingCount = shader->bindingCount,
         .bindings = bindings,
@@ -359,7 +362,8 @@ static bool VertexBuffersCollide(const MetalShader* shader, const mrhiReflection
     for (uint32_t n = 0; n < vertexBuffers; ++n)
     {
         uint32_t index = MRHI_METAL_VERTEX_BUFFER_TOP - n;
-        bool taken = index == shader->root || index == shader->sizes[vertexEntry];
+        bool taken = index == shader->root || index == shader->sizes[vertexEntry] ||
+                     index == shader->heaps.resources || index == shader->heaps.samplers;
         for (uint32_t i = 0; i < shader->bindingCount && !taken; ++i)
         {
             mrhiBindingKind kind = reflection->bindings[i].kind;

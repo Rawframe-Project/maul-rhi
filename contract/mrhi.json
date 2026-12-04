@@ -2260,7 +2260,7 @@
                 },
                 "metal": {
                   "class": "restricted",
-                  "note": "MTLGPUFamilyMetal3: descriptors in a plain buffer (not granted yet)"
+                  "note": "MTLGPUFamilyMetal3 with argument buffers at tier 2 and residency sets (macOS 15, iOS 18): descriptors in a plain buffer"
                 },
                 "web_gpu": {
                   "class": "absent_rejected",
@@ -2283,7 +2283,7 @@
                 },
                 "metal": {
                   "class": "restricted",
-                  "note": "MTLGPUFamilyMetal3: descriptors in a plain buffer (not granted yet)"
+                  "note": "MTLGPUFamilyMetal3 with argument buffers at tier 2 and residency sets (macOS 15, iOS 18): descriptors in a plain buffer"
                 },
                 "web_gpu": {
                   "class": "absent_rejected",
@@ -3084,7 +3084,7 @@
                 },
                 "metal": {
                   "class": "restricted",
-                  "note": "MTLGPUFamilyMetal3 (not granted yet)"
+                  "note": "MTLGPUFamilyMetal3 with argument buffers at tier 2: 65536"
                 },
                 "web_gpu": {
                   "class": "absent_rejected",
@@ -3108,7 +3108,7 @@
                 },
                 "metal": {
                   "class": "restricted",
-                  "note": "MTLGPUFamilyMetal3 (not granted yet)"
+                  "note": "MTLGPUFamilyMetal3 with argument buffers at tier 2: 256"
                 },
                 "web_gpu": {
                   "class": "absent_rejected",
@@ -23526,5 +23526,5 @@
       ]
     }
   ],
-  "contract_version": 48
+  "contract_version": 49
 }

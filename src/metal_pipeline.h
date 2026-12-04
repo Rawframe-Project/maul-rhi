@@ -29,8 +29,8 @@ typedef struct mrhiMetalBinding
 
 // A pipeline: its state (a compute or render pipeline state), and for
 // frames the workgroup size, the render state set at encoding, the root
-// block's bytes and buffer index, each stage's buffer sizes index, and
-// its bindings.
+// block's bytes and buffer index, the heaps' buffer indices, each stage's
+// buffer sizes index, and its bindings.
 typedef struct mrhiMetalPipeline
 {
     size_t bytes;
@@ -41,6 +41,7 @@ typedef struct mrhiMetalPipeline
     mrhiMetalRaster raster;
     uint32_t rootBytes;
     uint8_t root;
+    mrhiMetalHeaps heaps;
     // The vertex and fragment entries' buffer sizes, or the compute
     // entry's first.
     uint8_t sizes[2];

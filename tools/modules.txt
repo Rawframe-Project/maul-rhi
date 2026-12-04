@@ -69,7 +69,8 @@ metal_shared: driver invariant metal_names metal_resource
 metal_surface: allocator driver invariant metal_names
 metal_frame: invariant metal_encode metal_guard metal_lanes metal_pipeline metal_resource metal_shared metal_state metal_surface
 metal_lanes: driver invariant
-metal_encode: capabilities_core invariant metal_copy metal_guard metal_names metal_resource metal_state
+metal_encode: capabilities_core invariant metal_bind metal_copy metal_guard metal_names metal_resource metal_state
+metal_bind: invariant metal_names metal_resource metal_state
 metal_copy: capabilities_core invariant metal_resource metal_state
 metal_guard: invariant metal_state
 metal_state: driver metal_pipeline

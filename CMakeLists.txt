@@ -199,8 +199,8 @@ endif()
 if(MAUL_RHI_METAL_DRIVER)
     enable_language(OBJC)
     target_sources(maul-rhi PRIVATE src/driver_metal.m src/metal_device.m src/metal_names.m
-                                   src/metal_copy.m src/metal_encode.m src/metal_frame.m
-                                   src/metal_guard.m
+                                   src/metal_bind.m src/metal_copy.m src/metal_encode.m
+                                   src/metal_frame.m src/metal_guard.m
                                    src/metal_graphics.m src/metal_lanes.m src/metal_pipeline.m
                                    src/metal_resource.m src/metal_shared.m src/metal_surface.m)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_METAL_DRIVER)

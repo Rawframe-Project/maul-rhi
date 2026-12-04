@@ -387,6 +387,7 @@ static void Record(mrhiMetalFrames* frames, mrhiMetalSlot* slot, const mrhiDrive
         .clamped = slot->clamped,
         .guard = frames->guard,
         .workgroupsPerDimension = frames->workgroupsPerDimension,
+        .heapResourcesAt = frames->heapResourcesAt,
         .commands = commands,
         .noDepth = frames->noDepth,
         .low = UINT64_MAX,
