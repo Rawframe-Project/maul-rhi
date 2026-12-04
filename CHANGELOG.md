@@ -5,6 +5,17 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.36.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.35.0...v0.36.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **shader:** the shader container format is version 4. Containers of version 3 are refused with `mrhi_errorVersion`; every cook must cook its containers again with this release's tools.
+
+### Added
+
+* **shader:** carry MSL for heap entries in container version 4 ([#606](https://github.com/Rawframe-Project/maul-rhi/issues/606)) ([32cdffc](https://github.com/Rawframe-Project/maul-rhi/commit/32cdffc320d06432506574a37f4c6ad68898599a)), closes [#5](https://github.com/Rawframe-Project/maul-rhi/issues/5)
+
 ## [0.35.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.34.0...v0.35.0) (2026-12-04)
 
 ### Added
