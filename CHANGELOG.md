@@ -7,16 +7,29 @@ may change the API, the ABI and every data format.
 
 ## [0.34.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.33.0...v0.34.0) (2026-12-04)
 
+### Changed
 
-### Added
-
-* **diagnostics:** return code names for texts in web builds ([#591](https://github.com/Rawframe-Project/maul-rhi/issues/591)) ([9b8e98c](https://github.com/Rawframe-Project/maul-rhi/commit/9b8e98c0e152bca074c02de0cb96bc5516b62ee2)), closes [#566](https://github.com/Rawframe-Project/maul-rhi/issues/566)
-
+- In a web build without the test driver, `mrhiGetDiagnosticText` gives
+  the code's name, such as `"mrhi_diagnosticNullArgument"`, instead of
+  its English sentence; look the name up in `base.h`. The sentences took
+  about 17 KB of the 128 KiB wasm budget, which the library had nearly
+  reached. Codes, results and every other build are unchanged, and
+  programs should compare codes, never texts.
+  ([#591](https://github.com/Rawframe-Project/maul-rhi/pull/591))
 
 ### Fixed
 
-* **pipeline:** take stencil masks with a depth format without stencil ([#596](https://github.com/Rawframe-Project/maul-rhi/issues/596)) ([ba8a98e](https://github.com/Rawframe-Project/maul-rhi/commit/ba8a98e9ef7117f4185d88919c417c2d2a812931)), closes [#595](https://github.com/Rawframe-Project/maul-rhi/issues/595)
-* **tools:** name places with forward slashes in check_nodiscard ([#584](https://github.com/Rawframe-Project/maul-rhi/issues/584)) ([a93ff73](https://github.com/Rawframe-Project/maul-rhi/commit/a93ff738473bf4a521285c42f44997881909bee5)), closes [#583](https://github.com/Rawframe-Project/maul-rhi/issues/583)
+- A render pipeline whose depth format has no stencil, such as
+  `depth32float`, takes stencil read and write masks other than the
+  default (`stencilReadMask`, `stencilWriteMask`), which then mean
+  nothing, as WebGPU does. `mrhiCreateGraphicsPipeline` refused them
+  with `mrhi_errorInvalid`; masks without a depth or stencil format are
+  still refused.
+  ([#596](https://github.com/Rawframe-Project/maul-rhi/pull/596))
+- `tools/check_nodiscard.py` names places with forward slashes on every
+  host. On Windows it wrote backslashes, so its self-test failed there
+  although the check found the right problems.
+  ([#584](https://github.com/Rawframe-Project/maul-rhi/pull/584))
 
 ## [0.33.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.32.0...v0.33.0) (2026-12-04)
 
