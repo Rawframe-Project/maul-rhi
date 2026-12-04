@@ -543,6 +543,8 @@ def main():
                 change=lambda r: r["entries"][2].update(builtins=["subgroup_size"]))
         refused("a read_write storage texture of rgba8_unorm",
                 change=lambda r: r["bindings"][4].update(access="read_write"))
+        refused("a read_only storage texture of bgra8_unorm",
+                change=lambda r: r["bindings"][4].update(access="read_only", format="bgra8_unorm"))
         refused("an unknown builtin",
                 change=lambda r: r["entries"][1].update(builtins=["position"]))
         refused("five components",

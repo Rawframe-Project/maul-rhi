@@ -347,13 +347,22 @@ MRHI_NODISCARD static bool AreEntryLocationsUnique(const mrhiContainer* containe
                                            entry.variableCount, false);
 }
 
-// Whether WebGPU reads and writes a storage texture of a format through
-// one binding: only the 32-bit single-channel formats, without its
-// texture-formats-tier2 feature.
-MRHI_NODISCARD static bool IsReadWriteFormat(mrhiFormat format)
+// Whether WebGPU allows a storage texture's access to its format. It
+// reads and writes through one binding only the 32-bit single-channel
+// formats, without its texture-formats-tier2 feature, and never reads
+// bgra8unorm, which its bgra8unorm-storage feature only writes.
+MRHI_NODISCARD static bool IsAccessAllowed(mrhiStorageAccess access, mrhiFormat format)
 {
-    return format == mrhi_formatR32Float || format == mrhi_formatR32Uint ||
-           format == mrhi_formatR32Sint;
+    switch (access)
+    {
+    case mrhi_storageReadWrite:
+        return format == mrhi_formatR32Float || format == mrhi_formatR32Uint ||
+               format == mrhi_formatR32Sint;
+    case mrhi_storageReadOnly:
+        return format != mrhi_formatBgra8Unorm;
+    default:
+        return true;
+    }
 }
 
 // Whether a binding's details suit its kind.
@@ -371,12 +380,11 @@ MRHI_NODISCARD static bool AreDetailsValid(const mrhiShaderBinding* binding)
     bool sampleOk =
         sampled ? binding->sampleType >= mrhi_sampleFloat && binding->sampleType <= mrhi_sampleUint
                 : binding->sampleType == mrhi_sampleNone;
-    bool accessOk =
-        storage
-            ? binding->access >= mrhi_storageReadOnly && binding->access <= mrhi_storageReadWrite &&
-                  mrhiIsFormatKnown(binding->format) &&
-                  (binding->access != mrhi_storageReadWrite || IsReadWriteFormat(binding->format))
-            : binding->access == mrhi_storageNone && binding->format == 0;
+    bool accessOk = storage ? binding->access >= mrhi_storageReadOnly &&
+                                  binding->access <= mrhi_storageReadWrite &&
+                                  mrhiIsFormatKnown(binding->format) &&
+                                  IsAccessAllowed(binding->access, binding->format)
+                            : binding->access == mrhi_storageNone && binding->format == 0;
     bool texture = sampled || storage;
     bool dimension = !texture  ? binding->viewDimension == 0
                      : storage ? binding->viewDimension == mrhi_texture2d ||

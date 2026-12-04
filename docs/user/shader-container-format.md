@@ -109,7 +109,7 @@ An entry that reads a multiview pass's view index has the `mrhi_builtinViewIndex
 | 15 | u8 | zero |
 | 16 | u64 | a buffer's minimum size in bytes, else 0 |
 
-WebGPU's rules apply: a storage texture is 2D, a 2D array or 3D, and one read and written is `r32_float`, `r32_uint` or `r32_sint`; a multisampled texture is 2D and not filterable; the vertex stage uses no writable storage buffer and no written storage texture.
+WebGPU's rules apply: a storage texture is 2D, a 2D array or 3D, and one read and written is `r32_float`, `r32_uint` or `r32_sint`, and one of `bgra8_unorm` is only written; a multisampled texture is 2D and not filterable; the vertex stage uses no writable storage buffer and no written storage texture.
 
 ## Interface records
 

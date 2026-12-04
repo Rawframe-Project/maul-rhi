@@ -694,6 +694,13 @@ static void TestBindings(void)
     CHECK(Built() == mrhi_errorFormat, "rg32float read and written");
     Record(BINDINGS, 5, 24)[11] = mrhi_storageReadOnly;
     CHECK(Built() == mrhi_success, "rg32float read only");
+    // WebGPU writes bgra8unorm through a storage texture, never reads it.
+    Put16(Record(BINDINGS, 5, 24) + 12, mrhi_formatBgra8Unorm);
+    CHECK(Built() == mrhi_errorFormat, "bgra8unorm read only");
+    Record(BINDINGS, 5, 24)[11] = mrhi_storageReadWrite;
+    CHECK(Built() == mrhi_errorFormat, "bgra8unorm read and written");
+    Record(BINDINGS, 5, 24)[11] = mrhi_storageWriteOnly;
+    CHECK(Built() == mrhi_success, "bgra8unorm write only");
     CHECK(BindingWith(4, 14, 1) == mrhi_errorFormat, "a filterable multisampled cube");
     Reset();
     uint8_t* sampled = Record(BINDINGS, 4, 24);
@@ -1131,12 +1138,14 @@ static void TestFeatures(void)
     Close(device);
 }
 
-// A shader with the default storage texture in a format, on a device of
-// the test adapter: its creation's result.
-static mrhiResult StorageOf(mrhiFormat format)
+// A shader with the default storage texture in a format and access, on
+// a device of the test adapter: its creation's result.
+static mrhiResult StorageAccessOf(mrhiFormat format, mrhiStorageAccess access)
 {
     Reset();
-    Put16(Record(BINDINGS, 5, 24) + 12, (uint16_t)format);
+    uint8_t* storage = Record(BINDINGS, 5, 24);
+    storage[11] = (uint8_t)access;
+    Put16(storage + 12, (uint16_t)format);
     Assemble();
     mrhiDevice* device = Open(2, true);
     mrhiShaderDef def = Def();
@@ -1145,6 +1154,13 @@ static mrhiResult StorageOf(mrhiFormat format)
     CHECK(mrhiDevice_GetMisuse(device) == 0, "no misuse");
     Close(device);
     return status;
+}
+
+// A shader with the default write-only storage texture in a format: its
+// creation's result.
+static mrhiResult StorageOf(mrhiFormat format)
+{
+    return StorageAccessOf(format, mrhi_storageWriteOnly);
 }
 
 // A storage texture's format is one the device stores, as WebGPU's
@@ -1171,6 +1187,12 @@ static void TestStorageFormats(void)
     s_adapter.limitedCaps = unstored;
     s_adapter.limitedCaps.storage = true;
     CHECK(StorageOf(mrhi_formatBgra8Unorm) == mrhi_success, "bgra8unorm where the adapter does");
+    // WebGPU only writes it, even where the adapter stores it.
+    s_adapter.limitedFormat = mrhi_formatBgra8Unorm;
+    s_adapter.limitedCaps = unstored;
+    s_adapter.limitedCaps.storage = true;
+    CHECK(StorageAccessOf(mrhi_formatBgra8Unorm, mrhi_storageReadOnly) == mrhi_errorFormat,
+          "bgra8unorm read where the adapter stores it");
 }
 
 // The SPIR-V instructions after the header, a word each.
