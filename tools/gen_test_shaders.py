@@ -9,9 +9,11 @@
 # no WGSL or MSL, test/shaders/{f16,subgroups,int64}.*, one optional
 # shader feature each (int64 without WGSL, which has no 64-bit integers),
 # test/shaders/instanced.*, a color per instance, test/shaders/dual.*, two
-# blend sources, test/shaders/linear.*, two compute entries reading WGSL's
-# flattened indices, test/shaders/constants.*, a constant of each type,
-# and each sample's samples/shaders/NAME.*. glslangValidator
+# blend sources, test/shaders/outputs.*, the fragment outputs the CTS's
+# alpha-to-coverage cases write, test/shaders/linear.*, two compute
+# entries reading WGSL's flattened indices, test/shaders/constants.*, a
+# constant of each type, and each sample's samples/shaders/NAME.*.
+# glslangValidator
 # compiles each stage under its entry name, spirv-link joins them into
 # one module, spirv-val checks it for Vulkan 1.3, tools/mrhi_msl.py
 # crosses each entry of a container with WGSL to MSL through
@@ -77,6 +79,8 @@ CONTAINERS = (
     ("test/shaders", "int64", (("comp", "cs"),), False),
     ("test/shaders", "instanced", (("vert", "vs"), ("frag", "fs")), True),
     ("test/shaders", "dual", (("vert", "vs"), ("frag", "fs")), True),
+    ("test/shaders", "outputs", (("vert", "vs"), ("second.frag", "f1"), ("masked.frag", "fm"),
+                                 ("uint.frag", "fu"), ("sint.frag", "fi")), True),
     ("samples/shaders", "triangle", (("vert", "vs"), ("frag", "fs")), True),
     ("samples/shaders", "textured", (("vert", "vs"), ("frag", "fs")), True),
     ("samples/shaders", "compute_plan", (("comp", "plan"),), True),

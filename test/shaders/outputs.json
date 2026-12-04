@@ -1,0 +1,16 @@
+{
+  "root_block_bytes": 0,
+  "entries": [
+    {"name": "vs", "stage": "vertex"},
+    {"name": "f1", "stage": "fragment",
+     "outputs": [{"location": 1, "type": "float32", "components": 4}]},
+    {"name": "fm", "stage": "fragment", "builtins": ["sample_mask_out"],
+     "outputs": [{"location": 0, "type": "float32", "components": 4}]},
+    {"name": "fu", "stage": "fragment",
+     "outputs": [{"location": 0, "type": "uint32", "components": 4}]},
+    {"name": "fi", "stage": "fragment",
+     "outputs": [{"location": 0, "type": "sint32", "components": 4}]}
+  ],
+  "bindings": [],
+  "constants": []
+}

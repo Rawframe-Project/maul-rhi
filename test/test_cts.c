@@ -48,9 +48,11 @@
 #include "shaders/instanced_container.h"
 #include "shaders/linear_container.h"
 #include "shaders/noop_container.h"
+#include "shaders/outputs_container.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static mrhiDevice* s_device;
 
@@ -7914,18 +7916,18 @@ static bool IsSecondSource(mrhiBlendFactor factor)
     return factor >= mrhi_blendSrc1;
 }
 
-// A pipeline of the CTS's getDescriptor for fragment_state: the noop
-// container's entries, or the dual container's, whose fragment entry
-// has a second source, with the def's targets and depth state: the
-// refusal, or success, destroying it.
-static mrhiResult MakeFragmentPipeline(mrhiShaderId shader, const mrhiGraphicsPipelineDef* state)
+// A pipeline of the container's vertex entry "vs" and the fragment entry
+// of the name, with the def's state: the refusal, or success, destroying
+// it.
+static mrhiResult MakeEntryPipeline(mrhiShaderId shader, const char* fragment,
+                                    const mrhiGraphicsPipelineDef* state)
 {
     mrhiGraphicsPipelineDef def = *state;
     def.shader = shader;
     def.vertexEntry = "vs";
     def.vertexEntryLength = 2;
-    def.fragmentEntry = "fs";
-    def.fragmentEntryLength = 2;
+    def.fragmentEntry = fragment;
+    def.fragmentEntryLength = (uint32_t)strlen(fragment);
     mrhiGraphicsPipelineId pipeline = {0};
     mrhiRequestId request;
     mrhiResult status = mrhiCreateGraphicsPipeline(s_device, &def, &pipeline, &request);
@@ -7936,6 +7938,15 @@ static mrhiResult MakeFragmentPipeline(mrhiShaderId shader, const mrhiGraphicsPi
               "a fragment pipeline destroyed");
     }
     return status;
+}
+
+// A pipeline of the CTS's getDescriptor for fragment_state: the noop
+// container's entries, or the dual container's, whose fragment entry
+// has a second source, with the def's targets and depth state: the
+// refusal, or success, destroying it.
+static mrhiResult MakeFragmentPipeline(mrhiShaderId shader, const mrhiGraphicsPipelineDef* state)
+{
+    return MakeEntryPipeline(shader, "fs", state);
 }
 
 // A def of one color target of the format, written whole.
@@ -8375,8 +8386,77 @@ static void TestAlphaToCoverageTargets(mrhiShaderId shader)
     }
 }
 
-// The multisample_state cases on the noop container's vec4<f32> output
-// that need the fragment_state port's formats.
+// multisample_state's alpha-to-coverage cases on the outputs container's
+// entries, at 4 samples:
+// - first_target_required with its target at location 1 and none at 0
+//   ("f1"), which alpha-to-coverage refuses;
+// - sample_mask with the mask written ("fm"), which it refuses too, the
+//   library as a mismatch of the shader's outputs;
+// - first_format_blendable_and_has_alpha on r32uint and r32sint, whose
+//   vec4<u32> and vec4<i32> outputs ("fu", "fi") the CTS's descriptor
+//   writes, and which neither blend nor have alpha. Neither
+//   multisamples on the CTS's device either, which WebGPU leaves to the
+//   textures a pass is given, so without alpha-to-coverage the library
+//   refuses them where the CTS does not, and those cases differ.
+static void TestAlphaToCoverageOutputs(mrhiShaderId shader)
+{
+    char name[192];
+    for (uint32_t a = 0; a < 2; ++a)
+    {
+        for (uint32_t alpha = 0; alpha < 2; ++alpha)
+        {
+            mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
+            def.colorTargets[1].format = RGBA8;
+            def.colorTargetCount = 2;
+            def.sampleCount = 4;
+            def.alphaToCoverage = alpha == 1;
+            snprintf(name, sizeof(name),
+                     "multisample_state:alpha_to_coverage,first_target_required %s, %s, 1",
+                     s_bools[a], s_bools[alpha]);
+            Expect(name, MakeEntryPipeline(shader, "f1", &def), alpha == 0);
+            def = OneTarget(RGBA8);
+            def.sampleCount = 4;
+            def.alphaToCoverage = alpha == 1;
+            snprintf(name, sizeof(name),
+                     "multisample_state:alpha_to_coverage,sample_mask %s, %s, true", s_bools[a],
+                     s_bools[alpha]);
+            ExpectMismatch(name, MakeEntryPipeline(shader, "fm", &def), alpha == 0);
+            const struct
+            {
+                const char* format;
+                mrhiFormat value;
+                const char* entry;
+            } integers[] = {
+                {"r32uint", mrhi_formatR32Uint, "fu"},
+                {"r32sint", mrhi_formatR32Sint, "fi"},
+            };
+            for (size_t f = 0; f < sizeof(integers) / sizeof(integers[0]); ++f)
+            {
+                def = OneTarget(integers[f].value);
+                def.sampleCount = 4;
+                def.alphaToCoverage = alpha == 1;
+                snprintf(name, sizeof(name),
+                         "multisample_state:alpha_to_coverage,first_format_blendable_and_has_alpha "
+                         "%s, %s, %s",
+                         s_bools[a], s_bools[alpha], integers[f].format);
+                mrhiResult status = MakeEntryPipeline(shader, integers[f].entry, &def);
+                if (alpha == 0)
+                {
+                    ExpectUngranted(name, status, false);
+                    ++s_differs;
+                }
+                else
+                {
+                    Expect(name, status, false);
+                }
+            }
+        }
+    }
+}
+
+// The multisample_state cases that need the fragment_state port's
+// formats: those on the noop container's vec4<f32> output, and those on
+// the outputs container's other outputs.
 static void TestMultisampleTargets(void)
 {
     mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
@@ -8386,6 +8466,11 @@ static void TestMultisampleTargets(void)
     CHECK(mrhiCreateShader(s_device, &shaderDef, &shader) == mrhi_success, "the noop shader");
     TestAlphaToCoverageTargets(shader);
     CHECK(mrhiDestroyShader(s_device, shader) == mrhi_success, "the noop shader destroyed");
+    shaderDef.bytes = s_outputsContainer;
+    shaderDef.byteCount = sizeof(s_outputsContainer);
+    CHECK(mrhiCreateShader(s_device, &shaderDef, &shader) == mrhi_success, "the outputs shader");
+    TestAlphaToCoverageOutputs(shader);
+    CHECK(mrhiDestroyShader(s_device, shader) == mrhi_success, "the outputs shader destroyed");
 }
 
 // A pipeline of the noop container's vertex entry alone, with the def's
@@ -8750,16 +8835,16 @@ int main(void)
     TestFragmentState();
     CHECK(s_differs == 2160 && s_inexpressible == 9951, "the fragment_state cases set aside");
     TestMultisampleTargets();
-    CHECK(s_differs == 2166 && s_inexpressible == 9951,
-          "the multisample_state vec4<f32> cases set aside");
+    CHECK(s_differs == 2170 && s_inexpressible == 9951,
+          "the multisample_state target cases set aside");
     TestRenderPipelineMisc();
-    CHECK(s_differs == 2166 && s_inexpressible == 9959, "the render pipeline misc cases set aside");
+    CHECK(s_differs == 2170 && s_inexpressible == 9959, "the render pipeline misc cases set aside");
     TestShaderModules();
-    CHECK(s_differs == 2166 && s_inexpressible == 9963, "the shader_module cases set aside");
+    CHECK(s_differs == 2170 && s_inexpressible == 9963, "the shader_module cases set aside");
     Close(s_device);
     TestFloat32Blendable();
     TestRg11b10Renderable();
-    CHECK(s_differs == 2166 && s_inexpressible == 9964,
+    CHECK(s_differs == 2170 && s_inexpressible == 9964,
           "the rg11b10ufloat_renderable cases set aside");
     TestBindGroupsPlusVertexBuffers();
     return s_failures == 0 ? 0 : 1;
