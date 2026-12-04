@@ -28,7 +28,7 @@ may change the API, the ABI and every data format.
     `CLOCK_MONOTONIC`, `mach_absolute_time`), and `refreshNs`, the
     display's refresh period, or 0 where the refresh varies.
   - **The bound.** Every request is answered within a second of its
-    frame finishing.
+    frame finishing, or of its target time when that is later.
   - **The budget.** `presentTimings` (16 by default) bounds the times
     requested and not yet taken.
   - **Vulkan** grants it where the adapter offers
