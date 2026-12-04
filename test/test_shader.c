@@ -121,10 +121,10 @@ static void TestHeader(void)
     s_container[0] = 'm';
     CHECK(Parse() == mrhi_errorFormat, "another magic");
     Assemble();
-    Put32(s_container + 4, 2);
+    Put32(s_container + 4, 3);
     CHECK(Parse() == mrhi_errorVersion, "the earlier version");
     Assemble();
-    Put32(s_container + 4, 4);
+    Put32(s_container + 4, 5);
     CHECK(Parse() == mrhi_errorVersion, "a later version");
     Assemble();
     Put32(s_container + 4, 0);
@@ -853,14 +853,56 @@ static void TestMetalCode(void)
     s_container[OffsetOf(METAL_MAP + 1) + 3] = 'B';
     Seal();
     CHECK(Parse() == mrhi_errorFormat, "a metallib shorter than its magic");
-    SetHeapUses(2, mrhi_heapUseStorageBuffers);
+}
+
+// Resets, gives the compute entry heap uses, and adds every Metal section
+// with the heaps' buffers.
+static mrhiResult HeapMapWith(mrhiShaderHeapUses uses, uint8_t resources, uint8_t samplers)
+{
+    SetHeapUses(2, uses);
     AddMetal(true, true);
-    CHECK(Built() == mrhi_errorFormat, "Metal code beside a heap");
+    s_sections[METAL_MAP].bytes[1] = resources;
+    s_sections[METAL_MAP].bytes[2] = samplers;
+    return Built();
+}
+
+static void TestMetalHeaps(void)
+{
+    mrhiShaderHeapUses buffers = mrhi_heapUseStorageBuffers;
+    mrhiShaderHeapUses both = mrhi_heapUseSampledTextures | mrhi_heapUseSamplers;
+    CHECK(HeapMapWith(buffers, 4, 255) == mrhi_success, "the resource heap after the bindings");
+    mrhiContainer container;
+    CHECK(mrhiParseContainer(s_container, s_size, &container) == mrhi_success &&
+              mrhiContainerMetalHeaps(&container).resources == 4 &&
+              mrhiContainerMetalHeaps(&container).samplers == MRHI_METAL_NONE,
+          "the heaps' buffers read back");
+    CHECK(HeapMapWith(buffers, 255, 255) == mrhi_errorFormat, "a heap read without its buffer");
+    CHECK(HeapMapWith(buffers, 4, 5) == mrhi_errorFormat, "a buffer for a heap no entry reads");
+    CHECK(HeapMapWith(mrhi_heapUseSamplers, 255, 4) == mrhi_success, "the sampler heap alone");
+    CHECK(HeapMapWith(mrhi_heapUseSamplers, 4, 255) == mrhi_errorFormat,
+          "the sampler heap's reads with the resource heap's buffer");
+    CHECK(HeapMapWith(both, 4, 5) == mrhi_success, "both heaps");
+    CHECK(HeapMapWith(both, 5, 4) == mrhi_success, "both heaps, the samplers' first");
+    CHECK(HeapMapWith(both, 4, 4) == mrhi_errorFormat, "both heaps at one buffer");
+    CHECK(HeapMapWith(buffers, 30, 255) == mrhi_success, "a heap at buffer 30");
+    CHECK(HeapMapWith(buffers, 31, 255) == mrhi_errorFormat, "a heap past the buffers");
+    CHECK(HeapMapWith(buffers, 0, 255) == mrhi_errorFormat, "a heap on the root block");
+    CHECK(HeapMapWith(buffers, 3, 255) == mrhi_errorFormat, "a heap on a binding's buffer");
+    CHECK(HeapMapWith(both, 4, 2) == mrhi_errorFormat, "the sampler heap on a binding's buffer");
+    SetHeapUses(2, buffers);
+    AddMetal(true, true);
+    s_sections[METAL_MAP].bytes[1] = 4;
+    s_sections[METAL_MAP].bytes[MAP_ENTRY(2) + 8] = 4;
+    CHECK(Built() == mrhi_errorFormat, "buffer sizes on a heap's buffer");
+    s_sections[METAL_MAP].bytes[MAP_ENTRY(2) + 8] = 5;
+    CHECK(Built() == mrhi_success, "buffer sizes after the heap");
 }
 
 static void TestMetalMap(void)
 {
-    for (size_t at = 1; at < 8; ++at)
+    CHECK(MapWith(1, 4) == mrhi_errorFormat && MapWith(2, 4) == mrhi_errorFormat,
+          "a heap's buffer without heaps");
+    for (size_t at = 3; at < 8; ++at)
     {
         CHECK(MapWith(at, 1) == mrhi_errorFormat, "a map zero that is not zero");
     }
@@ -1790,6 +1832,7 @@ int main(int argc, char** argv)
     TestConstantsAndCode();
     TestMetalCode();
     TestMetalMap();
+    TestMetalHeaps();
     TestMetalSources();
     TestRecordLimit();
     TestEveryFlip();

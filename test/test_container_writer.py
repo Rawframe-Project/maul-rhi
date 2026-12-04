@@ -5,7 +5,8 @@
 # tools/mrhi_container.py against the library: a container it writes
 # is read by test_shader with the same digest and reflection, as are one
 # whose entries use heaps and so has no WGSL, and ones with Metal code,
-# and D3D12 code, whose maps follow the writer's rules; code that
+# beside heaps too, and D3D12 code, whose maps follow the writer's rules;
+# code that
 # disagrees with its reflection is refused; the writer's bounds are the
 # ones include/maul-rhi/shader.h publishes; and every minimal fuzz seed
 # of tools/container_seed.py is read too.
@@ -100,6 +101,8 @@ MSL = {
           "               constant uint* spvBufferSizeConstants [[buffer(25)]]) {}\n",
 }
 METAL_INDICES = bytes([1, 0, 0, 2, 1, 1])
+# The map's head without heaps: the root block at buffer 0, no heaps.
+NO_HEAPS = bytes([0, 255, 255]) + bytes(5)
 
 
 # Each entry's DXIL resources, as (class, register, space), at the
@@ -574,7 +577,7 @@ def main():
             records = (struct.pack("<IIB7x", 0, sizes[0], 255) +
                        struct.pack("<IIB7x", sizes[0], sizes[1], 255) +
                        struct.pack("<IIB7x", sizes[0] + sizes[1], sizes[2], 25))
-            check(section(data, 11) == bytes(8) + records + METAL_INDICES,
+            check(section(data, 11) == NO_HEAPS + records + METAL_INDICES,
                   "the map: the root block, each entry's MSL and sizes, each binding")
             check(section(data, 12) == "".join(MSL[n] for n in ("vs", "fs", "cs")).encode(),
                   "the MSL, in the entries' order")
@@ -585,8 +588,43 @@ def main():
         data = read_back(metal_options(folder, metallib=library), "a metallib alone")
         if data is not None:
             check(section(data, 12) is None and section(data, 11) ==
-                  bytes(8) + struct.pack("<IIB7x", 0, 0, 255) * 3 + METAL_INDICES,
+                  NO_HEAPS + struct.pack("<IIB7x", 0, 0, 255) * 3 + METAL_INDICES,
                   "a map without MSL ranges or sizes")
+        # Heaps with MSL: the resource heap's buffer after the root
+        # block's and the two bindings', the sampler heap's after it.
+        heap_msl = dict(
+            MSL,
+            fs=MSL["fs"].replace("sampler shadow [[sampler(1)]])",
+                                 "sampler shadow [[sampler(1)]],\n"
+                                 "                   device void* resources [[buffer(3)]],\n"
+                                 "                   device void* samplers [[buffer(4)]])"),
+            cs=MSL["cs"].replace("device uint* counts [[buffer(2)]],",
+                                 "device uint* counts [[buffer(2)]],\n"
+                                 "               device void* resources [[buffer(3)]],"))
+        status, errors, output = write(folder, heap_code, None, heaped,
+                                       metal_options(folder, msl=heap_msl))
+        check(status == 0, f"MSL beside heaps is written: {errors}")
+        if status == 0:
+            with open(output, "rb") as f:
+                data = f.read()
+            check(section(data, 11)[:8] == bytes([0, 3, 4]) + bytes(5),
+                  "the map: the heaps' buffers after the bindings'")
+            library_reads(folder, data,
+                          ["3", str(len(REFLECTION["bindings"])), "16", str(1 | 4 | 8 | 16)],
+                          "the library reads MSL beside heaps")
+        sampled = copy.deepcopy(heaped)
+        sampled["entries"][2].pop("heap_uses")
+        sampled["entries"][1]["heap_uses"] = ["samplers"]
+        lone_msl = dict(MSL, fs=MSL["fs"].replace(
+            "sampler shadow [[sampler(1)]])",
+            "sampler shadow [[sampler(1)]], device void* samplers [[buffer(3)]])"))
+        status, errors, output = write(folder, spirv(SPIRV_ENTRIES, SPIRV_BINDINGS + [(4, 1)]),
+                                       None, sampled, metal_options(folder, msl=lone_msl))
+        check(status == 0, f"MSL beside the sampler heap alone is written: {errors}")
+        if status == 0:
+            with open(output, "rb") as f:
+                check(section(f.read(), 11)[:8] == bytes([0, 255, 3]) + bytes(5),
+                      "the map: no resource heap, the sampler heap's buffer after the bindings'")
         rootless = copy.deepcopy(REFLECTION)
         rootless["root_block_bytes"] = 0
         lean = dict(MSL, vs=MSL["vs"].replace("constant Root& root [[buffer(0)]],", ""))
@@ -595,7 +633,7 @@ def main():
         check(status == 0, f"MSL without a root block is written: {errors}")
         if status == 0:
             with open(output, "rb") as f:
-                check(section(f.read(), 11)[:8] == b"\xff" + bytes(7), "no root block's index")
+                check(section(f.read(), 11)[:8] == b"\xff" + NO_HEAPS[1:], "no root block's index")
 
         def metal_refused(what, msl=MSL, metallib=None, reflection=REFLECTION, wgsl=WGSL,
                           module=code):
@@ -626,7 +664,14 @@ def main():
         metal_refused("MSL that is not UTF-8", msl=dict(MSL, vs=b"vertex \xc0 vs() {}"))
         metal_refused("MSL with NUL", msl=dict(MSL, vs=MSL["vs"] + "\0"))
         metal_refused("a metallib without its magic", msl=None, metallib=b"MTLX" + bytes(4))
-        metal_refused("Metal code beside a heap", wgsl=None, reflection=heaped, module=heap_code)
+        metal_refused("a heap's buffer without heaps",
+                      msl=dict(MSL, cs=MSL["cs"].replace("buffer(2)", "buffer(3)")))
+        past = heap_msl["cs"].replace("resources [[buffer(3)]]", "resources [[buffer(5)]]")
+        metal_refused("a buffer past the heaps'", msl=dict(heap_msl, cs=past), wgsl=None,
+                      reflection=heaped, module=heap_code)
+        metal_refused("buffer sizes on a heap's buffer",
+                      msl=dict(heap_msl, cs=heap_msl["cs"].replace("buffer(25)", "buffer(4)")),
+                      wgsl=None, reflection=heaped, module=heap_code)
         metal_refused("more samplers than Metal's",
                       reflection=dict(REFLECTION, bindings=REFLECTION["bindings"] + [
                           {"table": 3, "slot": i, "kind": "sampler", "stages": ["fragment"],

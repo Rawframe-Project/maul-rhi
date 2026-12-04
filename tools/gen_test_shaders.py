@@ -6,7 +6,7 @@
 # the way a program's cook would, offline: test/shaders/conformance.*
 # (vert, frag, comp, placed.vert, root.frag, add.comp, wgsl, json),
 # test/shaders/bindless.{comp,json}, whose entry reads heaps and so has
-# no WGSL or MSL, test/shaders/{f16,subgroups,int64}.*, one optional
+# no WGSL, test/shaders/{f16,subgroups,int64}.*, one optional
 # shader feature each (int64 without WGSL, which has no 64-bit
 # integers), test/shaders/instanced.*, a color per instance,
 # test/shaders/dual.*, two blend sources, test/shaders/outputs.* and
@@ -17,8 +17,8 @@
 # indices, test/shaders/constants.*, a constant of each type, and each
 # sample's samples/shaders/NAME.*. glslangValidator compiles each stage
 # under its entry name, spirv-link joins them into one module, spirv-val
-# checks it for Vulkan 1.3, tools/mrhi_msl.py crosses each entry of a
-# container with WGSL to MSL through spirv-cross, tools/mrhi_dxil.py
+# checks it for Vulkan 1.3, tools/mrhi_msl.py crosses each entry to MSL
+# through spirv-cross, tools/mrhi_dxil.py
 # compiles every entry to DXIL through spirv-cross and dxc, and
 # tools/mrhi_container.py writes the container, which lands beside its
 # sources in NAME_container.h as bytes. CI runs none of these tools; the
@@ -54,14 +54,13 @@ PINNED = shader_tools.PINNED
 # The stamp's tool lines.
 PINS = (PINNED["glslang"], PINNED["SPIRV-Tools"], PINNED["spirv-cross"], *shader_stamp.DXC)
 # The scripts every container is made by, and the contract's values the
-# writer reads; mrhi_msl.py too for those with MSL.
+# writer reads.
 SCRIPTS = ("tools/gen_test_shaders.py", "tools/shader_stamp.py", "tools/shader_tools.py",
-           "tools/mrhi_container.py",
-           "tools/mrhi_dxil.py", shader_stamp.CONTRACT_VALUES)
+           "tools/mrhi_container.py", "tools/mrhi_dxil.py", "tools/mrhi_msl.py",
+           shader_stamp.CONTRACT_VALUES)
 # Each container: its directory, its name, its stages' sources and
 # entries, and whether it has WGSL (a container reading heaps or the
-# view index has none); a container reading no heap has MSL, and every
-# container has DXIL.
+# view index has none); every container has MSL and DXIL.
 CONTAINERS = (
     ("test/shaders", "conformance", (("vert", "vs"), ("frag", "fs"), ("comp", "cs"),
                                      ("placed.vert", "vp"), ("root.frag", "fr"),
@@ -138,9 +137,7 @@ def units(root):
         inputs.append(f"{folder}/{name}.json")
         if wgsl:
             inputs.append(f"{folder}/{name}.wgsl")
-        with open(os.path.join(root, folder, f"{name}.json"), encoding="utf-8") as file:
-            heaps = any(e.get("heap_uses") for e in json.load(file)["entries"])
-        inputs += list(SCRIPTS) + ([] if heaps else ["tools/mrhi_msl.py"])
+        inputs += list(SCRIPTS)
         found.append((f"{folder}/{name}_container.h", inputs))
     return found
 
@@ -186,13 +183,9 @@ def build(work, shaders, name, stages, wgsl):
     reflection = os.path.join(shaders, f"{name}.json")
     dxil = os.path.join(work, "dxil")
     run(sys.executable, os.path.join(ROOT, "tools", "mrhi_dxil.py"), linked, reflection, dxil)
-    code = ["--dxil", dxil]
-    with open(reflection, encoding="utf-8") as file:
-        heaps = any(e.get("heap_uses") for e in json.load(file)["entries"])
-    if not heaps:
-        msl = os.path.join(work, "msl")
-        run(sys.executable, os.path.join(ROOT, "tools", "mrhi_msl.py"), linked, reflection, msl)
-        code += ["--msl", msl]
+    msl = os.path.join(work, "msl")
+    run(sys.executable, os.path.join(ROOT, "tools", "mrhi_msl.py"), linked, reflection, msl)
+    code = ["--dxil", dxil, "--msl", msl]
     run(sys.executable, os.path.join(ROOT, "tools", "mrhi_container.py"), *code, linked,
         os.path.join(shaders, f"{name}.wgsl") if wgsl else "-",
         reflection, container)
