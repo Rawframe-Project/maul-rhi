@@ -1913,7 +1913,7 @@
                 },
                 "metal": {
                   "class": "restricted",
-                  "note": "the timestamp counter set, sampled at stage boundaries: a render encoder's start of vertex and end of fragment work, a compute or blit encoder's start and end; not granted until a Mac run proves it (#579)"
+                  "note": "the timestamp counter set, sampled at stage boundaries: a render encoder's start of vertex and end of fragment work, a compute or blit encoder's start and end"
                 },
                 "web_gpu": {
                   "class": "restricted",
@@ -23526,5 +23526,5 @@
       ]
     }
   ],
-  "contract_version": 47
+  "contract_version": 48
 }
