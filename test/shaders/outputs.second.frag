@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// The outputs container's fragment entry "f1": black at location 1,
-// with nothing at location 0.
+// The outputs container's fragment entry "f1": black at location 1, with
+// nothing at location 0.
 
 #version 450
 

@@ -7,20 +7,21 @@
 # (vert, frag, comp, placed.vert, root.frag, add.comp, wgsl, json),
 # test/shaders/bindless.{comp,json}, whose entry reads heaps and so has
 # no WGSL or MSL, test/shaders/{f16,subgroups,int64}.*, one optional
-# shader feature each (int64 without WGSL, which has no 64-bit integers),
-# test/shaders/instanced.*, a color per instance, test/shaders/dual.*, two
-# blend sources, test/shaders/outputs.*, the fragment outputs the CTS's
-# alpha-to-coverage cases write, test/shaders/linear.*, two compute
-# entries reading WGSL's flattened indices, test/shaders/constants.*, a
-# constant of each type, and each sample's samples/shaders/NAME.*.
-# glslangValidator
-# compiles each stage under its entry name, spirv-link joins them into
-# one module, spirv-val checks it for Vulkan 1.3, tools/mrhi_msl.py
-# crosses each entry of a container with WGSL to MSL through
-# spirv-cross, tools/mrhi_dxil.py compiles every entry to DXIL through
-# spirv-cross and dxc, and tools/mrhi_container.py writes the
-# container, which lands beside its sources in NAME_container.h as
-# bytes. CI runs none of these tools; the
+# shader feature each (int64 without WGSL, which has no 64-bit
+# integers), test/shaders/instanced.*, a color per instance,
+# test/shaders/dual.*, two blend sources, test/shaders/outputs.* and
+# blends.*, the fragment outputs the CTS's alpha-to-coverage,
+# fragment_state and frag_depth cases write, test/shaders/inputs.* and
+# inputs_past.*, the vertex inputs of its vertex_state cases,
+# test/shaders/linear.*, two compute entries reading WGSL's flattened
+# indices, test/shaders/constants.*, a constant of each type, and each
+# sample's samples/shaders/NAME.*. glslangValidator compiles each stage
+# under its entry name, spirv-link joins them into one module, spirv-val
+# checks it for Vulkan 1.3, tools/mrhi_msl.py crosses each entry of a
+# container with WGSL to MSL through spirv-cross, tools/mrhi_dxil.py
+# compiles every entry to DXIL through spirv-cross and dxc, and
+# tools/mrhi_container.py writes the container, which lands beside its
+# sources in NAME_container.h as bytes. CI runs none of these tools; the
 # headers are committed, and this script is run again whenever a source
 # changes.
 #
@@ -80,7 +81,24 @@ CONTAINERS = (
     ("test/shaders", "instanced", (("vert", "vs"), ("frag", "fs")), True),
     ("test/shaders", "dual", (("vert", "vs"), ("frag", "fs")), True),
     ("test/shaders", "outputs", (("vert", "vs"), ("second.frag", "f1"), ("masked.frag", "fm"),
-                                 ("uint.frag", "fu"), ("sint.frag", "fi")), True),
+                                 ("uint.frag", "fu"), ("sint.frag", "fi"), ("none.frag", "on"),
+                                 ("float1.frag", "of1"), ("float2.frag", "of2"),
+                                 ("float3.frag", "of3"), ("uint1.frag", "ou1"),
+                                 ("uint2.frag", "ou2"), ("uint3.frag", "ou3"),
+                                 ("sint1.frag", "oi1"), ("sint2.frag", "oi2"),
+                                 ("sint3.frag", "oi3"), ("depth.frag", "fd")), True),
+    ("test/shaders", "blends", (("vert", "vs"), ("d1.frag", "d1"), ("d2.frag", "d2"),
+                                ("d3.frag", "d3")), True),
+    ("test/shaders", "inputs", (("float1.vert", "vf1"), ("float2.vert", "vf2"),
+                                ("float3.vert", "vf3"), ("float4.vert", "vf4"),
+                                ("uint1.vert", "vu1"), ("uint2.vert", "vu2"),
+                                ("uint3.vert", "vu3"), ("uint4.vert", "vu4"),
+                                ("sint1.vert", "vi1"), ("sint2.vert", "vi2"),
+                                ("sint3.vert", "vi3"), ("sint4.vert", "vi4"),
+                                ("location1.vert", "vl1"), ("location4.vert", "vl4"),
+                                ("location5.vert", "vl5"), ("location15.vert", "vl15"),
+                                ("frag", "fs")), True),
+    ("test/shaders", "inputs_past", (("vert", "vl16"), ("frag", "fs")), True),
     ("samples/shaders", "triangle", (("vert", "vs"), ("frag", "fs")), True),
     ("samples/shaders", "textured", (("vert", "vs"), ("frag", "fs")), True),
     ("samples/shaders", "compute_plan", (("comp", "plan"),), True),

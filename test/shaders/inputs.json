@@ -1,0 +1,24 @@
+{
+  "root_block_bytes": 0,
+  "entries": [
+    {"name": "vf1", "stage": "vertex", "inputs": [{"location": 0, "type": "float32", "components": 1}]},
+    {"name": "vf2", "stage": "vertex", "inputs": [{"location": 0, "type": "float32", "components": 2}]},
+    {"name": "vf3", "stage": "vertex", "inputs": [{"location": 0, "type": "float32", "components": 3}]},
+    {"name": "vf4", "stage": "vertex", "inputs": [{"location": 0, "type": "float32", "components": 4}]},
+    {"name": "vu1", "stage": "vertex", "inputs": [{"location": 0, "type": "uint32", "components": 1}]},
+    {"name": "vu2", "stage": "vertex", "inputs": [{"location": 0, "type": "uint32", "components": 2}]},
+    {"name": "vu3", "stage": "vertex", "inputs": [{"location": 0, "type": "uint32", "components": 3}]},
+    {"name": "vu4", "stage": "vertex", "inputs": [{"location": 0, "type": "uint32", "components": 4}]},
+    {"name": "vi1", "stage": "vertex", "inputs": [{"location": 0, "type": "sint32", "components": 1}]},
+    {"name": "vi2", "stage": "vertex", "inputs": [{"location": 0, "type": "sint32", "components": 2}]},
+    {"name": "vi3", "stage": "vertex", "inputs": [{"location": 0, "type": "sint32", "components": 3}]},
+    {"name": "vi4", "stage": "vertex", "inputs": [{"location": 0, "type": "sint32", "components": 4}]},
+    {"name": "vl1", "stage": "vertex", "inputs": [{"location": 1, "type": "float32", "components": 4}]},
+    {"name": "vl4", "stage": "vertex", "inputs": [{"location": 4, "type": "float32", "components": 4}]},
+    {"name": "vl5", "stage": "vertex", "inputs": [{"location": 5, "type": "float32", "components": 4}]},
+    {"name": "vl15", "stage": "vertex", "inputs": [{"location": 15, "type": "float32", "components": 4}]},
+    {"name": "fs", "stage": "fragment", "outputs": [{"location": 0, "type": "float32", "components": 4}]}
+  ],
+  "bindings": [],
+  "constants": []
+}
