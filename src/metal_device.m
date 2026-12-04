@@ -44,6 +44,12 @@ typedef struct MetalDevice
     Retiree* retirees;
     uint32_t retireeCount;
     uint32_t retireeLimit;
+    // The CPU and GPU timestamps sampled as the device opened, and the
+    // nanoseconds per GPU tick worked out from them at the first ask (0
+    // until then).
+    MTLTimestamp cpuAt;
+    MTLTimestamp gpuAt;
+    double period;
 } MetalDevice;
 
 static void Retire(MetalDevice* device, uint64_t handle, bool pipeline)
@@ -200,7 +206,6 @@ static void ReleaseImage(void* self, uint64_t swapchain, uint64_t image)
     mrhiMetalReleaseImage(image);
 }
 
-// Timestamps are not granted yet, so the core never asks.
 static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
 {
     const MetalDevice* device = self;
@@ -220,10 +225,22 @@ MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t va
     return mrhiMetalSharedReady(texture, value);
 }
 
+// The CPU's nanoseconds over the GPU's ticks since the device opened,
+// from sampleTimestamps, kept from the first ask. Apple's GPUs count
+// nanoseconds of the CPU's clock, which makes it 1; a span too short to
+// tell is taken as that.
 static double TimestampPeriod(void* self)
 {
-    (void)self;
-    return 0.0;
+    MetalDevice* device = self;
+    if (device->period == 0.0)
+    {
+        MTLTimestamp cpu = 0;
+        MTLTimestamp gpu = 0;
+        [device->device sampleTimestamps:&cpu gpuTimestamp:&gpu];
+        bool told = gpu > device->gpuAt && cpu > device->cpuAt;
+        device->period = told ? (double)(cpu - device->cpuAt) / (double)(gpu - device->gpuAt) : 1.0;
+    }
+    return device->period;
 }
 
 // Metal keeps its own cache of compiled functions: the driver's is
@@ -485,6 +502,10 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
     }
     Lay(made, &room, &def->budgets);
     made->frames.counted = def->features.multiDrawIndirectCount;
+    if (def->features.timestampQuery)
+    {
+        [made->device sampleTimestamps:&made->cpuAt gpuTimestamp:&made->gpuAt];
+    }
     made->frames.workgroupsPerDimension = def->limits.workgroupsPerDimension;
     if (!mrhiMetalOpenLanes(&made->frames.lanes, made->device, made->queue, made->queue.label) ||
         mrhiMetalOpenFrames(&made->frames) != mrhi_success)

@@ -78,6 +78,21 @@ typedef struct mrhiMetalEncoder
     MTLIndexType indexType;
     NSString* labels[MRHI_METAL_LABELS];
     uint32_t labelCount;
+    // The pass's timestamps: its set's counter sample buffer (nil for
+    // none) and the samples it writes at its start and end
+    // (MTLCounterDontSample for none); the encoders of its own it opens,
+    // and how many it has opened; whether an encoder that did work has
+    // written the start; and whether the open encoder carries the start
+    // or the end sample, and has done work.
+    id<MTLCounterSampleBuffer> stamps;
+    NSUInteger stampBegin;
+    NSUInteger stampEnd;
+    uint32_t starts;
+    uint32_t started;
+    bool begun;
+    bool carriesBegin;
+    bool carriesEnd;
+    bool worked;
     // The readback bytes the frame writes, from low to high.
     uint64_t low;
     uint64_t high;

@@ -7,8 +7,8 @@
 // openings are answered at the next poll. Limits are WebGPU's floor,
 // raised where every Metal device of the family goes further. Features
 // are what the device reports among those the driver runs: timestamps,
-// present timing, multiview, counted multi-draws, pipeline statistics
-// and heaps are not granted yet. Every entry point that touches
+// present timing, pipeline statistics and heaps are not granted yet. Every
+// entry point that touches
 // Objective-C objects drains its own autorelease pool, since the calling
 // thread may have none. A surface is a CAMetalLayer the driver retains,
 // which every adapter presents to.
@@ -20,6 +20,7 @@
 #include "invariant.h"
 #include "metal_device.h"
 #include "metal_frame.h"
+#include "metal_resource.h"
 #include "metal_shared.h"
 #include "metal_surface.h"
 
@@ -171,6 +172,21 @@ static bool HasBc(id<MTLDevice> device)
     return false;
 }
 
+// Whether the driver grants timestamps where a device has them: not
+// until the conformance and Metal suites have run with them on a Mac
+// that has them, since CI's paravirtual device has none.
+#define MRHI_METAL_TIMESTAMPS false
+
+// Timestamps at pass boundaries: the timestamp counter set, sampled at
+// the stage boundaries a pass's encoders begin and end at. Apple's GPUs
+// sample there and nowhere else; the paravirtual device of hosted macOS
+// runners has no counter set.
+static bool HasTimestamps(id<MTLDevice> device)
+{
+    return mrhiMetalTimestampCounters(device) != nil &&
+           [device supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary];
+}
+
 static mrhiFeatures FeaturesOf(id<MTLDevice> device)
 {
     // SIMD-group functions and 64-bit integers: Apple's GPUs from Apple7
@@ -201,6 +217,7 @@ static mrhiFeatures FeaturesOf(id<MTLDevice> device)
         .multiDrawIndirectCount = true,
         .multiview = ViewsOf(device) > 1,
         .sharedTextures = MRHI_METAL_SHARES,
+        .timestampQuery = MRHI_METAL_TIMESTAMPS && HasTimestamps(device),
     };
 }
 

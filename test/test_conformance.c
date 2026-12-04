@@ -378,8 +378,9 @@ static bool IsNear(const uint8_t* pixel, const uint8_t* expected);
 // Objects of every kind: many buffers over more than one block, one
 // larger than half a block, textures and views of each shape and
 // aspect, a
-// comparing anisotropic sampler, query sets (timestamps where granted);
-// some destroyed, the rest left for the device's end.
+// comparing anisotropic sampler, query sets (timestamps where granted,
+// and refused as unsupported where not); some destroyed, the rest left
+// for the device's end.
 static void CheckObjects(mrhiDevice* device, bool timestamps)
 {
     mrhiBufferId buffers[80];
@@ -429,6 +430,16 @@ static void CheckObjects(mrhiDevice* device, bool timestamps)
     if (timestamps)
     {
         (void)MakeQuerySet(device, mrhi_queryTimestamp, 8);
+    }
+    else
+    {
+        mrhiQuerySetDef refused = mrhiDefaultQuerySetDef();
+        refused.kind = mrhi_queryTimestamp;
+        refused.count = 8;
+        mrhiQuerySetId none = {0};
+        CHECK(mrhiCreateQuerySet(device, &refused, &none) == mrhi_errorUnsupported &&
+                  none.index1 == 0,
+              "a timestamp set refused without timestampQuery");
     }
     CHECK(mrhiDestroyView(device, depthView) == mrhi_success, "a view destroyed");
     CHECK(mrhiDestroyTexture(device, depth) == mrhi_success, "a texture destroyed");
@@ -4410,6 +4421,20 @@ static void CheckOpened(mrhiDevice* device, const mrhiFeatures* asked)
           "a timestamp period with timestamps");
 }
 
+// On an adapter without timestampQuery, a device asking for it is
+// refused as unsupported.
+static void CheckTimestampsRefused(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    def.features.timestampQuery = true;
+    mrhiDevice* refused = nullptr;
+    mrhiRequestId opening;
+    CHECK(mrhiCreateDevice(instance, &def, &refused, &opening) == mrhi_errorUnsupported &&
+              refused == nullptr,
+          "timestamps refused where the adapter has none");
+}
+
 // A device of the adapter that shares textures.
 static mrhiDevice* SharingDevice(mrhiInstance* instance, mrhiAdapterId adapter)
 {
@@ -4748,6 +4773,10 @@ static size_t CheckDriver(mrhiInstance* instance, mrhiDriverKind driver)
         mrhiFeatures all;
         CHECK(mrhiAdapter_GetFeatures(instance, ids[i], &all) == mrhi_success, "features");
         RUN("capabilities.required", CheckRequired(&all));
+        if (!all.timestampQuery)
+        {
+            RUN("api.devices", CheckTimestampsRefused(instance, ids[i]));
+        }
         s_full = true;
         CheckDevice(instance, ids[i], &all);
         s_full = false;

@@ -1901,7 +1901,7 @@
             {
               "name": "timestamp_query",
               "type": "bool",
-              "doc": "Timestamps at pass boundaries.",
+              "doc": "Timestamps at pass boundaries, and nowhere else: no query is written at a draw or a dispatch.",
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
@@ -1913,7 +1913,7 @@
                 },
                 "metal": {
                   "class": "restricted",
-                  "note": "the timestamp counter set, sampled at stage or encoder boundaries (not granted yet)"
+                  "note": "the timestamp counter set, sampled at stage boundaries: a render encoder's start of vertex and end of fragment work, a compute or blit encoder's start and end; not granted until a Mac run proves it (#579)"
                 },
                 "web_gpu": {
                   "class": "restricted",
@@ -7219,8 +7219,8 @@
             },
             "metal": {
               "class": "emulated",
-              "note": "sampleTimestamps pairs, CPU against GPU time",
-              "cost": "two timestamp samples when the device opens"
+              "note": "the CPU's nanoseconds over the GPU's ticks between a sampleTimestamps pair taken as the device opens and one at the first ask",
+              "cost": "a timestamp pair when the device opens and one at the first ask"
             },
             "web_gpu": {
               "class": "direct",
@@ -10194,7 +10194,7 @@
             {
               "name": "query_timestamp",
               "value": 1,
-              "doc": "The GPU's time at a pass's start or end, in ticks of the device's timestamp period. Needs the timestamp_query feature.",
+              "doc": "The GPU's time at a pass's start or end, in ticks of the device's timestamp period. Needs the timestamp_query feature. A pass is timed only at its start and end, never at a draw or a dispatch inside it.",
               "mapping": {
                 "vulkan": {
                   "class": "direct",
@@ -10206,7 +10206,7 @@
                 },
                 "metal": {
                   "class": "direct",
-                  "note": "a counter sample buffer of the timestamp counter set"
+                  "note": "a counter sample buffer of the timestamp counter set, sampled at the start of the pass's first encoder and the end of its last"
                 },
                 "web_gpu": {
                   "class": "direct",
@@ -21256,8 +21256,8 @@
             },
             "metal": {
               "class": "emulated",
-              "note": "a blit copy from the visibility buffer, or resolveCounters for timestamps",
-              "cost": "a blit copy per resolve"
+              "note": "a blit copy from the visibility buffer; for timestamps, resolveCounters for the queries the frame wrote and zeros for the rest, once the command buffers that wrote them have completed",
+              "cost": "a blit copy per resolve; a timestamp resolve waits on the GPU for an event the CPU signals as each command buffer that wrote timestamps completes"
             },
             "web_gpu": {
               "class": "direct",
@@ -23526,5 +23526,5 @@
       ]
     }
   ],
-  "contract_version": 45
+  "contract_version": 46
 }
