@@ -9,7 +9,9 @@
 // some runs of a windowed swapchain, answer nothing until the bound and
 // then unknown; and a read of a time still to come, or one that goes
 // back in time, count or refresh, as a variable refresh gives, is never
-// kept, so no time is answered out of order.
+// kept, so no time is answered out of order. A read DXGI calls disjoint
+// clears the swapchain's history; one that fails otherwise, or whose
+// present was not shown at the refresh it reports, is not kept.
 
 #include "d3d12_swapchain.h"
 #include "d3d12_timing.h"
@@ -17,16 +19,17 @@
 
 #include <string.h>
 
-// The statistics the next read gives, and the swapchain's last present
-// count.
+// The statistics the next read gives, with its result, and the
+// swapchain's last present count.
 static DXGI_FRAME_STATISTICS s_stats;
+static HRESULT s_result;
 static UINT s_lastCount;
 
 static HRESULT STDMETHODCALLTYPE Statistics(IDXGISwapChain3* self, DXGI_FRAME_STATISTICS* stats)
 {
     (void)self;
     *stats = s_stats;
-    return S_OK;
+    return s_result;
 }
 
 static HRESULT STDMETHODCALLTYPE LastCount(IDXGISwapChain3* self, UINT* count)
@@ -79,6 +82,7 @@ static void Make(Fixture* fixture)
     fixture->period = frequency.QuadPart / 240;
     fixture->base = now.QuadPart - frequency.QuadPart;
     s_stats = (DXGI_FRAME_STATISTICS){0};
+    s_result = S_OK;
 }
 
 // The nanoseconds of a QueryPerformanceCounter time.
@@ -228,10 +232,95 @@ static void TestOutOfOrder(void)
     }
 }
 
+// A disjoint read clears the history: a present between the last one
+// kept and the next one read a refresh on is unknown, not skipped, and
+// a read whose refresh starts over, as after the display's mode
+// changes, is kept.
+static void TestDisjoint(void)
+{
+    static Fixture fixture;
+    Make(&fixture);
+    mrhiDriverPresentTime times[16];
+    Present(&fixture, 1, 1);
+    Report(&fixture, 1, 101, 10 * fixture.period);
+    CHECK(Answer(&fixture, 1, times) == 1 && times[0].time.outcome == mrhi_presentShown,
+          "the first present shown");
+    Present(&fixture, 2, 2);
+    Present(&fixture, 3, 3);
+    Report(&fixture, 3, 102, 11 * fixture.period);
+    s_result = DXGI_ERROR_FRAME_STATISTICS_DISJOINT;
+    CHECK(Answer(&fixture, 3, times) == 0, "nothing answered from a disjoint read");
+    s_result = S_OK;
+    Report(&fixture, 3, 5, 12 * fixture.period);
+    size_t moved = Answer(&fixture, 3, times);
+    bool unknown = false;
+    bool shown = false;
+    for (size_t i = 0; i < moved; ++i)
+    {
+        unknown = unknown || (times[i].tag == 2 && times[i].time.outcome == mrhi_presentUnknown);
+        shown =
+            shown || (times[i].tag == 3 && times[i].time.outcome == mrhi_presentShown &&
+                      times[i].time.shownNs == Ns(&fixture, fixture.base + 12 * fixture.period));
+    }
+    CHECK(moved == 2 && unknown && shown,
+          "after a disjoint read, a refresh starting over kept and the present before unknown");
+}
+
+// A read that fails otherwise is not kept and leaves the history as it
+// was: a present between the last one kept and the next read a refresh
+// on is still skipped.
+static void TestFailed(void)
+{
+    static Fixture fixture;
+    Make(&fixture);
+    mrhiDriverPresentTime times[16];
+    Present(&fixture, 1, 1);
+    Report(&fixture, 1, 101, 10 * fixture.period);
+    CHECK(Answer(&fixture, 1, times) == 1 && times[0].time.outcome == mrhi_presentShown,
+          "the first present shown");
+    Present(&fixture, 2, 2);
+    Report(&fixture, 2, 102, 11 * fixture.period);
+    s_result = DXGI_ERROR_INVALID_CALL;
+    CHECK(Answer(&fixture, 2, times) == 0, "a failed read not kept");
+    s_result = S_OK;
+    Present(&fixture, 3, 3);
+    Report(&fixture, 3, 102, 11 * fixture.period);
+    size_t moved = Answer(&fixture, 3, times);
+    bool skipped = false;
+    bool shown = false;
+    for (size_t i = 0; i < moved; ++i)
+    {
+        skipped = skipped || (times[i].tag == 2 && times[i].time.outcome == mrhi_presentSkipped);
+        shown = shown || (times[i].tag == 3 && times[i].time.outcome == mrhi_presentShown);
+    }
+    CHECK(moved == 2 && skipped && shown, "the history kept across a failed read");
+}
+
+// A read whose present was shown at another refresh than the one it
+// reports, as when DXGI's statistics lag the display, is not kept; the
+// next read that agrees is.
+static void TestUnsynced(void)
+{
+    static Fixture fixture;
+    Make(&fixture);
+    mrhiDriverPresentTime times[16];
+    Present(&fixture, 1, 1);
+    Report(&fixture, 1, 101, 10 * fixture.period);
+    s_stats.SyncRefreshCount = 102;
+    CHECK(Answer(&fixture, 1, times) == 0, "a read whose refreshes differ not kept");
+    Report(&fixture, 1, 102, 11 * fixture.period);
+    CHECK(Answer(&fixture, 1, times) == 1 && times[0].time.outcome == mrhi_presentShown &&
+              times[0].time.shownNs == Ns(&fixture, fixture.base + 11 * fixture.period),
+          "the next read that agrees kept");
+}
+
 int main(void)
 {
     TestOrdered();
     TestNothingReported();
     TestOutOfOrder();
+    TestDisjoint();
+    TestFailed();
+    TestUnsynced();
     return s_failures == 0 ? 0 : 1;
 }
