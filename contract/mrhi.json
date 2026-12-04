@@ -19300,12 +19300,12 @@
             {
               "name": "stencil_read_mask",
               "type": "uint32",
-              "doc": "The stencil bits the test reads."
+              "doc": "The stencil bits the test reads; other than the default needs a depth or stencil format."
             },
             {
               "name": "stencil_write_mask",
               "type": "uint32",
-              "doc": "The stencil bits it writes."
+              "doc": "The stencil bits it writes; other than the default needs a depth or stencil format."
             },
             {
               "name": "depth_bias",
@@ -23526,5 +23526,5 @@
       ]
     }
   ],
-  "contract_version": 46
+  "contract_version": 47
 }

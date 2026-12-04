@@ -576,8 +576,10 @@ static void TestDepthStencil(void)
     }
     def = Def();
     def.depthStencilFormat = mrhi_formatDepth32Float;
+    // WebGPU takes any masks with a depth format, where they mean nothing.
     def.stencilReadMask = 0xFF;
-    CHECK(Made(device, &def) == mrhi_errorInvalid, "a stencil mask without a stencil format");
+    def.stencilWriteMask = 0;
+    CHECK(Made(device, &def) == mrhi_success, "stencil masks without a stencil format");
     def.depthStencilFormat = mrhi_formatDepthStencil;
     def.stencilWriteMask = 0x0F;
     CHECK(Made(device, &def) == mrhi_success, "stencil masks with one");
