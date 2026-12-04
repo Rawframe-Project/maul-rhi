@@ -172,11 +172,6 @@ static bool HasBc(id<MTLDevice> device)
     return false;
 }
 
-// Whether the driver grants timestamps where a device has them: not
-// until the conformance and Metal suites have run with them on a Mac
-// that has them, since CI's paravirtual device has none.
-#define MRHI_METAL_TIMESTAMPS false
-
 // Timestamps at pass boundaries: the timestamp counter set, sampled at
 // the stage boundaries a pass's encoders begin and end at. Apple's GPUs
 // sample there and nowhere else; the paravirtual device of hosted macOS
@@ -217,7 +212,7 @@ static mrhiFeatures FeaturesOf(id<MTLDevice> device)
         .multiDrawIndirectCount = true,
         .multiview = ViewsOf(device) > 1,
         .sharedTextures = MRHI_METAL_SHARES,
-        .timestampQuery = MRHI_METAL_TIMESTAMPS && HasTimestamps(device),
+        .timestampQuery = HasTimestamps(device),
     };
 }
 
