@@ -746,6 +746,11 @@ static void TestWalkEdges(void)
     chunk.commands[0].a = 2;
     chunk.commands[0].b = 1;
     CHECK(WalkOne(&chunk, &pass) == 1, "and one whose arguments are");
+    chunk.commands[0].a = 1;
+    chunk.commands[0].b = (uint64_t)3 << 32;
+    CHECK(WalkOne(&chunk, &pass) == 0, "a counted draw without a count");
+    chunk.commands[0].b = 0;
+    CHECK(WalkOne(&chunk, &pass) == 1, "and one of no draws");
     chunk = (mrhiCommandChunk){.count = MRHI_CHUNK_COMMANDS};
     for (uint32_t i = 0; i < MRHI_CHUNK_COMMANDS; ++i)
     {

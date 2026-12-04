@@ -670,19 +670,22 @@ static void Indirect(mrhiMetalEncoder* encoder, const mrhiCommand* command)
 }
 
 // A counted multi-draw: as many indirect draws as its most, from its
-// clamped records.
+// clamped records; or, without a count, from its records in place.
 static void Counted(mrhiMetalEncoder* encoder, const mrhiCommand* command)
 {
     uint32_t most = (uint32_t)(command->b >> 32);
     uint64_t bytes = mrhiMetalRecordBytes(command);
+    bool counts = (uint32_t)command->b != 0;
+    id<MTLBuffer> records = counts ? encoder->clamped : encoder->objects[command->a - 1];
+    uint64_t first = counts ? encoder->clampedAt : command->c;
     Flush(encoder);
     for (uint32_t draw = 0; draw < most; ++draw)
     {
-        NSUInteger offset = (NSUInteger)(encoder->clampedAt + draw * bytes);
+        NSUInteger offset = (NSUInteger)(first + draw * bytes);
         if (command->type == mrhiCommandDrawIndirectCount)
         {
             [encoder->render drawPrimitives:encoder->pipeline->raster.primitive
-                             indirectBuffer:encoder->clamped
+                             indirectBuffer:records
                        indirectBufferOffset:offset];
         }
         else
@@ -691,11 +694,11 @@ static void Counted(mrhiMetalEncoder* encoder, const mrhiCommand* command)
                                          indexType:encoder->indexType
                                        indexBuffer:encoder->indexBuffer
                                  indexBufferOffset:encoder->indexOffset
-                                    indirectBuffer:encoder->clamped
+                                    indirectBuffer:records
                               indirectBufferOffset:offset];
         }
     }
-    encoder->clampedAt += most * bytes;
+    encoder->clampedAt += counts ? most * bytes : 0;
 }
 
 static void Draw(mrhiMetalEncoder* encoder, const mrhiCommand* command)

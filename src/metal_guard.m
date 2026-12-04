@@ -7,11 +7,13 @@
 
 #include "invariant.h"
 
-// Whether a command is a counted multi-draw.
+// Whether a command is a counted multi-draw with a count, whose records
+// are clamped; one without a count draws its records in place.
 static bool mrhiMetalIsCounted(const mrhiCommand* command)
 {
-    return command->type == mrhiCommandDrawIndirectCount ||
-           command->type == mrhiCommandDrawIndexedIndirectCount;
+    return (command->type == mrhiCommandDrawIndirectCount ||
+            command->type == mrhiCommandDrawIndexedIndirectCount) &&
+           (uint32_t)command->b != 0;
 }
 
 uint64_t mrhiMetalRecordBytes(const mrhiCommand* command)
