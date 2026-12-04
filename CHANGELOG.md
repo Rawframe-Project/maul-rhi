@@ -5,6 +5,19 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.34.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.33.0...v0.34.0) (2026-12-04)
+
+
+### Added
+
+* **diagnostics:** return code names for texts in web builds ([#591](https://github.com/Rawframe-Project/maul-rhi/issues/591)) ([9b8e98c](https://github.com/Rawframe-Project/maul-rhi/commit/9b8e98c0e152bca074c02de0cb96bc5516b62ee2)), closes [#566](https://github.com/Rawframe-Project/maul-rhi/issues/566)
+
+
+### Fixed
+
+* **pipeline:** take stencil masks with a depth format without stencil ([#596](https://github.com/Rawframe-Project/maul-rhi/issues/596)) ([ba8a98e](https://github.com/Rawframe-Project/maul-rhi/commit/ba8a98e9ef7117f4185d88919c417c2d2a812931)), closes [#595](https://github.com/Rawframe-Project/maul-rhi/issues/595)
+* **tools:** name places with forward slashes in check_nodiscard ([#584](https://github.com/Rawframe-Project/maul-rhi/issues/584)) ([a93ff73](https://github.com/Rawframe-Project/maul-rhi/commit/a93ff738473bf4a521285c42f44997881909bee5)), closes [#583](https://github.com/Rawframe-Project/maul-rhi/issues/583)
+
 ## [0.33.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.32.0...v0.33.0) (2026-12-04)
 
 ### Added
