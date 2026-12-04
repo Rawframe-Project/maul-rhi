@@ -1,6 +1,6 @@
 # Shader container format
 
-The byte layout of a shader container, version 3, for anyone writing a cook of their own instead of `tools/mrhi_container.py`. [Shaders and pipelines](shaders.md) explains what a container is for and how to make one with the library's tools.
+The byte layout of a shader container, version 4, for anyone writing a cook of their own instead of `tools/mrhi_container.py`. [Shaders and pipelines](shaders.md) explains what a container is for and how to make one with the library's tools.
 
 ## Contents
 
@@ -30,7 +30,7 @@ The first 64 bytes:
 | Offset | Type | Field |
 |---|---|---|
 | 0 | 4 bytes | `MRSC` |
-| 4 | u32 | the format version, 3 |
+| 4 | u32 | the format version, 4 |
 | 8 | u64 | the container's size in bytes, which must be the size handed over |
 | 16 | 32 bytes | the SHA-256 digest of every byte from offset 48 to the end |
 | 48 | u32 | the number of sections, at most `MRHI_MAX_CONTAINER_SECTIONS` (64) |
@@ -71,7 +71,7 @@ A section holding its default is left out, and a reader gives an absent section 
 | 14 | D3D12 map | with DXIL | where each binding lies in D3D12, and each entry's DXIL |
 | 15 | DXIL | optional | a DXIL container per entry point |
 
-The WGSL section is present exactly when no entry reads a heap or the view index and the SPIR-V does not declare `Int64`, since WGSL has none of them. The Metal map is present exactly when there is MSL, a metallib or both, and no entry reads a heap. A container without the code its driver needs is refused by that driver as unsupported.
+The WGSL section is present exactly when no entry reads a heap or the view index and the SPIR-V does not declare `Int64`, since WGSL has none of them. The Metal map is present exactly when there is MSL, a metallib or both. A container without the code its driver needs is refused by that driver as unsupported.
 
 ## Entries
 
@@ -146,7 +146,9 @@ Metal binds by index within three classes: buffers 0 to 30, textures 0 to 127 an
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u8 | the root block's buffer index, 255 when the root block is empty |
-| 1 | 7 bytes | zero |
+| 1 | u8 | the resource heap's buffer index, 255 when no entry reads sampled textures, storage textures or storage buffers from the heap |
+| 2 | u8 | the sampler heap's buffer index, 255 when no entry reads samplers from the heap |
+| 3 | 5 bytes | zero |
 | 8 | 16 bytes per entry | in the entries section's order, as below |
 | after them | u8 per binding | each binding's index in its class, in the bindings section's order |
 
@@ -161,6 +163,7 @@ An entry's record:
 
 - Uniform, storage and read-only storage buffers take buffer indices; sampled and storage textures texture indices; samplers sampler indices.
 - No two bindings share an index in their class, no binding uses the root block's buffer, and an entry's buffer sizes index is one nothing else uses.
+- A heap is an argument buffer of 8-byte entries, which the pass's heap fills: a texture's `MTLResourceID` or a buffer's GPU address in the resource heap, and a sampler's `MTLResourceID` in the sampler heap. Its buffer index is set exactly when an entry reads that heap, apart from the root block, the bindings and the other heap.
 - Each entry's MSL is well-formed UTF-8 without NUL inside the MSL section, holding that entry as a function of its name; SPIRV-Cross writes one entry per source, so each entry has its own. A metallib holds every entry under its name and begins with `MTLB`.
 
 Vertex buffers take buffer indices from 30 downwards, vertex buffer 0 at 30. The Metal driver refuses a pipeline whose vertex buffers reach an index its container uses.
@@ -217,5 +220,5 @@ A pipeline's binding layout is the whole container's, so these hold for every pi
 
 `tools/mrhi_container.py` places bindings by fixed rules, which `tools/mrhi_msl.py` and `tools/mrhi_dxil.py` follow when they make the native code. A cook of its own may place them otherwise, as long as its maps say where.
 
-- **Metal:** the root block at buffer 0; bindings in (table, slot) order, buffers from index 1, textures and samplers from 0. Each entry's MSL declares its function with its stage's keyword (`vertex`, `fragment` or `kernel`) and uses no index outside the map except its buffer sizes, which the writer reads from the MSL.
+- **Metal:** the root block at buffer 0; bindings in (table, slot) order, buffers from index 1, textures and samplers from 0; then the resource heap at the next buffer index, and the sampler heap at the one after it. Each entry's MSL declares its function with its stage's keyword (`vertex`, `fragment` or `kernel`) and uses no index outside the map except its buffer sizes, which the writer reads from the MSL. `tools/mrhi_msl.py` crosses an entry that reads a heap to MSL 3.0 with argument buffers at tier 2, each heap a `device` argument buffer of its own, and puts its buffer sizes at the first index after the heaps.
 - **D3D12:** a binding's register is its slot and its space its table; the root block, the constants and the vertex information are constant buffers 0, 1 and 2 of space 5; each heap variable gets register 0 of a space of its own from 16. A constant is fixed when the SPIR-V sizes something with it (a workgroup size or an array length, directly or through other constants), since HLSL needs a literal there. The writer reads each entry's resources from its DXIL's `PSV0` part and refuses DXIL of another stage or reading anything outside the map.

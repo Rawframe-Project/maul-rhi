@@ -181,14 +181,17 @@ static inline void Reset(void)
 }
 
 // Appends the Metal map and, as asked, MSL and a metallib to the default
-// container: the root block at buffer 0, the three buffers at 1 to 3,
-// the sampler and both textures from 0, and a source per entry.
+// container: the root block at buffer 0, no heaps, the three buffers at
+// 1 to 3, the sampler and both textures from 0, and a source per entry.
 static inline void AddMetal(bool msl, bool metallib)
 {
     static const char* const sources[] = {"vertex void vs(){}", "fragment void fs(){}",
                                           "kernel void cs(){}"};
     s_sections[METAL_MAP] = (Section){.type = 11};
-    Record(METAL_MAP, 0, 8)[0] = 0;
+    uint8_t* head = Record(METAL_MAP, 0, 8);
+    head[0] = 0;
+    head[1] = 255;
+    head[2] = 255;
     uint32_t offset = 0;
     for (uint32_t i = 0; i < 3; ++i)
     {
@@ -274,7 +277,7 @@ static inline void Assemble(void)
 {
     memset(s_container, 0, sizeof(s_container));
     memcpy(s_container, "MRSC", 4);
-    Put32(s_container + 4, 3);
+    Put32(s_container + 4, 4);
     uint32_t count = 0;
     for (uint32_t i = 0; i < s_sectionCount; ++i)
     {

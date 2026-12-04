@@ -177,6 +177,13 @@ uint8_t mrhiContainerMetalRoot(const mrhiContainer* container)
     return container->metalMap[0];
 }
 
+mrhiMetalHeaps mrhiContainerMetalHeaps(const mrhiContainer* container)
+{
+    MRHI_ASSERT(Inside(container->metalMap, container->metalMapBytes, container->metalMap, 8));
+    return (mrhiMetalHeaps){.resources = container->metalMap[1],
+                            .samplers = container->metalMap[2]};
+}
+
 mrhiMetalEntry mrhiContainerMetalEntry(const mrhiContainer* container, uint32_t index)
 {
     const uint8_t* at = container->metalMap + 8 + (size_t)index * METAL_ENTRY_BYTES;
@@ -466,7 +473,7 @@ static uint32_t MetalClass(mrhiBindingKind kind, uint32_t* limitOut)
 }
 
 // Whether a buffer index is a binding's, or the root block's.
-MRHI_NODISCARD static bool IsMetalBufferTaken(const mrhiContainer* container, uint8_t index)
+MRHI_NODISCARD static bool IsMetalBindingBuffer(const mrhiContainer* container, uint8_t index)
 {
     if (index == mrhiContainerMetalRoot(container))
     {
@@ -482,6 +489,24 @@ MRHI_NODISCARD static bool IsMetalBufferTaken(const mrhiContainer* container, ui
         }
     }
     return false;
+}
+
+// Whether a buffer index is a binding's, the root block's or a heap's.
+MRHI_NODISCARD static bool IsMetalBufferTaken(const mrhiContainer* container, uint8_t index)
+{
+    mrhiMetalHeaps heaps = mrhiContainerMetalHeaps(container);
+    return index == heaps.resources || index == heaps.samplers ||
+           IsMetalBindingBuffer(container, index);
+}
+
+// Whether a heap's buffer index is set exactly when an entry reads the
+// heap, in the buffers' range and apart from the bindings and the root
+// block.
+MRHI_NODISCARD static bool IsMetalHeapValid(const mrhiContainer* container, uint8_t index,
+                                            bool read)
+{
+    return read ? index < METAL_BUFFERS && !IsMetalBindingBuffer(container, index)
+                : index == MRHI_METAL_NONE;
 }
 
 // Whether each binding's Metal index is in its class's range, apart from
@@ -530,8 +555,8 @@ MRHI_NODISCARD static bool IsMetalEntryValid(const mrhiContainer* container, uin
 }
 
 // Whether the Metal code agrees with the rules: the map exactly when
-// there is MSL or a metallib and no entry uses a heap, of its size, with
-// its root block, bindings and entries well formed.
+// there is MSL or a metallib, of its size, with its root block, heaps,
+// bindings and entries well formed.
 MRHI_NODISCARD static bool IsMetalValid(const mrhiContainer* container)
 {
     bool code = container->msl != nullptr || container->metallib != nullptr;
@@ -541,14 +566,24 @@ MRHI_NODISCARD static bool IsMetalValid(const mrhiContainer* container)
     }
     uint64_t size =
         8 + (uint64_t)container->entryCount * METAL_ENTRY_BYTES + container->bindingCount;
-    if (!code || container->heapUses != 0 || container->metalMapBytes != size)
+    if (!code || container->metalMapBytes != size)
     {
         return false;
     }
     uint8_t root = mrhiContainerMetalRoot(container);
     bool rootValid =
         container->rootBlockBytes == 0 ? root == MRHI_METAL_NONE : root < METAL_BUFFERS;
-    if (!mrhiIsZero(container->metalMap + 1, 7) || !rootValid || !AreMetalBindingsValid(container))
+    if (!mrhiIsZero(container->metalMap + 3, 5) || !rootValid || !AreMetalBindingsValid(container))
+    {
+        return false;
+    }
+    uint32_t reads =
+        mrhi_heapUseSampledTextures | mrhi_heapUseStorageTextures | mrhi_heapUseStorageBuffers;
+    mrhiMetalHeaps heaps = mrhiContainerMetalHeaps(container);
+    if (!IsMetalHeapValid(container, heaps.resources, (container->heapUses & reads) != 0) ||
+        !IsMetalHeapValid(container, heaps.samplers,
+                          (container->heapUses & mrhi_heapUseSamplers) != 0) ||
+        (heaps.resources != MRHI_METAL_NONE && heaps.resources == heaps.samplers))
     {
         return false;
     }
