@@ -5,6 +5,20 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.36.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.36.0...v0.36.1) (2026-12-04)
+
+### Fixed
+
+- On Metal, a destroyed object now counts against its kind's budget
+  until it is released, once the frames that may still use it have
+  finished. Before, a program that made and destroyed objects faster
+  than its frames finished could hold more objects than the device's
+  budgets allowed and overflow the driver's list of objects waiting to
+  be released, which trapped. Making an object past its budget is now
+  refused with `mrhi_errorCapacity`, as on Vulkan and D3D12.
+  ([#609](https://github.com/Rawframe-Project/maul-rhi/pull/609),
+  closes [#607](https://github.com/Rawframe-Project/maul-rhi/issues/607))
+
 ## [0.36.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.35.0...v0.36.0) (2026-12-04)
 
 ### Changed
