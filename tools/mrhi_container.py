@@ -367,6 +367,8 @@ def pack_binding(binding, enums):
     need(binding.get("access") != "read_write" or
          binding.get("format") in ("r32_float", "r32_uint", "r32_sint"),
          f"{where}: a read_write storage texture is r32_float, r32_uint or r32_sint")
+    need(binding.get("access") != "read_only" or binding.get("format") != "bgra8_unorm",
+         f"{where}: a bgra8_unorm storage texture is never read")
     need(not multisampled or (kind == "sampled_texture" and binding.get("view_dimension") == "2d"
                               and binding.get("sample_type") != "float"),
          f"{where}: a multisampled texture is 2D and not filterable")
