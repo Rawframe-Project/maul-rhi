@@ -1041,6 +1041,14 @@ def emit_diagnostic_texts(contract):
         "",
         f'#include "{contract["library"]}/base.h"',
         "",
+        "// A web build without the test driver returns each code's name instead",
+        "// of its sentence, which would take an eighth of its wasm budget.",
+        f"#if defined(__wasm__) && !defined({contract['guard']}_TEST_DRIVER)",
+        "#define TEXT(name, sentence) #name",
+        "#else",
+        "#define TEXT(name, sentence) sentence",
+        "#endif",
+        "",
         f"const char* {function}({names.type(codes['name'])} code)",
         "{",
         "    switch (code)",
@@ -1048,7 +1056,8 @@ def emit_diagnostic_texts(contract):
     ]
     for value in codes["values"]:
         text = value["doc"].replace("\\", "\\\\").replace('"', '\\"')
-        lines += [f"    case {names.value(value['name'])}:", f'        return "{text}";']
+        name = names.value(value["name"])
+        lines += [f"    case {name}:", f'        return TEXT({name}, "{text}");']
     lines += ["    default:", '        return "An unknown diagnostic code.";', "    }", "}"]
     return "\n".join(lines) + "\n"
 
