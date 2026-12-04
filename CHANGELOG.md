@@ -5,6 +5,19 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.35.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.34.0...v0.35.0) (2026-12-04)
+
+
+### Added
+
+* **metal:** grant timestampQuery where stage-boundary sampling is found ([#605](https://github.com/Rawframe-Project/maul-rhi/issues/605)) ([5aeed1d](https://github.com/Rawframe-Project/maul-rhi/commit/5aeed1d5f818220f3bcccebbf9609b42aae9348a)), closes [#579](https://github.com/Rawframe-Project/maul-rhi/issues/579)
+
+
+### Fixed
+
+* **tools:** rename the Linux SDK's members without TarInfo.replace ([#602](https://github.com/Rawframe-Project/maul-rhi/issues/602)) ([3ec4f7b](https://github.com/Rawframe-Project/maul-rhi/commit/3ec4f7be5824db2e3c5eadcb7d102df861dbdd09)), closes [#601](https://github.com/Rawframe-Project/maul-rhi/issues/601)
+* **tools:** take the macOS SDK's spirv-cross as the pin ([#603](https://github.com/Rawframe-Project/maul-rhi/issues/603)) ([21e2acc](https://github.com/Rawframe-Project/maul-rhi/commit/21e2acc374d713560826b53a2c114e5d3275be51)), closes [#600](https://github.com/Rawframe-Project/maul-rhi/issues/600)
+
 ## [0.34.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.33.0...v0.34.0) (2026-12-04)
 
 ### Changed
