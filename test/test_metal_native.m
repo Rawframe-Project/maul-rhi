@@ -7,8 +7,9 @@
 // coming back; new textures filled with ones through the device's queue
 // before their first frame reading as zeros in it, whichever clear Metal
 // takes; indirect dispatches past the workgroup limit doing nothing, as
-// in WebGPU; the device's native objects, the refusals, and the usage
-// flags of the textures the library makes. Skipped
+// in WebGPU; the device's native objects, the refusals, the usage flags
+// of the textures the library makes, and a buffer budget that counts a
+// destroyed buffer until the next frame retires it. Skipped
 // where there is no Metal adapter, unless MAUL_RHI_REQUIRE_METAL is set.
 
 #include "dirty_textures.h"
@@ -360,6 +361,67 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     mrhiDestroyDevice(device);
 }
 
+// A device allowed one object of each kind, on which a program makes and
+// destroys a buffer again and again with no frame between, more times
+// than the device's budgets together: the destroyed buffer waits for the
+// next frame, and holds the budget till then, so every making after the
+// first is refused for capacity, as on the drivers whose handles are
+// slots, until a frame has finished.
+static void CheckRetirees(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    mrhiDeviceDef deviceDef = mrhiDefaultDeviceDef();
+    deviceDef.adapter = adapter;
+    deviceDef.budgets.buffers = 1;
+    deviceDef.budgets.textures = 1;
+    deviceDef.budgets.views = 1;
+    deviceDef.budgets.samplers = 1;
+    deviceDef.budgets.querySets = 1;
+    deviceDef.budgets.pipelines = 1;
+    mrhiDevice* device = nullptr;
+    mrhiRequestId opened = {0};
+    mrhiInstanceNotification record;
+    CHECK(mrhiCreateDevice(instance, &deviceDef, &device, &opened) == mrhi_success &&
+              mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+              record.outcome == mrhi_success,
+          "a device allowed one object of each kind");
+    if (device == nullptr)
+    {
+        return;
+    }
+    mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+    bufferDef.size = 256;
+    bufferDef.usage = mrhi_bufferStorage;
+    int made = 0;
+    int refused = 0;
+    // More than the device's budgets together.
+    for (int i = 0; i < 64; ++i)
+    {
+        mrhiBufferId buffer = {0};
+        mrhiResult status = mrhiCreateBuffer(device, &bufferDef, &buffer);
+        made += status == mrhi_success ? 1 : 0;
+        refused += status == mrhi_errorCapacity ? 1 : 0;
+        CHECK(status != mrhi_success || mrhiDestroyBuffer(device, buffer) == mrhi_success,
+              "destroyed");
+    }
+    CHECK(made == 1 && refused == 63, "one buffer made, the rest refused until a frame");
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiDevice_SubmitFrame(device, &token) == mrhi_success &&
+              mrhiRequest_WaitFrame(device, token, UINT64_C(10000000000)) == mrhi_success,
+          "an empty frame finished");
+    mrhiDeviceNotification taken;
+    while (mrhiDevice_TakeNotification(device, &taken) == mrhi_success)
+    {
+    }
+    mrhiBufferId buffer = {0};
+    CHECK(mrhiCreateBuffer(device, &bufferDef, &buffer) == mrhi_success &&
+              mrhiDestroyBuffer(device, buffer) == mrhi_success,
+          "a buffer made after the frame");
+    mrhiDestroyDevice(device);
+}
+
 int main(void)
 {
     mrhiInstanceDef def = mrhiDefaultInstanceDef();
@@ -379,6 +441,7 @@ int main(void)
     if (found)
     {
         CheckDevice(instance, adapter);
+        CheckRetirees(instance, adapter);
     }
     else
     {
