@@ -1,0 +1,17 @@
+{
+  "root_block_bytes": 0,
+  "entries": [
+    {"name": "vs", "stage": "vertex"},
+    {"name": "d1", "stage": "fragment",
+     "outputs": [{"location": 0, "type": "float32", "components": 1},
+                 {"location": 0, "type": "float32", "components": 1, "blend_src": 1}]},
+    {"name": "d2", "stage": "fragment",
+     "outputs": [{"location": 0, "type": "float32", "components": 2},
+                 {"location": 0, "type": "float32", "components": 2, "blend_src": 1}]},
+    {"name": "d3", "stage": "fragment",
+     "outputs": [{"location": 0, "type": "float32", "components": 3},
+                 {"location": 0, "type": "float32", "components": 3, "blend_src": 1}]}
+  ],
+  "bindings": [],
+  "constants": []
+}

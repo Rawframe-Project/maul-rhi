@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// The outputs container's WGSL: the entries of outputs.vert and its four
+// The outputs container's WGSL: the entries of outputs.vert and its
 // fragment sources.
 
 @vertex
@@ -35,4 +35,53 @@ fn fu() -> @location(0) vec4u {
 @fragment
 fn fi() -> @location(0) vec4i {
     return vec4i();
+}
+
+@fragment
+fn on() {
+}
+
+@fragment
+fn of1() -> @location(0) f32 {
+    return f32();
+}
+
+@fragment
+fn of2() -> @location(0) vec2f {
+    return vec2f();
+}
+
+@fragment
+fn of3() -> @location(0) vec3f {
+    return vec3f();
+}
+
+@fragment
+fn ou1() -> @location(0) u32 {
+    return u32();
+}
+
+@fragment
+fn ou2() -> @location(0) vec2u {
+    return vec2u();
+}
+
+@fragment
+fn ou3() -> @location(0) vec3u {
+    return vec3u();
+}
+
+@fragment
+fn oi1() -> @location(0) i32 {
+    return i32();
+}
+
+@fragment
+fn oi2() -> @location(0) vec2i {
+    return vec2i();
+}
+
+@fragment
+fn oi3() -> @location(0) vec3i {
+    return vec3i();
 }

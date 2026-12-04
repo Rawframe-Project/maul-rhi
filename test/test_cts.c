@@ -44,6 +44,7 @@
 #include "maul-rhi/pipeline.h"
 #include "maul-rhi/resources.h"
 #include "maul-rhi/shader.h"
+#include "shaders/blends_container.h"
 #include "shaders/dual_container.h"
 #include "shaders/instanced_container.h"
 #include "shaders/linear_container.h"
@@ -7961,8 +7962,8 @@ static mrhiGraphicsPipelineDef OneTarget(mrhiFormat format)
 // color_target_exists, targets_format_is_color_format, targets_write_mask
 // and limits,maxColorAttachments. A depth format is no color format: the
 // library's two run, and the CTS's four others are counted. Its f32
-// output is the noop container's; its u32 and i32 outputs need
-// containers the suite lacks. maxColorAttachments' depth24plus becomes
+// output is the noop container's; TestOtherOutputs runs its u32 and i32
+// outputs. maxColorAttachments' depth24plus becomes
 // the library's depth-stencil format, and one target past
 // MRHI_MAX_COLOR_TARGETS is refused unread.
 static void TestColorTargets(mrhiShaderId shader)
@@ -8015,9 +8016,8 @@ static void TestColorTargets(mrhiShaderId shader)
 
 // targets_format_renderable over the library's color formats, and
 // targets_format_filterable over those it may render to, with blending
-// or not. Their integer formats need u32 and i32 outputs, which the
-// suite's containers lack, so they are not run. A compressed format
-// renders nowhere.
+// or not. Their integer formats need u32 and i32 outputs, which
+// TestOtherOutputs runs. A compressed format renders nowhere.
 static void TestTargetFormats(mrhiShaderId shader)
 {
     char name[160];
@@ -8189,10 +8189,10 @@ static void TestTargetBlends(mrhiShaderId noop, mrhiShaderId dual)
 // pipeline_output_targets with the noop container's vec4<f32> output,
 // its depth24plus the library's depth-stencil format: no target, or one
 // of each format with each write mask, which takes the output when the
-// format is a float one with at most four components. Its other outputs,
-// and none, need containers the suite lacks. pipeline_output_targets,
-// blend with that output: each format and one factor of each kind
-// overridden, which a vec4 always meets.
+// format is a float one with at most four components. TestOtherOutputs
+// runs its other outputs, and none. pipeline_output_targets,blend with
+// that output: each format and one factor of each kind overridden, which
+// a vec4 always meets.
 static void TestOutputTargets(mrhiShaderId noop, mrhiShaderId dual)
 {
     static const mrhiColorWrites masks[] = {0, 0x1, 0x2, 0x4, 0x8};
@@ -8243,6 +8243,188 @@ static void TestOutputTargets(mrhiShaderId noop, mrhiShaderId dual)
             mrhiShaderId shader =
                 BlendShader(noop, dual, &def.colorTargets[0].color, &def.colorTargets[0].alpha);
             Expect(name, MakeFragmentPipeline(shader, &def), true);
+        }
+    }
+}
+
+// The outputs container's fragment entry writing count components of a
+// scalar type at location 0 (0 float, 1 u32, 2 i32), but four floats,
+// which the noop container's "fs" writes; the blends container's two
+// sources of count components where second is set.
+static const char* OutputEntry(uint32_t scalar, uint32_t count, bool second)
+{
+    static const char* const entries[3][4] = {
+        {"of1", "of2", "of3", nullptr}, {"ou1", "ou2", "ou3", "fu"}, {"oi1", "oi2", "oi3", "fi"}};
+    static const char* const sources[3] = {"d1", "d2", "d3"};
+    return second ? sources[count - 1] : entries[scalar][count - 1];
+}
+
+// fragment_state's cases on the outputs and blends containers' entries,
+// those the noop and dual containers' outputs could not run:
+// - targets_format_is_color_format with u32 and i32 outputs, which no
+//   format takes but a float one, rgba8unorm's as a mismatch of the
+//   shader's outputs;
+// - targets_format_renderable, limits,maxColorAttachmentBytesPerSample,
+//   aligned and targets_format_filterable on r32uint and r32sint, whose
+//   descriptors write vec4<u32> and vec4<i32>; neither blends, which the
+//   library refuses as a format capability;
+// - pipeline_output_targets with no output, or f32 of 1 to 3
+//   components, or u32 and i32 of 1 to 4, on no target or one of each
+//   format with each write mask: an output takes a target of its
+//   scalar type with no more components, and a target without an output
+//   must not be written. rg11b10ufloat renders only with a feature the
+//   test device lacks, which the library tells after a mismatch of the
+//   shader's outputs;
+// - pipeline_output_targets,blend with outputs of 1 to 3 components, two
+//   sources where a factor reads the second, which a target's color
+//   blend reading the source's alpha also refuses.
+static void TestOtherOutputs(mrhiShaderId outputs, mrhiShaderId blends)
+{
+    mrhiLimits limits = {0};
+    CHECK(mrhiDevice_GetLimits(s_device, &limits) == mrhi_success, "the limits");
+    static const char* const scalars[] = {"f32", "u32", "i32"};
+    static const mrhiColorWrites masks[] = {0, 0x1, 0x2, 0x4, 0x8};
+    static const char* const kinds[] = {"colorSrcFactor", "colorDstFactor", "alphaSrcFactor",
+                                        "alphaDstFactor"};
+    const TargetFormat* integers[] = {&s_targetFormats[12], &s_targetFormats[13]};
+    char name[192];
+    for (uint32_t a = 0; a < 2; ++a)
+    {
+        const mrhiFormat formats[] = {RGBA8, mrhi_formatDepth32Float, DEPTH};
+        for (size_t f = 0; f < 3; ++f)
+        {
+            for (uint32_t scalar = 1; scalar < 3; ++scalar)
+            {
+                mrhiGraphicsPipelineDef def = OneTarget(formats[f]);
+                snprintf(name, sizeof(name),
+                         "fragment_state:targets_format_is_color_format format %d, %s, %s",
+                         (int)formats[f], s_bools[a], scalars[scalar]);
+                mrhiResult status = MakeEntryPipeline(outputs, OutputEntry(scalar, 4, false), &def);
+                if (formats[f] == RGBA8)
+                {
+                    ExpectMismatch(name, status, false);
+                }
+                else
+                {
+                    Expect(name, status, false);
+                }
+            }
+        }
+        for (size_t i = 0; i < 2; ++i)
+        {
+            const TargetFormat* format = integers[i];
+            const char* entry = OutputEntry(1 + (uint32_t)i, 4, false);
+            mrhiGraphicsPipelineDef def = OneTarget(format->format);
+            snprintf(name, sizeof(name), "fragment_state:targets_format_renderable %s, format %d",
+                     s_bools[a], (int)format->format);
+            Expect(name, MakeEntryPipeline(outputs, entry, &def), true);
+            for (uint32_t blend = 0; blend < 2; ++blend)
+            {
+                def = OneTarget(format->format);
+                def.colorTargets[0].blend = blend == 1;
+                snprintf(name, sizeof(name), "fragment_state:targets_format_filterable %s, %s, %s",
+                         s_bools[a], format->name, s_bools[blend]);
+                mrhiResult status = MakeEntryPipeline(outputs, entry, &def);
+                if (blend == 1)
+                {
+                    ExpectUngranted(name, status, false);
+                }
+                else
+                {
+                    Expect(name, status, true);
+                }
+            }
+            for (uint32_t count = 1; count <= MRHI_MAX_COLOR_TARGETS; ++count)
+            {
+                const TargetFormat* same[MRHI_MAX_COLOR_TARGETS];
+                for (uint32_t t = 0; t < count; ++t)
+                {
+                    same[t] = format;
+                }
+                uint32_t bytes = 0;
+                def = UnwrittenTargets(same, count, &bytes);
+                snprintf(
+                    name, sizeof(name),
+                    "fragment_state:limits,maxColorAttachmentBytesPerSample,aligned %s, %u, %s",
+                    format->name, count, s_bools[a]);
+                ExpectPastLimit(name, MakeEntryPipeline(outputs, entry, &def),
+                                bytes <= limits.colorBytesPerSample);
+            }
+        }
+        // pipeline_output_targets: output 0 is none, then each scalar's
+        // counts 1 to 4, but f32x4, which TestOutputTargets runs.
+        for (uint32_t output = 0; output <= 12; ++output)
+        {
+            uint32_t scalar = output == 0 ? 0 : (output - 1) / 4;
+            uint32_t count = output == 0 ? 0 : (output - 1) % 4 + 1;
+            if (scalar == 0 && count == 4)
+            {
+                continue;
+            }
+            const char* entry = output == 0 ? "on" : OutputEntry(scalar, count, false);
+            char shape[16] = "none";
+            if (output != 0)
+            {
+                snprintf(shape, sizeof(shape), "%sx%u", scalars[scalar], count);
+            }
+            mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
+            def.depthStencilFormat = DEPTH;
+            snprintf(name, sizeof(name), "fragment_state:pipeline_output_targets %s, none, %s",
+                     s_bools[a], shape);
+            Expect(name, MakeEntryPipeline(outputs, entry, &def), true);
+            for (size_t f = 0; f < TARGET_FORMATS; ++f)
+            {
+                const TargetFormat* format = &s_targetFormats[f];
+                bool takes =
+                    output != 0 && (scalar != 0) == format->integer &&
+                    (scalar == 0 ||
+                     format->format == (scalar == 1 ? mrhi_formatR32Uint : mrhi_formatR32Sint)) &&
+                    count >= format->components;
+                for (size_t m = 0; m < (output == 0 ? 1u : 5u); ++m)
+                {
+                    def = OneTarget(format->format);
+                    def.colorTargets[0].writeMask = output == 0 ? 0xf : masks[m];
+                    def.depthStencilFormat = DEPTH;
+                    snprintf(name, sizeof(name),
+                             "fragment_state:pipeline_output_targets %s, %s, %s, writeMask 0x%x",
+                             s_bools[a], format->name, shape,
+                             (unsigned)def.colorTargets[0].writeMask);
+                    mrhiResult status = MakeEntryPipeline(outputs, entry, &def);
+                    if (takes && format->format == mrhi_formatRg11b10Ufloat)
+                    {
+                        ExpectUngranted(name, status, false);
+                    }
+                    else
+                    {
+                        ExpectMismatch(name, status, takes);
+                    }
+                }
+            }
+        }
+        const mrhiFormat blended[] = {mrhi_formatR8Unorm, mrhi_formatRg8Unorm, RGBA8,
+                                      mrhi_formatBgra8Unorm};
+        static const char* const names[] = {"r8unorm", "rg8unorm", "rgba8unorm", "bgra8unorm"};
+        static const uint32_t components[] = {1, 2, 4, 4};
+        for (uint32_t c = 0; c < 4 * 3 * 4 * 17; ++c)
+        {
+            uint32_t f = c / 204;
+            uint32_t count = c / 68 % 3 + 1;
+            uint32_t kind = c / 17 % 4;
+            mrhiBlendFactor value = (mrhiBlendFactor)(c % 17);
+            mrhiGraphicsPipelineDef def = OneTarget(blended[f]);
+            def.colorTargets[0].blend = true;
+            mrhiBlendComponent* component =
+                kind < 2 ? &def.colorTargets[0].color : &def.colorTargets[0].alpha;
+            *(kind % 2 == 0 ? &component->srcFactor : &component->dstFactor) = value;
+            snprintf(name, sizeof(name),
+                     "fragment_state:pipeline_output_targets,blend %s, %s, %u, %s %s", s_bools[a],
+                     names[f], count, kinds[kind], s_blendFactors[value]);
+            bool second = IsSecondSource(value);
+            bool readsAlpha = kind < 2 && (strstr(s_blendFactors[value], "src-alpha") != nullptr ||
+                                           strstr(s_blendFactors[value], "src1-alpha") != nullptr);
+            mrhiResult status =
+                MakeEntryPipeline(second ? blends : outputs, OutputEntry(0, count, second), &def);
+            ExpectMismatch(name, status, count >= components[f] && !readsAlpha);
         }
     }
 }
@@ -8317,6 +8499,17 @@ static void TestFragmentState(void)
     TestTargetBlends(noop, dual);
     TestOutputTargets(noop, dual);
     TestDualSourceBlending(noop, dual);
+    shaderDef.bytes = s_outputsContainer;
+    shaderDef.byteCount = sizeof(s_outputsContainer);
+    mrhiShaderId outputs = {0};
+    CHECK(mrhiCreateShader(s_device, &shaderDef, &outputs) == mrhi_success, "the outputs shader");
+    shaderDef.bytes = s_blendsContainer;
+    shaderDef.byteCount = sizeof(s_blendsContainer);
+    mrhiShaderId blends = {0};
+    CHECK(mrhiCreateShader(s_device, &shaderDef, &blends) == mrhi_success, "the blends shader");
+    TestOtherOutputs(outputs, blends);
+    CHECK(mrhiDestroyShader(s_device, blends) == mrhi_success, "the blends shader destroyed");
+    CHECK(mrhiDestroyShader(s_device, outputs) == mrhi_success, "the outputs shader destroyed");
     CHECK(mrhiDestroyShader(s_device, dual) == mrhi_success, "the dual shader destroyed");
     CHECK(mrhiDestroyShader(s_device, noop) == mrhi_success, "the noop shader destroyed");
 }
