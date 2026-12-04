@@ -3,10 +3,12 @@
 # Copyright (c) 2026 Sirac Ozmen
 #
 # tools/shader_tools.py's pins, with each installed tool's answer faked:
-# the pinned spirv-cross and DXC pass as the Vulkan SDK's Windows and
-# Linux builds answer, each built at another time; another DXC, a
-# spirv-cross naming another revision, a distribution's spirv-cross
-# naming none and a missing one are each named with its pin; tools/mrhi_dxil.py refuses another DXC or spirv-cross before it
+# the pinned spirv-cross and DXC pass as the Vulkan SDK's Windows, Linux
+# and macOS builds answer, each built at another time, the macOS
+# spirv-cross naming the pin's commit as Git describes it; another DXC,
+# a spirv-cross naming another revision or describing another commit, a
+# distribution's spirv-cross naming none and a missing one are each
+# named with its pin; tools/mrhi_dxil.py refuses another DXC or spirv-cross before it
 # reads anything, and tools/mrhi_msl.py another spirv-cross but not
 # another DXC, which it does not run; `tools/mrhi_container.py --tools`
 # prints the pins as the committed headers' stamps name them.
@@ -42,8 +44,9 @@ def expect(condition, what):
         print(f"FAIL: {what}")
 
 
-# What each probe of the pinned SDK prints: its Windows build's, and its
-# Linux build's, built on another day.
+# What each probe of the pinned SDK prints: its Windows build's, its
+# Linux build's, built on another day, and its macOS build's, whose
+# spirv-cross describes its commit from an earlier tag.
 PINNED_ANSWERS = {
     ("dxc", "--version"):
         "dxcompiler.dll: 1.10(5180-e3554182)(1.9.0.5180) - 1.9.0.5180 (e35541826)\n",
@@ -52,6 +55,11 @@ PINNED_ANSWERS = {
 LINUX_ANSWERS = {
     ("dxc", "--version"): "libdxcompiler.so: 1.10(5180-e3554182)(1.9.0.5180)\n",
     ("spirv-cross", "--revision"): "Git commit: vulkan-sdk-1.4.341.0 Timestamp: 2026-04-21T14:54:36\n",
+}
+MAC_ANSWERS = {
+    ("dxc", "--version"): "libdxcompiler.dylib: 1.10(5180-e3554182)(1.9.0.5180)\n",
+    ("spirv-cross", "--revision"):
+        "Git commit: vulkan-sdk-1.4.335.0-28-ga0fba56c Timestamp: 2026-02-04T09:12:40\n",
 }
 
 
@@ -105,6 +113,18 @@ expect(shader_tools.unpinned(found, shader_tools.CROSSING) == [],
 found = with_answers(LINUX_ANSWERS, lambda: shader_tools.identities(shader_tools.CROSSING))
 expect(shader_tools.unpinned(found, shader_tools.CROSSING) == [],
        f"and so do their builds for another host, built at another time: {found}")
+found = with_answers(MAC_ANSWERS, lambda: shader_tools.identities(shader_tools.CROSSING))
+expect(shader_tools.unpinned(found, shader_tools.CROSSING) == [],
+       f"and the macOS build, describing the pin's commit: {found}")
+
+described = dict(PINNED_ANSWERS)
+described[("spirv-cross", "--revision")] = (
+    "Git commit: vulkan-sdk-1.4.335.0-27-g5e1fd3b2 Timestamp: 2026-02-04T09:12:40\n")
+found = with_answers(described, lambda: shader_tools.identities(("spirv-cross",)))
+expect(shader_tools.unpinned(found, ("spirv-cross",)) ==
+       ["spirv-cross: installed spirv-cross vulkan-sdk-1.4.335.0-27-g5e1fd3b2, "
+        "pinned spirv-cross vulkan-sdk-1.4.341.0"],
+       "a spirv-cross describing another commit named with its pin")
 
 other_dxc = dict(PINNED_ANSWERS)
 other_dxc[("dxc", "--version")] = "dxcompiler.so: 1.9(1-0d3ee6b5)(1.9.0.1)\n"
