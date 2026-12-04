@@ -18,7 +18,7 @@ On iOS, the driver uses what later versions add where they have it: BC compressi
 
 ## Objects
 
-Buffers, textures, views, samplers and query sets are Metal objects whose retained pointers are their handles, released as soon as the core destroys them: Metal's command buffers retain what they use, so no retirement queue is needed for them.
+Buffers, textures, views, samplers and query sets are Metal objects whose retained pointers are their handles. A destroyed one is released once the next frame is committed, whose command buffers retain what it names. Until then it counts against its kind's budget, as a slot does on the other drivers: a handle that is a pointer bounds nothing, so past the budget a kind is refused for capacity until a frame releases one.
 
 - Buffers and textures live in private memory; a transient render target is memoryless on Apple family GPUs.
 - The depth and stencil format is `Depth32Float_Stencil8`, whose stencil a view sees as `X32_Stencil8`.

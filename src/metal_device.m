@@ -26,11 +26,24 @@
 #include <stdalign.h>
 #include <string.h>
 
+// The kinds of object a device holds, each counted against its budget
+// from its making until its release.
+typedef enum Kind
+{
+    KIND_SAMPLER,
+    KIND_BUFFER,
+    KIND_TEXTURE,
+    KIND_VIEW,
+    KIND_QUERY_SET,
+    KIND_PIPELINE,
+    KIND_COUNT,
+} Kind;
+
 // A destroyed object or pipeline waiting for the next frame's commit.
 typedef struct Retiree
 {
     uint64_t handle;
-    bool pipeline;
+    Kind kind;
 } Retiree;
 
 typedef struct MetalDevice
@@ -44,6 +57,13 @@ typedef struct MetalDevice
     Retiree* retirees;
     uint32_t retireeCount;
     uint32_t retireeLimit;
+    // The objects of each kind made and not yet released, retirees among
+    // them, and each kind's budget. A handle is the object itself, so
+    // nothing else bounds them: past its budget a kind is refused for
+    // capacity until a retiree is released, as the other drivers refuse
+    // once their slots are taken.
+    uint32_t held[KIND_COUNT];
+    uint32_t budgets[KIND_COUNT];
     // The CPU and GPU timestamps sampled as the device opened, and the
     // nanoseconds per GPU tick worked out from them at the first ask (0
     // until then).
@@ -52,11 +72,24 @@ typedef struct MetalDevice
     double period;
 } MetalDevice;
 
-static void Retire(MetalDevice* device, uint64_t handle, bool pipeline)
+static void Retire(MetalDevice* device, uint64_t handle, Kind kind)
 {
     // One entry per object the device holds at most.
     MRHI_ASSERT(device->retireeCount < device->retireeLimit);
-    device->retirees[device->retireeCount++] = (Retiree){.handle = handle, .pipeline = pipeline};
+    device->retirees[device->retireeCount++] = (Retiree){.handle = handle, .kind = kind};
+}
+
+// Whether a kind is within its budget, so that one more may be made.
+static bool HasRoom(const MetalDevice* device, Kind kind)
+{
+    return device->held[kind] < device->budgets[kind];
+}
+
+// Counts an object made, on success.
+static mrhiResult Held(MetalDevice* device, Kind kind, mrhiResult status)
+{
+    device->held[kind] += status == mrhi_success ? 1 : 0;
+    return status;
 }
 
 static void ReleaseRetirees(MetalDevice* device)
@@ -64,7 +97,9 @@ static void ReleaseRetirees(MetalDevice* device)
     for (uint32_t i = 0; i < device->retireeCount; ++i)
     {
         const Retiree* retiree = &device->retirees[i];
-        if (retiree->pipeline)
+        MRHI_ASSERT(device->held[retiree->kind] > 0);
+        --device->held[retiree->kind];
+        if (retiree->kind == KIND_PIPELINE)
         {
             mrhiMetalReleasePipeline(&device->pipelines, retiree->handle);
         }
@@ -90,40 +125,79 @@ static void Destroy(void* self)
 
 static mrhiResult CreateSampler(void* self, const mrhiSamplerDef* def, uint64_t* handleOut)
 {
-    const MetalDevice* device = self;
-    return mrhiMetalCreateSampler(device->device, def, handleOut);
+    MetalDevice* device = self;
+    *handleOut = 0;
+    return HasRoom(device, KIND_SAMPLER)
+               ? Held(device, KIND_SAMPLER, mrhiMetalCreateSampler(device->device, def, handleOut))
+               : mrhi_errorCapacity;
 }
 
 static mrhiResult CreateBuffer(void* self, const mrhiBufferDef* def, uint64_t* handleOut)
 {
-    const MetalDevice* device = self;
-    return mrhiMetalCreateBuffer(device->device, def, handleOut);
+    MetalDevice* device = self;
+    *handleOut = 0;
+    return HasRoom(device, KIND_BUFFER)
+               ? Held(device, KIND_BUFFER, mrhiMetalCreateBuffer(device->device, def, handleOut))
+               : mrhi_errorCapacity;
 }
 
 static mrhiResult CreateTexture(void* self, const mrhiTextureDef* def, uint64_t* handleOut)
 {
-    const MetalDevice* device = self;
-    return (def->usage & mrhi_textureShared) != 0
-               ? mrhiMetalMakeShared(device->device, def, handleOut)
-               : mrhiMetalCreateTexture(device->device, def, handleOut);
+    MetalDevice* device = self;
+    *handleOut = 0;
+    if (!HasRoom(device, KIND_TEXTURE))
+    {
+        return mrhi_errorCapacity;
+    }
+    return Held(device, KIND_TEXTURE,
+                (def->usage & mrhi_textureShared) != 0
+                    ? mrhiMetalMakeShared(device->device, def, handleOut)
+                    : mrhiMetalCreateTexture(device->device, def, handleOut));
 }
 
 static mrhiResult CreateView(void* self, uint64_t texture, const mrhiViewDef* def,
                              uint64_t* handleOut)
 {
-    (void)self;
-    return mrhiMetalCreateView(texture, def, handleOut);
+    MetalDevice* device = self;
+    *handleOut = 0;
+    return HasRoom(device, KIND_VIEW)
+               ? Held(device, KIND_VIEW, mrhiMetalCreateView(texture, def, handleOut))
+               : mrhi_errorCapacity;
 }
 
 static mrhiResult CreateQuerySet(void* self, const mrhiQuerySetDef* def, uint64_t* handleOut)
 {
-    const MetalDevice* device = self;
-    return mrhiMetalCreateQuerySet(device->device, def, handleOut);
+    MetalDevice* device = self;
+    *handleOut = 0;
+    return HasRoom(device, KIND_QUERY_SET)
+               ? Held(device, KIND_QUERY_SET,
+                      mrhiMetalCreateQuerySet(device->device, def, handleOut))
+               : mrhi_errorCapacity;
 }
 
-static void DestroyObject(void* self, uint64_t handle)
+static void DestroySampler(void* self, uint64_t handle)
 {
-    Retire(self, handle, false);
+    Retire(self, handle, KIND_SAMPLER);
+}
+
+static void DestroyBuffer(void* self, uint64_t handle)
+{
+    Retire(self, handle, KIND_BUFFER);
+}
+
+static void DestroyTexture(void* self, uint64_t handle)
+{
+    Retire(self, handle, KIND_TEXTURE);
+}
+
+static void DestroyView(void* self, uint64_t handle)
+{
+    Retire(self, handle, KIND_VIEW);
+}
+
+static void DestroyQuerySet(void* self, uint64_t handle)
+{
+    Retire(self, handle, KIND_QUERY_SET);
 }
 
 // Heaps are never made, so never destroyed.
@@ -165,21 +239,29 @@ static mrhiResult CreateComputePipeline(void* self, const mrhiDriverComputePipel
                                         uint64_t tag, uint64_t* handleOut)
 {
     MetalDevice* device = self;
-    return mrhiMetalCreateCompute(&device->pipelines, pipeline, tag, handleOut);
+    *handleOut = 0;
+    return HasRoom(device, KIND_PIPELINE)
+               ? Held(device, KIND_PIPELINE,
+                      mrhiMetalCreateCompute(&device->pipelines, pipeline, tag, handleOut))
+               : mrhi_errorCapacity;
 }
 
 static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPipeline* pipeline,
                                          uint64_t tag, uint64_t* handleOut)
 {
     MetalDevice* device = self;
-    return mrhiMetalCreateGraphics(&device->pipelines, pipeline, tag, handleOut);
+    *handleOut = 0;
+    return HasRoom(device, KIND_PIPELINE)
+               ? Held(device, KIND_PIPELINE,
+                      mrhiMetalCreateGraphics(&device->pipelines, pipeline, tag, handleOut))
+               : mrhi_errorCapacity;
 }
 
 static void DestroyPipeline(void* self, uint64_t handle)
 {
     MetalDevice* device = self;
     mrhiMetalForgetPipeline(&device->pipelines, handle);
-    Retire(device, handle, true);
+    Retire(device, handle, KIND_PIPELINE);
 }
 
 // Metal says only that a command buffer failed, with its error.
@@ -215,8 +297,12 @@ static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture*
 static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
                                 const mrhiTextureDef* def, uint64_t* handleOut)
 {
-    const MetalDevice* device = self;
-    return mrhiMetalImportShared(device->device, shared, def, handleOut);
+    MetalDevice* device = self;
+    *handleOut = 0;
+    return HasRoom(device, KIND_TEXTURE)
+               ? Held(device, KIND_TEXTURE,
+                      mrhiMetalImportShared(device->device, shared, def, handleOut))
+               : mrhi_errorCapacity;
 }
 
 MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t value)
@@ -337,13 +423,13 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .size = sizeof(mrhiDeviceDriverVtable),
     .destroy = Destroy,
     .createSampler = CreateSampler,
-    .destroySampler = DestroyObject,
+    .destroySampler = DestroySampler,
     .createBuffer = CreateBuffer,
-    .destroyBuffer = DestroyObject,
+    .destroyBuffer = DestroyBuffer,
     .createTexture = CreateTexture,
-    .destroyTexture = DestroyObject,
+    .destroyTexture = DestroyTexture,
     .createView = CreateView,
-    .destroyView = DestroyObject,
+    .destroyView = DestroyView,
     .configureSurface = ConfigureSurface,
     .unconfigureSurface = UnconfigureSurface,
     .createShader = CreateShader,
@@ -355,7 +441,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .acquireImage = AcquireImage,
     .releaseImage = ReleaseImage,
     .createQuerySet = CreateQuerySet,
-    .destroyQuerySet = DestroyObject,
+    .destroyQuerySet = DestroyQuerySet,
     .timestampPeriod = TimestampPeriod,
     .importPipelineCache = ImportPipelineCache,
     .exportPipelineCache = ExportPipelineCache,
@@ -501,6 +587,13 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
         };
     }
     Lay(made, &room, &def->budgets);
+    const mrhiDeviceBudgets* budgets = &def->budgets;
+    made->budgets[KIND_SAMPLER] = budgets->samplers;
+    made->budgets[KIND_BUFFER] = budgets->buffers;
+    made->budgets[KIND_TEXTURE] = budgets->textures;
+    made->budgets[KIND_VIEW] = budgets->views;
+    made->budgets[KIND_QUERY_SET] = budgets->querySets;
+    made->budgets[KIND_PIPELINE] = budgets->pipelines;
     made->frames.counted = def->features.multiDrawIndirectCount;
     if (def->features.timestampQuery)
     {
