@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// The Metal driver's pass encoding. A pass's bindings, root block and
-// buffer sizes are kept as the stream sets them and applied before each
-// draw or dispatch, through the pipeline's map, so their order against
-// the pipeline does not matter. Copies and query resolves in a compute
+// The Metal driver's pass encoding. Bindings are applied before each
+// draw or dispatch (metal_bind.m). Copies and query resolves in a compute
 // pass leave its compute encoder for a blit encoder, and the compute
 // encoder that follows takes up the pipeline and state again; the
 // pass's open debug groups close on each encoder and open on the next,
 // as Metal keeps them per encoder. Metal tracks the hazards between
 // encoders of private resources, so the core's barriers need no
-// commands. A texture binding is a view of its texture unless it sees
-// the whole of it as it is.
+// commands.
 //
 // A pass's timestamps are its encoders' stage-boundary samples: the
 // start on the first of its encoders that does work, the end on its
@@ -24,6 +21,7 @@
 
 #include "capabilities_core.h"
 #include "invariant.h"
+#include "metal_bind.h"
 #include "metal_copy.h"
 #include "metal_guard.h"
 #include "metal_names.h"
@@ -184,6 +182,7 @@ static void StartCompute(mrhiMetalEncoder* encoder)
         encoder->compute = [encoder->commands computeCommandEncoderWithDescriptor:descriptor];
     }
     Opened(encoder, encoder->compute);
+    mrhiMetalUseDeclared(encoder);
     if (encoder->pipeline != nullptr)
     {
         [encoder->compute setComputePipelineState:encoder->pipeline->state];
@@ -333,6 +332,7 @@ static void StartRender(mrhiMetalEncoder* encoder)
     }
     encoder->render = [encoder->commands renderCommandEncoderWithDescriptor:descriptor];
     Opened(encoder, encoder->render);
+    mrhiMetalUseDeclared(encoder);
     if (pass->viewCount > 1)
     {
         // View i amplifies the vertices onto the i-th layer.
@@ -346,195 +346,6 @@ static void StartRender(mrhiMetalEncoder* encoder)
         }
         [encoder->render setVertexAmplificationCount:pass->viewCount viewMappings:mappings];
     }
-}
-
-// The texture a binding sees: the texture itself when the binding sees
-// all of it as it is, otherwise a view the frame's pool releases.
-static id<MTLTexture> ViewOf(id<MTLTexture> texture, const mrhiCommandBinding* binding)
-{
-    MTLPixelFormat format =
-        mrhiMetalAspectFormat(mrhiMetalFormat(binding->viewFormat), binding->aspect);
-    MTLTextureType type = mrhiMetalTextureType(binding->viewKind, (uint32_t)texture.sampleCount);
-    NSRange levels = NSMakeRange(binding->baseMip, binding->mipCount);
-    NSRange slices = NSMakeRange((NSUInteger)binding->offset, (NSUInteger)binding->size);
-    bool cube =
-        texture.textureType == MTLTextureTypeCube || texture.textureType == MTLTextureTypeCubeArray;
-    NSUInteger all = texture.arrayLength * (cube ? 6 : 1);
-    if (format == texture.pixelFormat && type == texture.textureType && levels.location == 0 &&
-        levels.length == texture.mipmapLevelCount && slices.location == 0 && slices.length == all)
-    {
-        return texture;
-    }
-    return [[texture newTextureViewWithPixelFormat:format
-                                       textureType:type
-                                            levels:levels
-                                            slices:slices] autorelease];
-}
-
-static mrhiMetalBound BoundOf(const mrhiMetalEncoder* encoder, const mrhiCommandBinding* binding)
-{
-    mrhiMetalBound bound = {.slot = binding->slot, .kind = binding->kind};
-    switch (binding->kind)
-    {
-    case mrhi_bindingUniformBuffer:
-    case mrhi_bindingStorageBuffer:
-    case mrhi_bindingReadOnlyStorageBuffer:
-        bound.object = encoder->objects[binding->object - 1];
-        bound.offset = binding->offset;
-        bound.size = binding->size;
-        break;
-    case mrhi_bindingSampler:
-        bound.object = mrhiMetalObject(binding->offset);
-        break;
-    default:
-        bound.object = ViewOf(encoder->objects[binding->object - 1], binding);
-        break;
-    }
-    return bound;
-}
-
-static void Bind(mrhiMetalEncoder* encoder, const mrhiCommand* command)
-{
-    uint32_t table = command->a;
-    uint32_t count = (uint32_t)command->b;
-    MRHI_ASSERT(table < MRHI_METAL_TABLES && count <= MRHI_MAX_TABLE_BINDINGS);
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        mrhiCommandBinding binding;
-        memcpy(&binding, &command[1 + i], sizeof(binding));
-        encoder->tables[table][i] = BoundOf(encoder, &binding);
-    }
-    encoder->tableCounts[table] = count;
-    encoder->dirty = true;
-}
-
-static const mrhiMetalBound* FindBound(const mrhiMetalEncoder* encoder,
-                                       const mrhiMetalBinding* binding)
-{
-    for (uint32_t i = 0; i < encoder->tableCounts[binding->table]; ++i)
-    {
-        const mrhiMetalBound* bound = &encoder->tables[binding->table][i];
-        if (bound->slot == binding->slot)
-        {
-            return bound;
-        }
-    }
-    return nullptr;
-}
-
-static void SetOnCompute(id<MTLComputeCommandEncoder> compute, const mrhiMetalBinding* binding,
-                         const mrhiMetalBound* bound)
-{
-    if (binding->kind == mrhi_bindingSampler)
-    {
-        [compute setSamplerState:bound->object atIndex:binding->index];
-    }
-    else if (binding->kind <= mrhi_bindingReadOnlyStorageBuffer)
-    {
-        [compute setBuffer:bound->object offset:bound->offset atIndex:binding->index];
-    }
-    else
-    {
-        [compute setTexture:bound->object atIndex:binding->index];
-    }
-}
-
-static void SetOnRender(id<MTLRenderCommandEncoder> render, const mrhiMetalBinding* binding,
-                        const mrhiMetalBound* bound)
-{
-    bool vertex = (binding->stages & mrhi_stageVertex) != 0;
-    bool fragment = (binding->stages & mrhi_stageFragment) != 0;
-    bool sampler = binding->kind == mrhi_bindingSampler;
-    bool buffer = binding->kind <= mrhi_bindingReadOnlyStorageBuffer;
-    if (vertex && sampler)
-    {
-        [render setVertexSamplerState:bound->object atIndex:binding->index];
-    }
-    if (fragment && sampler)
-    {
-        [render setFragmentSamplerState:bound->object atIndex:binding->index];
-    }
-    if (vertex && buffer)
-    {
-        [render setVertexBuffer:bound->object offset:bound->offset atIndex:binding->index];
-    }
-    if (fragment && buffer)
-    {
-        [render setFragmentBuffer:bound->object offset:bound->offset atIndex:binding->index];
-    }
-    if (vertex && !sampler && !buffer)
-    {
-        [render setVertexTexture:bound->object atIndex:binding->index];
-    }
-    if (fragment && !sampler && !buffer)
-    {
-        [render setFragmentTexture:bound->object atIndex:binding->index];
-    }
-}
-
-// Sets bytes on every stage of the open encoder at an index.
-static void SetBytes(const mrhiMetalEncoder* encoder, const void* bytes, size_t length,
-                     uint8_t index, bool vertex, bool fragment)
-{
-    if (encoder->compute != nil)
-    {
-        [encoder->compute setBytes:bytes length:length atIndex:index];
-        return;
-    }
-    if (vertex)
-    {
-        [encoder->render setVertexBytes:bytes length:length atIndex:index];
-    }
-    if (fragment)
-    {
-        [encoder->render setFragmentBytes:bytes length:length atIndex:index];
-    }
-}
-
-// Applies the bindings, the root block and the buffer sizes through the
-// pipeline's map, when anything changed.
-static void Flush(mrhiMetalEncoder* encoder)
-{
-    const mrhiMetalPipeline* pipeline = encoder->pipeline;
-    MRHI_ASSERT(pipeline != nullptr);
-    if (!encoder->dirty)
-    {
-        return;
-    }
-    for (uint32_t i = 0; i < pipeline->bindingCount; ++i)
-    {
-        const mrhiMetalBinding* binding = &pipeline->bindings[i];
-        const mrhiMetalBound* bound = FindBound(encoder, binding);
-        if (bound == nullptr)
-        {
-            continue;
-        }
-        if (binding->kind <= mrhi_bindingReadOnlyStorageBuffer)
-        {
-            encoder->sizes[binding->index] = (uint32_t)bound->size;
-        }
-        if (encoder->compute != nil)
-        {
-            SetOnCompute(encoder->compute, binding, bound);
-        }
-        else
-        {
-            SetOnRender(encoder->render, binding, bound);
-        }
-    }
-    if (pipeline->rootBytes > 0 && pipeline->root != MRHI_METAL_NONE)
-    {
-        SetBytes(encoder, encoder->root, pipeline->rootBytes, pipeline->root, true, true);
-    }
-    for (int stage = 0; stage < 2; ++stage)
-    {
-        if (pipeline->sizes[stage] != MRHI_METAL_NONE)
-        {
-            SetBytes(encoder, encoder->sizes, sizeof(encoder->sizes), pipeline->sizes[stage],
-                     stage == 0, stage == 1);
-        }
-    }
-    encoder->dirty = false;
 }
 
 static void SetPipeline(mrhiMetalEncoder* encoder, const mrhiCommand* command)
@@ -642,7 +453,7 @@ static void Indirect(mrhiMetalEncoder* encoder, const mrhiCommand* command)
 {
     id<MTLBuffer> arguments = encoder->objects[command->a - 1];
     NSUInteger offset = (NSUInteger)command->c;
-    Flush(encoder);
+    mrhiMetalFlush(encoder);
     switch (command->type)
     {
     case mrhiCommandDrawIndirect:
@@ -678,7 +489,7 @@ static void Counted(mrhiMetalEncoder* encoder, const mrhiCommand* command)
     bool counts = (uint32_t)command->b != 0;
     id<MTLBuffer> records = counts ? encoder->clamped : encoder->objects[command->a - 1];
     uint64_t first = counts ? encoder->clampedAt : command->c;
-    Flush(encoder);
+    mrhiMetalFlush(encoder);
     for (uint32_t draw = 0; draw < most; ++draw)
     {
         NSUInteger offset = (NSUInteger)(first + draw * bytes);
@@ -717,7 +528,7 @@ static void Draw(mrhiMetalEncoder* encoder, const mrhiCommand* command)
             command->a == mrhi_indexUint32 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16;
         break;
     case mrhiCommandDraw:
-        Flush(encoder);
+        mrhiMetalFlush(encoder);
         [encoder->render drawPrimitives:encoder->pipeline->raster.primitive
                             vertexStart:(NSUInteger)command->c
                             vertexCount:command->a
@@ -725,7 +536,7 @@ static void Draw(mrhiMetalEncoder* encoder, const mrhiCommand* command)
                            baseInstance:(NSUInteger)command->d];
         break;
     case mrhiCommandDrawIndexed:
-        Flush(encoder);
+        mrhiMetalFlush(encoder);
         DrawIndexed(encoder, command);
         break;
     case mrhiCommandDrawIndirectCount:
@@ -733,7 +544,7 @@ static void Draw(mrhiMetalEncoder* encoder, const mrhiCommand* command)
         Counted(encoder, command);
         break;
     case mrhiCommandDispatch:
-        Flush(encoder);
+        mrhiMetalFlush(encoder);
         [encoder->compute dispatchThreadgroups:MTLSizeMake(command->a, (NSUInteger)command->b,
                                                            (NSUInteger)command->c)
                          threadsPerThreadgroup:encoder->pipeline->workgroup];
@@ -895,7 +706,7 @@ static void Encode(mrhiMetalEncoder* encoder, Work work, const mrhiCommand* comm
         Label(encoder, command);
         break;
     case mrhiCommandBindings:
-        Bind(encoder, command);
+        mrhiMetalBind(encoder, command);
         break;
     case mrhiCommandBeginOcclusionQuery:
     case mrhiCommandEndOcclusionQuery:
@@ -922,8 +733,6 @@ static void Encode(mrhiMetalEncoder* encoder, Work work, const mrhiCommand* comm
 
 void mrhiMetalEncodePass(mrhiMetalEncoder* encoder, const mrhiDriverPass* pass)
 {
-    // Heaps are not granted on Metal yet, so no pass names one.
-    MRHI_ASSERT(pass->heap == 0);
     encoder->pass = pass;
     encoder->stamps = pass->timestampSet != 0 ? mrhiMetalObject(pass->timestampSet) : nil;
     encoder->stampBegin =

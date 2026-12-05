@@ -6,13 +6,16 @@
 // render target lives in tile memory where the device keeps one there.
 // A texture with view formats, or with stencil, which a view sees as
 // X32_Stencil8, may be viewed in another pixel format. Samplers are
-// made to sit in argument buffers, for the heaps.
+// made to sit in argument buffers, for the heaps, and a heap is a buffer
+// in shared memory whose entries are written in place.
 
 #include "metal_resource.h"
 
 #include "capabilities_core.h"
 #include "invariant.h"
 #include "metal_names.h"
+
+#include <string.h>
 
 static uint64_t HandleOf(id object)
 {
@@ -187,6 +190,77 @@ mrhiResult mrhiMetalCreateSampler(id<MTLDevice> device, const mrhiSamplerDef* de
         }
     }
     return mrhi_success;
+}
+
+mrhiResult mrhiMetalCreateHeap(id<MTLDevice> device, uint64_t resourcesAt, uint32_t entries,
+                               const char* label, size_t labelLength, uint64_t* handleOut)
+{
+    uint64_t bytes = resourcesAt + (uint64_t)entries * MRHI_METAL_HEAP_ENTRY_BYTES;
+    @autoreleasepool
+    {
+        id<MTLBuffer> buffer = [device newBufferWithLength:bytes
+                                                   options:MTLResourceStorageModeShared];
+        *handleOut = HandleOf(buffer);
+        if (buffer == nil)
+        {
+            return mrhi_errorCapacity;
+        }
+        memset(buffer.contents, 0, bytes);
+        if (labelLength > 0)
+        {
+            buffer.label = mrhiMetalLabel(label, labelLength);
+        }
+    }
+    return mrhi_success;
+}
+
+// Writes an entry's 8 bytes at its offset in a heap.
+static void WriteEntry(uint64_t heap, uint64_t at, uint64_t value)
+{
+    id<MTLBuffer> buffer = mrhiMetalObject(heap);
+    MRHI_ASSERT(at + MRHI_METAL_HEAP_ENTRY_BYTES <= buffer.length);
+    memcpy((unsigned char*)buffer.contents + at, &value, sizeof(value));
+}
+
+// A resource id's 8 bytes.
+static uint64_t ValueOf(MTLResourceID resource) API_AVAILABLE(macos(13.0), ios(16.0))
+{
+    uint64_t value = 0;
+    static_assert(sizeof(resource) == sizeof(value), "a resource id is 8 bytes");
+    memcpy(&value, &resource, sizeof(value));
+    return value;
+}
+
+void mrhiMetalWriteHeapEntry(uint64_t heap, uint64_t resourcesAt, uint32_t index,
+                             const mrhiDriverHeapEntry* entry)
+{
+    uint64_t value = 0;
+    // Heaps are granted only from macOS 13 and iOS 16.
+    if (@available(macOS 13.0, iOS 16.0, *))
+    {
+        if (entry->kind == mrhi_heapStorageBuffer)
+        {
+            id<MTLBuffer> buffer = mrhiMetalObject(entry->handle);
+            value = buffer.gpuAddress + entry->offset;
+        }
+        else
+        {
+            id<MTLTexture> view = mrhiMetalObject(entry->handle);
+            value = ValueOf(view.gpuResourceID);
+        }
+    }
+    WriteEntry(heap, resourcesAt + (uint64_t)index * MRHI_METAL_HEAP_ENTRY_BYTES, value);
+}
+
+void mrhiMetalWriteHeapSampler(uint64_t heap, uint32_t index, uint64_t sampler)
+{
+    uint64_t value = 0;
+    if (@available(macOS 13.0, iOS 16.0, *))
+    {
+        id<MTLSamplerState> state = mrhiMetalObject(sampler);
+        value = ValueOf(state.gpuResourceID);
+    }
+    WriteEntry(heap, (uint64_t)index * MRHI_METAL_HEAP_ENTRY_BYTES, value);
 }
 
 id<MTLCounterSet> mrhiMetalTimestampCounters(id<MTLDevice> device)

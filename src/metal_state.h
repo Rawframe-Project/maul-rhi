@@ -62,6 +62,8 @@ typedef struct mrhiMetalEncoder
     // buffer, and the device's workgroupsPerDimension.
     id<MTLComputePipelineState> guard;
     uint32_t workgroupsPerDimension;
+    // Where a heap's resource entries start (metal_resource.h).
+    uint64_t heapResourcesAt;
     id<MTLCommandBuffer> commands;
     id<MTLDepthStencilState> noDepth;
     id<MTLRenderCommandEncoder> render;
