@@ -5,6 +5,45 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.38.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.1...v0.38.2) (2026-12-05)
+
+### Fixed
+
+- On Direct3D 12, a search lists an adapter only if it can load every
+  storage format of the floor. The driver binds read-only storage
+  textures as unordered access views, so reading one is a typed UAV
+  load, which D3D12 guarantees only for `r32float`, `r32uint` and
+  `r32sint`. An adapter is now listed only if it reports typed UAV
+  loads and stores for `rgba8unorm`, `rgba16float`, `r32float`,
+  `rg32float`, `rgba32float`, `r32uint` and `r32sint`. Before, a
+  shader reading such a binding on an adapter that lacked one of them
+  reached a load the device does not support. WARP reports all of them.
+  ([#632](https://github.com/Rawframe-Project/maul-rhi/pull/632),
+  closes [#629](https://github.com/Rawframe-Project/maul-rhi/issues/629))
+- Metal no longer fuses a multiply and an add in cooked MSL.
+  Metal's compiler turns `a * b + c` into a fused multiply-add,
+  even under `MTLMathModeSafe`, so Metal rounded differently from the
+  other APIs. Every entry's MSL from `tools/mrhi_msl.py` now opens with
+  `#pragma clang fp contract(off)`, and the stamp check refuses a
+  committed container whose MSL lacks it, as it refuses DXIL built
+  without `-Gis`. All committed containers are regenerated. Shader
+  cooks that write their own MSL should open it with the same pragma.
+  The container format is unchanged.
+  ([#634](https://github.com/Rawframe-Project/maul-rhi/pull/634),
+  closes [#630](https://github.com/Rawframe-Project/maul-rhi/issues/630))
+- Metal compiles MSL with the precise math functions as well as the
+  safe math mode, so Metal results change: the safe mode alone left
+  the functions fast, and `sqrt` was a unit in the last place off on
+  28% of the normal inputs measured, where the other APIs round
+  correctly. Where Metal has the option (macOS 15 and iOS 18 on) the
+  driver sets `mathFloatingPointFunctions` to precise; before those
+  versions fast math is off, which already selects the precise
+  functions. A cook that builds a metallib should pass
+  `-fmetal-math-fp32-functions=precise` beside
+  `-fmetal-math-mode=safe`.
+  ([#637](https://github.com/Rawframe-Project/maul-rhi/pull/637),
+  closes [#636](https://github.com/Rawframe-Project/maul-rhi/issues/636))
+
 ## [0.38.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.0...v0.38.1) (2026-12-05)
 
 ### Fixed
