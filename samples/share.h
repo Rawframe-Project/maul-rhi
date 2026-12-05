@@ -7,8 +7,13 @@
 // are NT handles, which DuplicateHandle copies into the consumer and an
 // inherited pipe carries the descriptions. On Apple systems they are
 // mach port send rights, which a mach message moves to the consumer
-// through a bootstrap name of the producer's. Elsewhere they are file
-// descriptors, which SCM_RIGHTS moves over an inherited Unix socket.
+// through a bootstrap name of the producer's. Any process of the same
+// user can look that name up, or check it in first: the producer
+// answers only its own child's request and the consumer takes rights
+// only from its parent, by the messages' audit tokens, so another
+// process can make the sample fail but never take or give its textures.
+// Elsewhere they are file descriptors, which SCM_RIGHTS moves over an
+// inherited Unix socket.
 
 #ifndef MAUL_RHI_SAMPLES_SHARE_H
 #define MAUL_RHI_SAMPLES_SHARE_H

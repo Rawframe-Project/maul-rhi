@@ -22,6 +22,7 @@
 #include <string.h>
 
 #if defined(__APPLE__)
+#include <bsm/libbsm.h>
 #include <crt_externs.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
@@ -89,10 +90,17 @@ bool ShareStart(ShareChild* child)
     return true;
 }
 
-// Copies a handle into the consumer, closing this side's: the
-// consumer's, or 0.
-static uint64_t Duplicate(const ShareChild* child, uint64_t handle)
+// Copies a handle into the consumer when asked to, and closes this
+// side's either way: DUPLICATE_CLOSE_SOURCE closes it whether or not the
+// copy succeeds, and a handle never offered to DuplicateHandle is closed
+// here. The consumer's handle, or 0.
+static uint64_t Move(const ShareChild* child, uint64_t handle, bool copy)
 {
+    if (!copy)
+    {
+        CloseHandle((HANDLE)(uintptr_t)handle);
+        return 0;
+    }
     HANDLE theirs = nullptr;
     if (!DuplicateHandle(GetCurrentProcess(), (HANDLE)(uintptr_t)handle,
                          (HANDLE)(uintptr_t)child->process, &theirs, 0, FALSE,
@@ -109,17 +117,15 @@ bool ShareSend(ShareChild* child, const mrhiSharedTexture* shared, size_t count)
     bool ok = child->started && count <= SHARE_MAX;
     for (size_t i = 0; i < count; ++i)
     {
-        moved[i] = shared[i];
-        moved[i].memory = ok ? Duplicate(child, shared[i].memory) : 0;
-        moved[i].timeline = ok ? Duplicate(child, shared[i].timeline) : 0;
-        ok = ok && moved[i].memory != 0 && moved[i].timeline != 0;
-        if (moved[i].memory == 0)
+        uint64_t memory = Move(child, shared[i].memory, ok);
+        ok = ok && memory != 0;
+        uint64_t timeline = Move(child, shared[i].timeline, ok);
+        ok = ok && timeline != 0;
+        if (i < SHARE_MAX)
         {
-            CloseHandle((HANDLE)(uintptr_t)shared[i].memory);
-        }
-        if (moved[i].timeline == 0)
-        {
-            CloseHandle((HANDLE)(uintptr_t)shared[i].timeline);
+            moved[i] = shared[i];
+            moved[i].memory = memory;
+            moved[i].timeline = timeline;
         }
     }
     if (!child->started)
@@ -257,6 +263,11 @@ int ShareWait(ShareChild* child, uint32_t seconds)
 
 #ifdef __APPLE__
 
+// Receives with the sender's audit token, which names its process.
+#define RECEIVE_AUDITED                                                                            \
+    (MACH_RCV_MSG | MACH_RCV_TIMEOUT | MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |          \
+     MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT))
+
 // The consumer's request: a send-once right for the reply.
 typedef struct Request
 {
@@ -309,11 +320,25 @@ bool ShareSend(ShareChild* child, const mrhiSharedTexture* shared, size_t count)
     struct
     {
         Request request;
-        mach_msg_trailer_t trailer;
+        mach_msg_audit_trailer_t trailer;
     } asked = {0};
-    ok = ok &&
-         mach_msg(&asked.request.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(asked),
-                  (mach_port_t)child->connection, MESSAGE_MS, MACH_PORT_NULL) == MACH_MSG_SUCCESS;
+    // Any process of the user may look the name up: only the consumer's
+    // request is answered, and another's is dropped.
+    bool fromChild = false;
+    uint64_t deadline = ShareNow() + MESSAGE_MS;
+    while (ok && !fromChild && ShareNow() < deadline)
+    {
+        memset(&asked, 0, sizeof(asked));
+        ok = mach_msg(&asked.request.header, RECEIVE_AUDITED, 0, sizeof(asked),
+                      (mach_port_t)child->connection, MESSAGE_MS,
+                      MACH_PORT_NULL) == MACH_MSG_SUCCESS;
+        fromChild = ok && audit_token_to_pid(asked.trailer.msgh_audit) == (pid_t)child->process;
+        if (ok && !fromChild)
+        {
+            mach_msg_destroy(&asked.request.header);
+        }
+    }
+    ok = ok && fromChild;
     Reply reply = {0};
     reply.header.msgh_bits =
         MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0, MACH_MSGH_BITS_COMPLEX);
@@ -343,7 +368,7 @@ bool ShareSend(ShareChild* child, const mrhiSharedTexture* shared, size_t count)
             mach_port_deallocate(mach_task_self(), (mach_port_t)shared[i].memory);
             mach_port_deallocate(mach_task_self(), (mach_port_t)shared[i].timeline);
         }
-        if (asked.request.header.msgh_remote_port != MACH_PORT_NULL)
+        if (fromChild && asked.request.header.msgh_remote_port != MACH_PORT_NULL)
         {
             mach_port_deallocate(mach_task_self(), asked.request.header.msgh_remote_port);
         }
@@ -383,13 +408,19 @@ bool ShareReceive(int argc, char** argv, mrhiSharedTexture* shared, size_t count
     struct
     {
         Reply reply;
-        mach_msg_trailer_t trailer;
+        mach_msg_audit_trailer_t trailer;
     } got = {0};
     bool ok = mach_msg(&request.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(request), 0,
                        MACH_PORT_NULL, MESSAGE_MS, MACH_PORT_NULL) == MACH_MSG_SUCCESS &&
-              mach_msg(&got.reply.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(got), answer,
-                       MESSAGE_MS, MACH_PORT_NULL) == MACH_MSG_SUCCESS;
-    ok = ok && (got.reply.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 &&
+              mach_msg(&got.reply.header, RECEIVE_AUDITED, 0, sizeof(got), answer, MESSAGE_MS,
+                       MACH_PORT_NULL) == MACH_MSG_SUCCESS;
+    // Only the producer, this process's parent, answers.
+    bool fromParent = ok && audit_token_to_pid(got.trailer.msgh_audit) == getppid();
+    if (ok && !fromParent)
+    {
+        mach_msg_destroy(&got.reply.header);
+    }
+    ok = fromParent && (got.reply.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 &&
          got.reply.body.msgh_descriptor_count == 2 * SHARE_MAX && got.reply.count == count;
     for (size_t i = 0; ok && i < count; ++i)
     {
@@ -476,9 +507,10 @@ bool ShareSend(ShareChild* child, const mrhiSharedTexture* shared, size_t count)
         memcpy(CMSG_DATA(header), fds, 2 * count * sizeof(int));
         ok = sendmsg((int)child->connection, &message, MSG_NOSIGNAL) == (ssize_t)data.iov_len;
     }
-    for (size_t i = 0; i < 2 * count && i < 2 * SHARE_MAX; ++i)
+    for (size_t i = 0; i < count; ++i)
     {
-        close(fds[i]);
+        close((int)shared[i].memory);
+        close((int)shared[i].timeline);
     }
     if (child->connection != 0)
     {

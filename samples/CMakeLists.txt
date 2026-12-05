@@ -68,8 +68,12 @@ maul_rhi_add_sample(two_windows WINDOW)
 maul_rhi_add_sample(present_states WINDOW)
 maul_rhi_add_sample(device_loss)
 # Another process of the sample's own opens the textures, which the web
-# has no way to start.
-if(NOT maul_rhi_web)
+# has no way to start; on iOS, Metal shares no textures. On macOS the
+# mach messages' audit tokens are read through libbsm.
+if(NOT maul_rhi_web AND NOT IOS)
     maul_rhi_add_sample(shared_viewport)
     target_sources(sample_shared_viewport PRIVATE share.c)
+    if(APPLE)
+        target_link_libraries(sample_shared_viewport PRIVATE bsm)
+    endif()
 endif()
