@@ -7,15 +7,6 @@ may change the API, the ABI and every data format.
 
 ## [0.38.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.1...v0.38.2) (2026-12-05)
 
-### Added
-
-- CI compiles every committed container's MSL with Xcode's `metal`
-  compiler (`tools/check_msl.py`, on the macOS 15 cell) and names each
-  entry Metal refuses, with Metal's errors and their lines. Before,
-  such MSL was refused only when a program created the shader.
-  ([#635](https://github.com/Rawframe-Project/maul-rhi/pull/635),
-  closes [#631](https://github.com/Rawframe-Project/maul-rhi/issues/631))
-
 ### Fixed
 
 - On Direct3D 12, a search lists an adapter only if it can load every
