@@ -5,6 +5,29 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.38.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.37.0...v0.38.0) (2026-12-05)
+
+### Added
+
+- The `shared_viewport` sample shows a viewport that another process
+  renders. It starts itself again as a consumer, moves each shared
+  texture's handles into it (NT handles with `DuplicateHandle` on
+  Windows, mach port rights in a mach message on macOS, file
+  descriptors with `SCM_RIGHTS` elsewhere), and passes each texture's
+  turn back and forth with `mrhiResource_HandOver` and
+  `mrhiTexture_IsSharedReady`, with no GPU waits. On macOS, the
+  processes take rights only from each other, by the messages' audit
+  tokens. Setting `MAUL_RHI_REQUIRE_SHARING` makes the sample fail when
+  the adapter lacks the `sharedTextures` feature; the `windows-d3d12`
+  and `metal` test presets set it. It passes on Direct3D 12 (an RTX
+  5080 and WARP), on Vulkan on Windows (an RTX 5080) and on Metal (an
+  Apple M5 Pro and the paravirtual GPU of the hosted macOS runners).
+  The file descriptor path is untested, since no Linux GPU driver on
+  hand grants `sharedTextures`
+  ([#617](https://github.com/Rawframe-Project/maul-rhi/issues/617)).
+  ([#616](https://github.com/Rawframe-Project/maul-rhi/pull/616),
+  closes [#543](https://github.com/Rawframe-Project/maul-rhi/issues/543))
+
 ## [0.37.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.36.1...v0.37.0) (2026-12-05)
 
 ### Added
