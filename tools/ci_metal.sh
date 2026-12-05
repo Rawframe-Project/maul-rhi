@@ -7,8 +7,18 @@
 # correctly made texture, which a program with no library code shows
 # (test/metal_usage_check.m). Where it does, the cell runs without that
 # one check, through $GITHUB_ENV, and with it again once the platform is
-# fixed.
+# fixed. Given msl, it first compiles every committed container's MSL with
+# Xcode's metal compiler (tools/check_msl.py), which no build does, since
+# the driver compiles MSL only when a shader is made. One cell does it:
+# Xcode 26 fetches that compiler as a component of its own, which the
+# macOS 15 image's Xcode ships.
+#
+# usage: ci_metal.sh [msl]
 set -euo pipefail
+
+if [ "${1:-}" = msl ]; then
+    python3 tools/check_msl.py
+fi
 
 binary=${RUNNER_TEMP:-/tmp}/metal_usage_check
 clang -fobjc-arc test/metal_usage_check.m -framework Metal -framework Foundation -o "$binary"
