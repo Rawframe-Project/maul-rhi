@@ -412,10 +412,13 @@ static void TestHostileDescriptions(void)
     mrhiTextureId texture = MakeShared(maker);
     const mrhiSharedTexture shared = Export(maker, texture);
     mrhiTextureId opened = {0};
+    // A description comes from the other process: a malformed one is bad
+    // data, never this program's misuse.
+    uint64_t misuse = mrhiDevice_GetMisuse(opener);
     for (int field = 0; field <= 15; ++field)
     {
         mrhiSharedTexture bad = Changed(shared, field);
-        CHECK(Import(opener, &bad, &opened) == mrhi_errorInvalid &&
+        CHECK(Import(opener, &bad, &opened) == mrhi_errorFormat &&
                   Diagnosed(opener, mrhi_diagnosticSharedTextureDef),
               "a malformed description");
     }
@@ -433,16 +436,19 @@ static void TestHostileDescriptions(void)
     other = shared;
     other.memory = shared.memory + 7;
     other.timeline = other.memory;
-    CHECK(Import(opener, &other, &opened) == mrhi_errorInvalid, "handles that name nothing");
+    CHECK(Import(opener, &other, &opened) == mrhi_errorFormat &&
+              Diagnosed(opener, mrhi_diagnosticSharedTextureDef),
+          "handles that name nothing");
     other = shared;
     other.timeline = shared.memory + 1;
-    CHECK(Import(opener, &other, &opened) == mrhi_errorInvalid, "handles of two textures");
+    CHECK(Import(opener, &other, &opened) == mrhi_errorFormat, "handles of two textures");
     other = shared;
     other.bytes += 4;
     CHECK(Import(opener, &other, &opened) == mrhi_errorPlatform, "memory other than described");
     other = shared;
     other.width = 32;
     CHECK(Import(opener, &other, &opened) == mrhi_errorPlatform, "a size other than the memory's");
+    CHECK(mrhiDevice_GetMisuse(opener) == misuse, "no misuse for what the other process sent");
     mrhiSharedTextureDef def = mrhiDefaultSharedTextureDef();
     def.shared = shared;
     CHECK(mrhiImportSharedTexture(nullptr, &def, &opened) == mrhi_errorInvalid, "no device");
@@ -454,9 +460,11 @@ static void TestHostileDescriptions(void)
           "a def without its cookie");
     opened = Opened(opener, &shared);
     mrhiTextureId twice = {0};
+    misuse = mrhiDevice_GetMisuse(opener);
     CHECK(Import(opener, &shared, &twice) == mrhi_errorState &&
-              Diagnosed(opener, mrhi_diagnosticSharedOpen),
-          "an export the device has open already");
+              Diagnosed(opener, mrhi_diagnosticSharedOpen) &&
+              mrhiDevice_GetMisuse(opener) == misuse,
+          "an export the device has open already, which counts no misuse");
     CHECK(Import(elsewhere, &shared, &twice) == mrhi_errorUnsupported, "still another adapter's");
     mrhiSharedTexture next = Export(maker, texture);
     CHECK(next.id != shared.id && mrhiDestroyTexture(opener, Opened(opener, &next)) == mrhi_success,
