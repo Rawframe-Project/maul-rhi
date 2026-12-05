@@ -201,8 +201,10 @@ mrhiLimits mrhiVulkanLimitsOf(const mrhiVulkanFacts* facts)
         .vertexAttributes =
             Smaller(limits->maxVertexInputAttributes, MRHI_VULKAN_VERTEX_ATTRIBUTES),
         .vertexStride = limits->maxVertexInputBindingStride,
-        .interStageVariables =
-            Smaller(limits->maxVertexOutputComponents, limits->maxFragmentInputComponents) / 4,
+        // Built-ins count against the components too: a vertex entry's
+        // position, or a fragment entry's, takes one variable's four.
+        .interStageVariables = Net(
+            Smaller(limits->maxVertexOutputComponents, limits->maxFragmentInputComponents) / 4, 1),
         .colorAttachments = limits->maxColorAttachments,
         // Vulkan has no such bound: every target may hold 16 bytes.
         .colorBytesPerSample = Clamp32((uint64_t)limits->maxColorAttachments * 16),
