@@ -12,7 +12,8 @@
 // destroyed buffer until the next frame retires it; and the options a
 // shader's MSL is compiled with, seen through the device's method the
 // suite swaps: the safe math mode with the precise math functions, or
-// without fast math before macOS 15 and iOS 18. Skipped where there is
+// without fast math before macOS 15 and iOS 18; and on macOS, shared
+// surfaces no maker exports refused before Metal sees them. Skipped where there is
 // no Metal adapter, unless MAUL_RHI_REQUIRE_METAL is set.
 
 #include "dirty_textures.h"
@@ -27,7 +28,9 @@
 #include "maul-rhi/vulkan.h"
 #include "shaders/noop_container.h"
 
+#import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
+#include <mach/mach.h>
 #import <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -358,6 +361,97 @@ static void CheckCompileOptions(mrhiDevice* device, id<MTLDevice> native)
     CHECK(mrhiDestroyShader(device, shader) == mrhi_success, "the shader ended");
 }
 
+#if TARGET_OS_OSX
+// Opens an exported description with its memory port swapped for a new
+// surface of the given pixel format, rows and planes: the status.
+static mrhiResult OpenSurface(mrhiDevice* device, const mrhiSharedTexture* exported, uint32_t pixel,
+                              size_t row, bool planar)
+{
+    NSMutableDictionary* properties = [NSMutableDictionary dictionaryWithDictionary:@{
+        (id)kIOSurfaceWidth : @(SIZE),
+        (id)kIOSurfaceHeight : @(SIZE),
+        (id)kIOSurfaceBytesPerElement : @(4),
+        (id)kIOSurfaceBytesPerRow : @(row),
+        (id)kIOSurfacePixelFormat : @(pixel),
+    }];
+    if (planar)
+    {
+        NSMutableArray* planes = [NSMutableArray array];
+        for (size_t i = 0; i < 2; ++i)
+        {
+            [planes addObject:@{
+                (id)kIOSurfacePlaneWidth : @(SIZE),
+                (id)kIOSurfacePlaneHeight : @(SIZE),
+                (id)kIOSurfacePlaneBytesPerElement : @(4),
+                (id)kIOSurfacePlaneBytesPerRow : @(row),
+                (id)kIOSurfacePlaneOffset : @(i * row * SIZE),
+                (id)kIOSurfacePlaneSize : @(row * SIZE),
+            }];
+        }
+        properties[(id)kIOSurfacePlaneInfo] = planes;
+        properties[(id)kIOSurfaceAllocSize] = @(2 * row * SIZE);
+    }
+    IOSurfaceRef surface = IOSurfaceCreate((CFDictionaryRef)properties);
+    CHECK(surface != nullptr, "a surface made by hand");
+    if (surface == nullptr)
+    {
+        return mrhi_errorPlatform;
+    }
+    mach_port_t port = IOSurfaceCreateMachPort(surface);
+    mrhiSharedTextureDef def = mrhiDefaultSharedTextureDef();
+    def.shared = *exported;
+    def.shared.memory = port;
+    def.shared.bytes = IOSurfaceGetAllocSize(surface);
+    def.shared.id = exported->id + 1;
+    mrhiTextureId opened = {0};
+    mrhiResult status = mrhiImportSharedTexture(device, &def, &opened);
+    if (status == mrhi_success)
+    {
+        CHECK(mrhiDestroyTexture(device, opened) == mrhi_success, "the opened texture ended");
+    }
+    (void)mach_port_deallocate(mach_task_self(), port);
+    CFRelease(surface);
+    return status;
+}
+
+// Surfaces no Metal maker shares, behind a description that is right in
+// every other field: rows not aligned as Metal needs, on which Metal
+// aborts the process, two planes, and another pixel format, are memory
+// other than described. A surface of the maker's own properties opens.
+static void CheckSharedSurfaces(mrhiDevice* device)
+{
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = SIZE;
+    def.height = SIZE;
+    def.usage = mrhi_textureSampled | mrhi_textureCopyDestination | mrhi_textureShared;
+    mrhiTextureId texture = {0};
+    mrhiSharedTexture exported = {0};
+    bool ready = false;
+    CHECK(mrhiCreateTexture(device, &def, &texture) == mrhi_success &&
+              mrhiTexture_IsSharedReady(device, texture, &ready) == mrhi_success && ready &&
+              mrhiTexture_ExportShared(device, texture, &exported) == mrhi_success,
+          "a shared texture exported");
+    const uint32_t rgba = 0x52474241u;
+    const uint32_t bgra = 0x42475241u;
+    const size_t row = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, SIZE * 4);
+    @autoreleasepool
+    {
+        CHECK(OpenSurface(device, &exported, rgba, SIZE * 4 + 4, false) == mrhi_errorPlatform,
+              "rows Metal cannot use refused");
+        CHECK(OpenSurface(device, &exported, rgba, row, true) == mrhi_errorPlatform,
+              "two planes refused");
+        CHECK(OpenSurface(device, &exported, bgra, row, false) == mrhi_errorPlatform,
+              "another pixel format refused");
+        CHECK(OpenSurface(device, &exported, rgba, row, false) == mrhi_success,
+              "the maker's own properties opened");
+    }
+    (void)mach_port_deallocate(mach_task_self(), (mach_port_t)exported.memory);
+    (void)mach_port_deallocate(mach_task_self(), (mach_port_t)exported.timeline);
+    CHECK(mrhiDestroyTexture(device, texture) == mrhi_success, "the exported texture ended");
+}
+#endif
+
 static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiDeviceDef deviceDef = mrhiDefaultDeviceDef();
@@ -368,6 +462,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     deviceDef.features.textureCompressionBc = granted.textureCompressionBc;
     deviceDef.features.textureCompressionEtc2 = granted.textureCompressionEtc2;
     deviceDef.features.textureCompressionAstc = granted.textureCompressionAstc;
+    deviceDef.features.sharedTextures = granted.sharedTextures;
     mrhiDevice* device = nullptr;
     mrhiRequestId opened = {0};
     mrhiInstanceNotification record;
@@ -415,6 +510,12 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
                            &deviceDef.features);
         CheckCompileOptions(device, (id<MTLDevice>)native);
     }
+#if TARGET_OS_OSX
+    if (granted.sharedTextures)
+    {
+        CheckSharedSurfaces(device);
+    }
+#endif
     CheckGuardedDispatch(device);
     CheckGuardedTables(device);
     CheckGuardedIndices(device);
