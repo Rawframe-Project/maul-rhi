@@ -5,6 +5,27 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.39.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.2...v0.39.0) (2026-12-05)
+
+### Changed
+
+- **Breaking, for programs that open shared textures:**
+  `mrhiImportSharedTexture` returns `mrhi_errorFormat`, not
+  `mrhi_errorInvalid`, for a malformed description, and a handle that
+  names nothing now counts as one. The description comes from the other
+  process, so neither that refusal nor an export the device has open
+  already (still `mrhi_errorState`) counts a misuse any more: before,
+  the peer process moved the importer's misuse counter. Both refusals
+  still record their diagnostics, `mrhi_diagnosticSharedTextureDef` and
+  `mrhi_diagnosticSharedOpen`. `mrhi_errorInvalid` and a misuse stay
+  for what the program itself passes: a NULL argument, a def without
+  its cookie, or a label that is not UTF-8. A program that branched on
+  `mrhi_errorInvalid` from this call should check `mrhi_errorFormat`.
+  Shader cooks and drivers built outside the tree see nothing: the SPI
+  is unchanged. `contract_version` rises to 52.
+  ([#640](https://github.com/Rawframe-Project/maul-rhi/pull/640),
+  closes [#638](https://github.com/Rawframe-Project/maul-rhi/issues/638))
+
 ## [0.38.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.1...v0.38.2) (2026-12-05)
 
 ### Fixed
