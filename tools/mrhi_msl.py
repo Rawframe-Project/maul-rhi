@@ -27,6 +27,12 @@
 # path, the one this release pins (tools/shader_tools.py), or the script
 # refuses to run.
 #
+# Every entry's MSL opens with FP_CONTRACT. Metal's compiler otherwise fuses
+# a * b + c into one rounding, under MTLMathModeSafe too, so Metal would
+# compute something other than the other APIs; the pragma keeps each
+# operation's rounding, as -Gis does for DXC (tools/mrhi_dxil.py), and the
+# stamp check (tools/shader_stamp.py) refuses a container whose MSL lacks it.
+#
 # usage: mrhi_msl.py SPIRV REFLECTION DIR
 
 import importlib.util
@@ -39,6 +45,8 @@ import sys
 import tempfile
 
 MSL_VERSION = "20300"
+# What opens every entry's MSL: no contraction of multiplies and adds.
+FP_CONTRACT = "#pragma clang fp contract(off)\n"
 HEAP_MSL_VERSION = "30000"
 # The sets the heaps are crossed from, and SPIRV-Cross's names for their
 # argument buffers and the buffer sizes.
@@ -214,7 +222,7 @@ def main():
                 print(f"mrhi_msl: {error}", file=sys.stderr)
                 return 1
             with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(text)
+                f.write(FP_CONTRACT + text)
     return 0
 
 if __name__ == "__main__":
