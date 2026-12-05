@@ -5,6 +5,38 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.38.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.0...v0.38.1) (2026-12-05)
+
+### Fixed
+
+- Parsing a shader container no longer compares every pair of an
+  entry's interface records. A valid container of 4096 entries that
+  each named the same 4096 inputs took about 3.4·10¹⁰ comparisons, and
+  `mrhiCreateShader` parses before any limit check, so a container
+  from an untrusted source could hold the call for minutes (228 s in a
+  Windows debug build). Each section's records are now sorted by
+  location once, and each entry's range is checked in time linear in
+  its length. The format and the containers the parse accepts are
+  unchanged.
+  ([#625](https://github.com/Rawframe-Project/maul-rhi/pull/625),
+  closes [#622](https://github.com/Rawframe-Project/maul-rhi/issues/622))
+- On Vulkan, `interStageVariables` leaves room for the position
+  built-in, which Vulkan counts against `maxVertexOutputComponents` and
+  `maxFragmentInputComponents`. Every Vulkan adapter now reports one
+  variable fewer (31 instead of 32 on lavapipe and most desktop GPUs),
+  and a device with Vulkan's least, 64 components, falls below the
+  floor of 16 and is no longer listed.
+  ([#624](https://github.com/Rawframe-Project/maul-rhi/pull/624),
+  closes [#621](https://github.com/Rawframe-Project/maul-rhi/issues/621))
+- On Vulkan, `textureDimension2d` is the smallest of
+  `maxImageDimension2D`, `maxImageDimensionCube`, `maxFramebufferWidth`,
+  `maxFramebufferHeight` and `maxViewportDimensions`, since the limit
+  also bounds cube textures, render targets and viewports. Before, a
+  device whose cube, framebuffer or viewport limit was below its 2D
+  image limit was handed sizes past it.
+  ([#626](https://github.com/Rawframe-Project/maul-rhi/pull/626),
+  closes [#623](https://github.com/Rawframe-Project/maul-rhi/issues/623))
+
 ## [0.38.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.37.0...v0.38.0) (2026-12-05)
 
 ### Added
