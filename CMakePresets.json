@@ -260,6 +260,7 @@
       "environment": {
         "MAUL_RHI_REQUIRE_METAL": "1",
         "MAUL_RHI_REQUIRE_SURFACE": "1",
+        "MAUL_RHI_REQUIRE_SHARING": "1",
         "MTL_DEBUG_LAYER": "1",
         "MTL_SHADER_VALIDATION": "1"
       }
@@ -283,6 +284,7 @@
       "environment": {
         "MAUL_RHI_REQUIRE_D3D12": "1",
         "MAUL_RHI_REQUIRE_SURFACE": "1",
+        "MAUL_RHI_REQUIRE_SHARING": "1",
         "MAUL_RHI_REQUIRE_BINDLESS": "1",
         "MAUL_RHI_REQUIRE_STATISTICS": "1",
         "MAUL_RHI_REQUIRE_TIMESTAMPS": "1",
