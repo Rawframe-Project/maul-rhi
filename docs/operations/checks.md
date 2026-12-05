@@ -75,7 +75,7 @@ The Linux presets run Vulkan on lavapipe and set, through their test presets:
 | `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`, `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true` | The validation layer with synchronization validation; any "Validation Error" in a test's output fails it. |
 | `LVP_POISON_MEMORY=true` | Lavapipe fills new memory with nonzero bytes, so a read of memory nothing wrote fails reliably. |
 
-The other presets set their platform's counterparts: `MAUL_RHI_REQUIRE_METAL` with `MTL_DEBUG_LAYER` and `MTL_SHADER_VALIDATION`, `MAUL_RHI_REQUIRE_D3D12` with `MAUL_RHI_D3D12_DEBUG` for the debug layer and GPU-based validation, `MAUL_RHI_REQUIRE_WEBGPU` for headless Chrome. A test that finds no adapter and is not required exits 77 and counts as skipped; CI fails any cell with a skipped test, so a preset excludes by name the tests its runner cannot run, with the reason in its description.
+The other presets set their platform's counterparts: `MAUL_RHI_REQUIRE_METAL` with `MTL_DEBUG_LAYER` and `MTL_SHADER_VALIDATION`, `MAUL_RHI_REQUIRE_D3D12` with `MAUL_RHI_D3D12_DEBUG` for the debug layer and GPU-based validation, `MAUL_RHI_REQUIRE_WEBGPU` for headless Chrome. The D3D12 and Metal presets also set `MAUL_RHI_REQUIRE_SHARING`, under which the shared viewport sample fails on an adapter without `sharedTextures`; without it, the sample passes after printing that the adapter shares nothing, as on lavapipe. A test that finds no adapter and is not required exits 77 and counts as skipped; CI fails any cell with a skipped test, so a preset excludes by name the tests its runner cannot run, with the reason in its description.
 
 ## Labels
 

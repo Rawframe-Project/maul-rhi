@@ -67,3 +67,9 @@ maul_rhi_add_sample(hdr_surface WINDOW)
 maul_rhi_add_sample(two_windows WINDOW)
 maul_rhi_add_sample(present_states WINDOW)
 maul_rhi_add_sample(device_loss)
+# Another process of the sample's own opens the textures, which the web
+# has no way to start.
+if(NOT maul_rhi_web)
+    maul_rhi_add_sample(shared_viewport)
+    target_sources(sample_shared_viewport PRIVATE share.c)
+endif()

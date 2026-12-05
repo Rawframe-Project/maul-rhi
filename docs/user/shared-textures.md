@@ -22,6 +22,8 @@ The maker has the first turn. In its turn, a side's frames import the texture wi
 
 A frame may hand over a texture none of its passes uses. A consumer of a producer faster than itself relies on that: with a ring of three or four textures, the consumer keeps the newest that is ready on its side, draws it, and hands back the others in the same frame without drawing them. The producer then always finds a texture of its own, and the consumer always draws the newest. Two textures are not enough: the producer would wait while the consumer holds one and the other is on its way.
 
+`samples/shared_viewport.c` runs the whole exchange across two processes. It starts itself again as the consumer, moves the handles with `DuplicateHandle`, `SCM_RIGHTS` or a mach message, renders into a ring of three textures, and checks each picture the consumer shows. Its consumer has no message telling it which frame a texture holds, so it reads every texture that has become its own before it draws the newest, and hands the others back one frame later than a program that knows would.
+
 ## Lifetime
 
 Either side may destroy its texture at any time; the other side's stays valid. A texture whose other side is gone is never ready again once it has been handed over, and the same holds when the other process exits or loses its device in its turn. The program learns that by its own means, such as the connection it moved the handles over, and destroys the texture.
