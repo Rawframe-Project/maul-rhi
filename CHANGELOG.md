@@ -5,6 +5,15 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.38.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.0...v0.38.1) (2026-12-05)
+
+
+### Fixed
+
+* **shader:** check a container's interface locations once per section ([#625](https://github.com/Rawframe-Project/maul-rhi/issues/625)) ([d19004c](https://github.com/Rawframe-Project/maul-rhi/commit/d19004c4a1aed53bc5a3ed61a8ddf247d73ed81a)), closes [#622](https://github.com/Rawframe-Project/maul-rhi/issues/622)
+* **vulkan:** bound textureDimension2d by cube, framebuffer and viewport ([#626](https://github.com/Rawframe-Project/maul-rhi/issues/626)) ([9a48638](https://github.com/Rawframe-Project/maul-rhi/commit/9a4863841995afa100ae37e27803f2c55298f6e2)), closes [#623](https://github.com/Rawframe-Project/maul-rhi/issues/623)
+* **vulkan:** leave room for the position in interStageVariables ([#624](https://github.com/Rawframe-Project/maul-rhi/issues/624)) ([8a92246](https://github.com/Rawframe-Project/maul-rhi/commit/8a92246d45dbfdf36a69cc20a9fc1e9b96df56de)), closes [#621](https://github.com/Rawframe-Project/maul-rhi/issues/621)
+
 ## [0.38.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.37.0...v0.38.0) (2026-12-05)
 
 ### Added
