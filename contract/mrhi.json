@@ -2377,7 +2377,7 @@
               "mapping": {
                 "vulkan": {
                   "class": "direct",
-                  "note": "maxImageDimension2D"
+                  "note": "the smallest of maxImageDimension2D, maxImageDimensionCube, maxFramebufferWidth, maxFramebufferHeight and maxViewportDimensions"
                 },
                 "d3d12": {
                   "class": "direct",
@@ -23526,5 +23526,5 @@
       ]
     }
   ],
-  "contract_version": 50
+  "contract_version": 51
 }

@@ -235,6 +235,22 @@ static void TestLimits(void)
           "the smaller components less the position's four");
     facts.properties.properties.limits.maxFragmentInputComponents = 2;
     CHECK(mrhiVulkanLimitsOf(&facts).interStageVariables == 0, "no variable past the position");
+    // A 2D texture's side bounds cube textures, render targets and
+    // viewports too.
+    VkPhysicalDeviceLimits* sides = &facts.properties.properties.limits;
+    sides->maxImageDimension2D = sides->maxImageDimensionCube = 16384;
+    sides->maxFramebufferWidth = sides->maxFramebufferHeight = 16384;
+    sides->maxViewportDimensions[0] = sides->maxViewportDimensions[1] = 16384;
+    CHECK(mrhiVulkanLimitsOf(&facts).textureDimension2d == 16384, "every side alike");
+    uint32_t* each[] = {&sides->maxImageDimension2D,      &sides->maxImageDimensionCube,
+                        &sides->maxFramebufferWidth,      &sides->maxFramebufferHeight,
+                        &sides->maxViewportDimensions[0], &sides->maxViewportDimensions[1]};
+    for (size_t i = 0; i < sizeof(each) / sizeof(each[0]); ++i)
+    {
+        *each[i] = 8192;
+        CHECK(mrhiVulkanLimitsOf(&facts).textureDimension2d == 8192, "the smallest side");
+        *each[i] = 16384;
+    }
 }
 
 int main(void)
