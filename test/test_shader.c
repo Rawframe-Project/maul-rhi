@@ -1005,6 +1005,72 @@ static void TestRecordLimit(void)
     CHECK(WithInputs(MRHI_MAX_CONTAINER_RECORDS + 1) == mrhi_errorFormat, "one record too many");
 }
 
+// A container of the most vertex entries, each naming every one of the
+// most inputs, at unique locations or with the last input at the
+// first's. Comparing each entry's inputs pair by pair would take
+// billions of steps; the parse takes about as many as the ranges hold.
+static mrhiResult WithSharedRanges(bool repeated)
+{
+    const uint32_t count = MRHI_MAX_CONTAINER_RECORDS;
+    const size_t name = 8;
+    const size_t sizes[] = {count * name, (size_t)count * 48, (size_t)count * 8, 20, 8};
+    const uint32_t types[] = {2, 3, 5, 8, 9};
+    size_t offsets[5];
+    size_t size = 64 + 5 * 24;
+    for (int i = 0; i < 5; ++i)
+    {
+        offsets[i] = size;
+        size += (sizes[i] + 7) & ~(size_t)7;
+    }
+    uint8_t* bytes = calloc(size, 1);
+    CHECK(bytes != nullptr, "room for the container");
+    if (bytes == nullptr)
+    {
+        return mrhi_errorCapacity;
+    }
+    memcpy(bytes, "MRSC", 4);
+    Put32(bytes + 4, 4);
+    Put64(bytes + 8, size);
+    Put32(bytes + 48, 5);
+    for (int i = 0; i < 5; ++i)
+    {
+        uint8_t* record = bytes + 64 + i * 24;
+        Put32(record, types[i]);
+        Put64(record + 8, offsets[i]);
+        Put64(record + 16, sizes[i]);
+    }
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        char text[16];
+        snprintf(text, sizeof(text), "e%07u", (unsigned)i);
+        memcpy(bytes + offsets[0] + i * name, text, name);
+        uint8_t* entry = bytes + offsets[1] + (size_t)i * 48;
+        Put32(entry, mrhi_stageVertex);
+        Put32(entry + 4, (uint32_t)(i * name));
+        Put32(entry + 8, (uint32_t)name);
+        Put16(entry + 26, (uint16_t)count);
+        uint8_t* input = bytes + offsets[2] + (size_t)i * 8;
+        Put32(input, repeated && i == count - 1 ? 0 : i);
+        input[4] = mrhi_scalarFloat32;
+        input[5] = 4;
+    }
+    Put32(bytes + offsets[3], 0x07230203u);
+    Put32(bytes + offsets[3] + 4, 0x00010300u);
+    memcpy(bytes + offsets[4], "fn x(){}", 8);
+    mrhiSha256(bytes + 48, size - 48, bytes + 16);
+    mrhiContainer container;
+    mrhiResult status = mrhiParseContainer(bytes, size, &container);
+    free(bytes);
+    return status;
+}
+
+static void TestSharedRanges(void)
+{
+    CHECK(WithSharedRanges(false) == mrhi_success, "the most entries sharing the most inputs");
+    CHECK(WithSharedRanges(true) == mrhi_errorFormat,
+          "the last of the most inputs repeating the first's location");
+}
+
 // Every single-bit flip of the default container is refused: the digest
 // covers every byte past it, and the header's fields before it are all
 // checked.
@@ -1835,6 +1901,7 @@ int main(int argc, char** argv)
     TestMetalHeaps();
     TestMetalSources();
     TestRecordLimit();
+    TestSharedRanges();
     TestEveryFlip();
     TestCreate();
     TestRefusals();

@@ -340,18 +340,34 @@ MRHI_NODISCARD static bool IsEntryValid(const mrhiContainer* container, uint32_t
     return true;
 }
 
-// Whether the locations of a range of interface records are unique.
-// Whether an entry's inputs, outputs and variables each have unique
-// locations.
-MRHI_NODISCARD static bool AreEntryLocationsUnique(const mrhiContainer* container,
-                                                   mrhiShaderEntry entry)
+// Whether each entry's inputs, outputs and variables have unique
+// locations. The inputs' and variables' next records of each location
+// are found once per section, so entries that share long ranges cost
+// only the ranges' lengths.
+MRHI_NODISCARD static bool AreLocationsUnique(const mrhiContainer* container)
 {
-    return mrhiAreInterfaceLocationsUnique(container->inputs, entry.firstInput, entry.inputCount,
-                                           false) &&
-           mrhiAreInterfaceLocationsUnique(container->outputs, entry.firstOutput, entry.outputCount,
-                                           true) &&
-           mrhiAreInterfaceLocationsUnique(container->variables, entry.firstVariable,
-                                           entry.variableCount, false);
+    uint16_t order[MRHI_MAX_CONTAINER_RECORDS];
+    uint16_t next[MRHI_MAX_CONTAINER_RECORDS];
+    mrhiFindNextLocations(container->inputs, container->inputCount, order, next);
+    for (uint32_t i = 0; i < container->entryCount; ++i)
+    {
+        mrhiShaderEntry entry = mrhiContainerEntry(container, i);
+        if (!mrhiAreRangeLocationsUnique(next, entry.firstInput, entry.inputCount) ||
+            !mrhiAreOutputLocationsUnique(container->outputs, entry.firstOutput, entry.outputCount))
+        {
+            return false;
+        }
+    }
+    mrhiFindNextLocations(container->variables, container->variableCount, order, next);
+    for (uint32_t i = 0; i < container->entryCount; ++i)
+    {
+        mrhiShaderEntry entry = mrhiContainerEntry(container, i);
+        if (!mrhiAreRangeLocationsUnique(next, entry.firstVariable, entry.variableCount))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 // Whether WebGPU allows a storage texture's access to its format. It
@@ -816,12 +832,16 @@ MRHI_NODISCARD static bool AreRecordsValid(mrhiContainer* container)
     for (uint32_t i = 0; i < container->entryCount; ++i)
     {
         mrhiShaderEntry entry = mrhiContainerEntry(container, i);
-        if (!IsEntryValid(container, i) || !AreEntryLocationsUnique(container, entry))
+        if (!IsEntryValid(container, i))
         {
             return false;
         }
         container->builtins |= entry.builtins;
         container->heapUses |= entry.heapUses;
+    }
+    if (!AreLocationsUnique(container))
+    {
+        return false;
     }
     // WGSL reads no heaps yet and has no view index or 64-bit integers: a
     // container using any has no WGSL, and one using none needs it.
