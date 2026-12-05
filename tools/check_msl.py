@@ -78,7 +78,8 @@ def compile_msl(work, header, entry, code):
     path = os.path.join(work, f"{os.path.basename(header)}.{entry}.metal")
     with open(path, "wb") as f:
         f.write(code)
-    result = subprocess.run(["xcrun", "-sdk", "macosx", "metal", "-fno-fast-math", "-c", path,
+    result = subprocess.run(["xcrun", "-sdk", "macosx", "metal", "-fmetal-math-mode=safe",
+                             "-fmetal-math-fp32-functions=precise", "-c", path,
                              "-o", os.devnull], capture_output=True, text=True)
     where = re.compile(re.escape(path) + r":(\d+):(\d+): error: (.*)")
     errors = [f"line {m.group(1)}, column {m.group(2)}: {m.group(3)}"

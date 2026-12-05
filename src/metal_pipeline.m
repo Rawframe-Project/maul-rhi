@@ -50,9 +50,13 @@ MTLCompileOptions* mrhiMetalCompileOptions(void)
     if (@available(macOS 15.0, iOS 18.0, *))
     {
         options.mathMode = MTLMathModeSafe;
+        // The safe mode leaves the functions fast: sqrt, for one, is then
+        // a unit in the last place off on many normal inputs.
+        options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
     }
     else
     {
+        // Without fast math, the functions are the precise ones too.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
         options.fastMathEnabled = NO;
