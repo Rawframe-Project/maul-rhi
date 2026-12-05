@@ -7,10 +7,22 @@ may change the API, the ABI and every data format.
 
 ## [0.37.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.36.1...v0.37.0) (2026-12-05)
 
-
 ### Added
 
-* **metal:** grant bindless heaps with tier 2 argument buffers ([#612](https://github.com/Rawframe-Project/maul-rhi/issues/612)) ([d502980](https://github.com/Rawframe-Project/maul-rhi/commit/d50298048bfb12dec4c29a23c2d03e8dc1fa5f5b)), closes [#5](https://github.com/Rawframe-Project/maul-rhi/issues/5)
+- The Metal driver grants `bindlessSampling` and `bindlessHeterogeneous`
+  on `MTLGPUFamilyMetal3` devices with argument buffers at tier 2, from
+  macOS 15 and iOS 18, with a `heapSize` of 65536 and a
+  `samplerHeapSize` of 256, as on Direct3D 12. A heap is a buffer of
+  8-byte entries that shaders read as an argument buffer. Each encoder
+  of a heap pass names the resources the pass declares to Metal. A
+  residency set keeps every object a heap entry names resident, and a
+  destroyed object is released only once the frames submitted before
+  it have finished. On an Apple M5 Pro, the conformance `binding.heaps`
+  case passes with the features required, and the `metal_native` and
+  `metal_queues` suites pass with it. iOS is untested, since no iOS
+  device is available.
+  ([#612](https://github.com/Rawframe-Project/maul-rhi/pull/612),
+  closes [#5](https://github.com/Rawframe-Project/maul-rhi/issues/5))
 
 ## [0.36.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.36.0...v0.36.1) (2026-12-04)
 
