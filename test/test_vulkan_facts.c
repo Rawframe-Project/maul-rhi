@@ -227,6 +227,14 @@ static void TestLimits(void)
           "push constants past a container's root block");
     facts.properties.properties.limits.maxPushConstantsSize = 128;
     CHECK(mrhiVulkanLimitsOf(&facts).rootBlockBytes == 128, "fewer push constants kept");
+    // The position built-in counts against the components: Vulkan's
+    // least, 64, leaves 15 variables, below WebGPU's 16.
+    facts.properties.properties.limits.maxVertexOutputComponents = 128;
+    facts.properties.properties.limits.maxFragmentInputComponents = 64;
+    CHECK(mrhiVulkanLimitsOf(&facts).interStageVariables == 15,
+          "the smaller components less the position's four");
+    facts.properties.properties.limits.maxFragmentInputComponents = 2;
+    CHECK(mrhiVulkanLimitsOf(&facts).interStageVariables == 0, "no variable past the position");
 }
 
 int main(void)

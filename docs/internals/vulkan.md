@@ -10,11 +10,12 @@ The driver compiles against the Khronos headers kept as published in `khronos/` 
 
 ## Limits that were easy to map wrongly
 
-Two limits once rejected the Android emulator and many mobile devices, and the reasons are worth keeping:
+Three limits once rejected the Android emulator and many mobile devices, and one was granted beyond what devices take; the reasons are worth keeping:
 
 - `bindingsPerTable` bounds a slot's number in a table (WebGPU's `maxBindingsPerBindGroup`). Vulkan bounds no binding number, so the driver reports the contract's 1000, not `maxPerStageResources`, which bounds how many resources a stage binds.
 - `tablesPlusVertexBuffers` is the most a pipeline reaches. Vulkan bounds descriptor sets and vertex buffers apart, never together, so the driver reports their sum, or the contract's 24 when the sum is less.
 - The five per-stage limits (sampled textures, samplers, storage buffers, storage textures, uniform buffers) are what one pipeline may bind at once, and `maxPerStageResources` counts them all plus the color attachments. Their sum is fitted under that bound by bringing the limits above a common cap down to it, none below the contract's floor, whose sum fits Vulkan's least bound of 128. Devices with a large bound keep their limits.
+- `interStageVariables` is the smaller of `maxVertexOutputComponents` and `maxFragmentInputComponents`, divided by 4, less one. Built-ins count against those components too, so a vertex entry's position, or a fragment entry's, takes one variable's four. A device with Vulkan's least, 64, has 15 variables beside the position, below the contract's 16, and so meets no floor.
 
 ## Memory
 

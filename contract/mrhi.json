@@ -2835,7 +2835,7 @@
               "mapping": {
                 "vulkan": {
                   "class": "direct",
-                  "note": "the smaller of maxVertexOutputComponents and maxFragmentInputComponents, divided by 4"
+                  "note": "the smaller of maxVertexOutputComponents and maxFragmentInputComponents, divided by 4, less one for the position built-in, which counts against them"
                 },
                 "d3d12": {
                   "class": "direct",
@@ -23526,5 +23526,5 @@
       ]
     }
   ],
-  "contract_version": 49
+  "contract_version": 50
 }
