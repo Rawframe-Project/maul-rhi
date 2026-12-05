@@ -1,0 +1,124 @@
+# A one-off probe of the macOS runners' Metal devices (#614): their GPU
+# families, argument buffer tier, counter sampling at each boundary,
+# counter sets and residency sets, and what the Metal driver's gates for
+# heaps and timestamps conclude from them. It runs on the pull request
+# that adds it and is never merged.
+name: metal-probe
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/metal-probe.yml]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Probe
+        run: |
+          cat >"$RUNNER_TEMP/probe.m" <<'EOF'
+          #import <Foundation/Foundation.h>
+          #import <Metal/Metal.h>
+          #include <stdio.h>
+
+          static const struct { long family; const char* name; } kFamilies[] = {
+              {1001, "Apple1"}, {1002, "Apple2"}, {1003, "Apple3"}, {1004, "Apple4"},
+              {1005, "Apple5"}, {1006, "Apple6"}, {1007, "Apple7"}, {1008, "Apple8"},
+              {1009, "Apple9"}, {1010, "Apple10"}, {2002, "Mac2"}, {3001, "Common1"},
+              {3002, "Common2"}, {3003, "Common3"}, {5001, "Metal3"}, {5002, "Metal4"},
+          };
+
+          int main(void)
+          {
+              @autoreleasepool
+              {
+                  NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
+                  printf("macOS %ld.%ld.%ld\n", (long)os.majorVersion, (long)os.minorVersion,
+                         (long)os.patchVersion);
+                  NSArray<id<MTLDevice>>* devices = MTLCopyAllDevices();
+                  printf("devices: %lu\n", (unsigned long)devices.count);
+                  for (id<MTLDevice> device in devices)
+                  {
+                      printf("\ndevice: %s\n", device.name.UTF8String);
+                      printf("  registry id: %llu, unified memory: %d, low power: %d\n",
+                             (unsigned long long)device.registryID, device.hasUnifiedMemory,
+                             device.lowPower);
+                      printf("  families:");
+                      bool metal3 = false;
+                      for (size_t i = 0; i < sizeof(kFamilies) / sizeof(kFamilies[0]); ++i)
+                      {
+                          if ([device supportsFamily:(MTLGPUFamily)kFamilies[i].family])
+                          {
+                              printf(" %s", kFamilies[i].name);
+                              metal3 = metal3 || kFamilies[i].family == 5001;
+                          }
+                      }
+                      printf("\n");
+                      bool tier2 = device.argumentBuffersSupport == MTLArgumentBuffersTier2;
+                      printf("  argument buffers: tier %d\n", tier2 ? 2 : 1);
+                      static const struct { MTLCounterSamplingPoint point; const char* name; } kPoints[] = {
+                          {MTLCounterSamplingPointAtStageBoundary, "stage"},
+                          {MTLCounterSamplingPointAtDrawBoundary, "draw"},
+                          {MTLCounterSamplingPointAtDispatchBoundary, "dispatch"},
+                          {MTLCounterSamplingPointAtTileDispatchBoundary, "tile dispatch"},
+                          {MTLCounterSamplingPointAtBlitBoundary, "blit"},
+                      };
+                      printf("  counter sampling at boundaries:");
+                      for (size_t i = 0; i < sizeof(kPoints) / sizeof(kPoints[0]); ++i)
+                      {
+                          if ([device supportsCounterSampling:kPoints[i].point])
+                          {
+                              printf(" %s", kPoints[i].name);
+                          }
+                      }
+                      printf("\n");
+                      bool timestampSet = false;
+                      for (id<MTLCounterSet> set in device.counterSets)
+                      {
+                          printf("  counter set %s:", set.name.UTF8String);
+                          for (id<MTLCounter> counter in set.counters)
+                          {
+                              printf(" %s", counter.name.UTF8String);
+                          }
+                          printf("\n");
+                          timestampSet = timestampSet || [set.name isEqualToString:MTLCommonCounterSetTimestamp];
+                      }
+                      bool residency = false;
+                      if (@available(macOS 15, *))
+                      {
+                          MTLResidencySetDescriptor* descriptor = [MTLResidencySetDescriptor new];
+                          NSError* error = nil;
+                          id<MTLResidencySet> set = [device newResidencySetWithDescriptor:descriptor
+                                                                                    error:&error];
+                          residency = set != nil;
+                          printf("  residency sets: %s\n",
+                                 residency ? "made" : error.localizedDescription.UTF8String);
+                      }
+                      else
+                      {
+                          printf("  residency sets: before macOS 15\n");
+                      }
+                      bool stage = [device supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary];
+                      printf("  the driver's gates: heaps %s, timestamps %s\n",
+                             metal3 && tier2 && residency ? "granted" : "not granted",
+                             stage && timestampSet ? "granted" : "not granted");
+                  }
+              }
+              return 0;
+          }
+          EOF
+          clang -fobjc-arc -Wall "$RUNNER_TEMP/probe.m" -framework Metal -framework Foundation \
+            -o "$RUNNER_TEMP/probe"
+          "$RUNNER_TEMP/probe"
