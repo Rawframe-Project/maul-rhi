@@ -100,6 +100,7 @@ source_checks() {
     python3 tools/gen_test_shaders.py --self-test
     python3 tools/gen_kernels.py --check
     python3 tools/gen_kernels.py --self-test
+    python3 tools/spirv_loads.py --self-test
     if [ -f "$org/scripts/docs_check.py" ]; then
         python3 "$org/scripts/docs_check.py" --exclude khronos --exclude directx
     else
