@@ -9,7 +9,8 @@
 // textures filled with ones through the device's queue before their first
 // frame reading as zeros in it, whichever clear D3D12 takes; indirect
 // dispatches past the workgroup limit doing nothing, as in WebGPU; a native
-// pass finding a shared texture it samples first in its access's states; the
+// pass finding a shared texture it samples first in its access's states;
+// shared memory in a layout or with a flag no maker gives refused; the
 // device's native objects, and the refusals. Under the
 // debug layer, whose errors fail the suite. Skipped where there is no
 // D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
@@ -294,6 +295,94 @@ static void CheckSharedNative(mrhiDevice* device, ID3D12Device* native)
         ID3D12CommandAllocator_Release(allocator);
     }
     CHECK(mrhiDestroyTexture(device, texture) == mrhi_success, "the shared texture ended");
+}
+
+// Opens a shared texture's description whose memory handle names a
+// resource of the given layout and flags, made by hand in a shared heap
+// of the given flags: the status the opener answers.
+static mrhiResult OpenShaped(mrhiDevice* device, ID3D12Device* native,
+                             const mrhiSharedTexture* exported, D3D12_TEXTURE_LAYOUT layout,
+                             D3D12_RESOURCE_FLAGS flags, D3D12_HEAP_FLAGS heap)
+{
+    const D3D12_HEAP_PROPERTIES where = {.Type = D3D12_HEAP_TYPE_DEFAULT};
+    const D3D12_RESOURCE_DESC desc = {
+        .Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        .Width = SIZE,
+        .Height = SIZE,
+        .DepthOrArraySize = 1,
+        .MipLevels = 1,
+        .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
+        .SampleDesc = {.Count = 1},
+        .Layout = layout,
+        .Flags = flags,
+    };
+    ID3D12Resource* resource = nullptr;
+    HANDLE memory = nullptr;
+    CHECK(SUCCEEDED(ID3D12Device_CreateCommittedResource(native, &where, heap, &desc,
+                                                         D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                         &IID_ID3D12Resource, (void**)&resource)) &&
+              SUCCEEDED(ID3D12Device_CreateSharedHandle(native, (ID3D12DeviceChild*)resource,
+                                                        nullptr, GENERIC_ALL, nullptr, &memory)),
+          "a resource shared by hand");
+    D3D12_RESOURCE_ALLOCATION_INFO info = {0};
+    (void)ID3D12Device_GetResourceAllocationInfo(native, &info, 0, 1, &desc);
+    mrhiSharedTextureDef def = mrhiDefaultSharedTextureDef();
+    def.shared = *exported;
+    def.shared.memory = (uint64_t)(uintptr_t)memory;
+    def.shared.bytes = info.SizeInBytes;
+    def.shared.id = exported->id + 1;
+    mrhiTextureId opened = {0};
+    mrhiResult status =
+        memory != nullptr ? mrhiImportSharedTexture(device, &def, &opened) : mrhi_errorPlatform;
+    if (status == mrhi_success)
+    {
+        CHECK(mrhiDestroyTexture(device, opened) == mrhi_success, "the opened texture ended");
+    }
+    if (memory != nullptr)
+    {
+        CloseHandle(memory);
+    }
+    if (resource != nullptr)
+    {
+        ID3D12Resource_Release(resource);
+    }
+    return status;
+}
+
+// Memory a D3D12 maker never shares a texture in, behind a description
+// that is right in every other field: a row-major texture across
+// adapters, and one with a flag the maker does not set, are memory other
+// than described, which the opener would otherwise sample as its own. The
+// resource's own shape opens.
+static void CheckSharedLayout(mrhiDevice* device, ID3D12Device* native)
+{
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = SIZE;
+    def.height = SIZE;
+    def.usage = mrhi_textureSampled | mrhi_textureCopyDestination | mrhi_textureShared;
+    mrhiTextureId texture = {0};
+    mrhiSharedTexture exported = {0};
+    bool ready = false;
+    CHECK(mrhiCreateTexture(device, &def, &texture) == mrhi_success &&
+              mrhiTexture_IsSharedReady(device, texture, &ready) == mrhi_success && ready &&
+              mrhiTexture_ExportShared(device, texture, &exported) == mrhi_success,
+          "a shared texture exported");
+    CHECK(OpenShaped(device, native, &exported, D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                     D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER,
+                     D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER) ==
+              mrhi_errorPlatform,
+          "a row-major texture across adapters refused");
+    CHECK(OpenShaped(device, native, &exported, D3D12_TEXTURE_LAYOUT_UNKNOWN,
+                     D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
+                     D3D12_HEAP_FLAG_SHARED) == mrhi_errorPlatform,
+          "a flag the maker does not set refused");
+    CHECK(OpenShaped(device, native, &exported, D3D12_TEXTURE_LAYOUT_UNKNOWN,
+                     D3D12_RESOURCE_FLAG_NONE, D3D12_HEAP_FLAG_SHARED) == mrhi_success,
+          "the maker's own layout and flags opened");
+    CloseHandle((HANDLE)(uintptr_t)exported.memory);
+    CloseHandle((HANDLE)(uintptr_t)exported.timeline);
+    CHECK(mrhiDestroyTexture(device, texture) == mrhi_success, "the exported texture ended");
 }
 
 // Fills every subresource of a new texture with ones bytes through the
@@ -594,6 +683,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     if (native != nullptr && granted.sharedTextures)
     {
         CheckSharedNative(device, (ID3D12Device*)native);
+        CheckSharedLayout(device, (ID3D12Device*)native);
     }
     CheckRoots(device);
     CheckGuardedDispatch(device);
