@@ -17,8 +17,11 @@
 # digest from the array, and compares the tools with the generator's
 # pins, so it fails on a changed input, a moved pin or a hand-edited
 # header. It also refuses DXIL whose DXC flags lack -Gis, which keeps
-# DXC from marking the float math fast, even when the pins agree. The self-test proves each of those fails on a copy of the
-# tree, and that a copy with CRLF line ends passes.
+# DXC from marking the float math fast, and a container whose MSL for an
+# entry does not open with tools/mrhi_msl.py's FP_CONTRACT, which keeps
+# Metal from fusing multiplies and adds, even when the pins agree. The
+# self-test proves each of those fails on a copy of the tree, and that a
+# copy with CRLF line ends passes.
 #
 # Standard library only.
 
@@ -36,6 +39,7 @@ import tempfile
 STAMP = re.compile(r"^// (inputs|tool|bytes) (.*)$", re.MULTILINE)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mrhi_dxil import DXC_FLAGS  # noqa: E402
+from mrhi_msl import FP_CONTRACT  # noqa: E402
 import shader_tools  # noqa: E402
 # The stamp's lines of the family's DXC, which both generators pin
 # (shader_tools.PINNED): the release asset of
@@ -97,9 +101,53 @@ def array_bytes(text):
     return bytes(int(value, 16) for value in re.findall(r"0x([0-9A-Fa-f]{2})", body))
 
 
+# A container's section types and record sizes that msl_contracted reads
+# (docs/user/shader-container-format.md).
+ENTRIES_SECTION = 3
+METAL_MAP_SECTION = 11
+MSL_SECTION = 12
+ENTRY_BYTES = 48
+METAL_HEAD_BYTES = 8
+METAL_ENTRY_BYTES = 16
+
+
+def msl_contracted(data):
+    """Whether each entry's MSL of a container opens with FP_CONTRACT: true
+    for bytes that are no container, or a container without MSL."""
+    if data[:4] != b"MRSC":
+        return True
+    sections = {}
+    for i in range(int.from_bytes(data[48:52], "little")):
+        record = data[64 + i * 24:88 + i * 24]
+        offset = int.from_bytes(record[8:16], "little")
+        sections[int.from_bytes(record[0:4], "little")] = data[offset:offset + int.from_bytes(
+            record[16:24], "little")]
+    msl = sections.get(MSL_SECTION)
+    if not msl:
+        return True
+    head = FP_CONTRACT.encode()
+    metal = sections.get(METAL_MAP_SECTION, b"")
+    for i in range(len(sections.get(ENTRIES_SECTION, b"")) // ENTRY_BYTES):
+        at = METAL_HEAD_BYTES + i * METAL_ENTRY_BYTES
+        offset = int.from_bytes(metal[at:at + 4], "little")
+        length = int.from_bytes(metal[at + 4:at + 8], "little")
+        if not msl[offset:offset + length].startswith(head):
+            return False
+    return True
+
+
+def header_bytes(root, header):
+    """The bytes a header's array holds, or none when it cannot be read."""
+    try:
+        with open(os.path.join(root, header), encoding="utf-8") as f:
+            return array_bytes(f.read())
+    except (OSError, UnicodeDecodeError, ValueError):
+        return b""
+
+
 def problems(root, units, tools, compare_inputs=True):
     """What is wrong with each unit's header, as (header, kind, detail):
-    kind is "missing", "inputs", "tools", "flags" or "bytes". A unit is a header's
+    kind is "missing", "inputs", "tools", "flags", "msl" or "bytes". A unit is a header's
     path and its inputs' paths, relative to the root."""
     found = []
     for header, inputs in units:
@@ -126,6 +174,9 @@ def problems(root, units, tools, compare_inputs=True):
                 "-Gis" in line for line in flags):
             found.append((header, "flags", "its DXIL was compiled without -Gis, so DXC marked "
                           "its float math fast"))
+        if not msl_contracted(data):
+            found.append((header, "msl", "an entry's MSL does not open with "
+                          f"{FP_CONTRACT.strip()!r}, so Metal may fuse its multiplies and adds"))
         if stamp["bytes"] != f"sha256:{hashlib.sha256(data).hexdigest()}":
             found.append((header, "bytes", "its bytes were edited"))
     return found
@@ -184,10 +235,10 @@ def self_test(root, copied, units_of, tools, parse, compare_inputs=True, cases=(
     def kinds(work):
         return {kind for _, kind, _ in problems(work, units_of(work), tools, compare_inputs)}
 
-    def expect(what, change, wanted):
+    def expect(what, change, wanted, unit=0):
         work = copy()
         try:
-            header, inputs = units_of(work)[0]
+            header, inputs = units_of(work)[unit]
             change(work, header, inputs)
             found = kinds(work)
         finally:
@@ -220,6 +271,15 @@ def self_test(root, copied, units_of, tools, parse, compare_inputs=True, cases=(
         with open(full, "w", encoding="utf-8", newline="") as f:
             f.write(text[:at + 2] + f"{value:02X}" + text[at + 4:])
 
+    def uncontracted(work, header, inputs):
+        full = os.path.join(work, header)
+        with open(full, encoding="utf-8") as f:
+            text = f.read()
+        values = list(re.finditer(r"0x([0-9A-Fa-f]{2})", text[text.index("] = {"):]))
+        at = text.index("] = {") + values[array_bytes(text).index(FP_CONTRACT.encode())].start()
+        with open(full, "w", encoding="utf-8", newline="") as f:
+            f.write(text[:at] + "0x20" + text[at + 4:])
+
     expect("the tree as committed", lambda work, header, inputs: None, set())
     expect("a changed input", lambda work, header, inputs: edit(work, inputs[0], b"", b"\n"),
            {"inputs"})
@@ -230,12 +290,17 @@ def self_test(root, copied, units_of, tools, parse, compare_inputs=True, cases=(
     if any(tool.startswith("dxc flags") for tool in tools):
         expect("DXIL without -Gis",
                lambda work, header, inputs: edit(work, header, b" -Gis", b""), {"tools", "flags"})
+    with_msl = [i for i, (header, _) in enumerate(units_of(root))
+                if FP_CONTRACT.encode() in header_bytes(root, header)]
+    if with_msl:
+        expect("MSL without the contraction pragma", uncontracted, {"bytes", "msl"}, with_msl[0])
     for what, change, wanted in cases:
         expect(what, lambda work, header, inputs, change=change: change(work), wanted)
     for failure in failures:
         print(f"self-test: {failure}")
     if not failures:
         print("self-test: the check passes as committed and with CRLF, and fails on a changed "
-              "input, pin or header, or DXIL without -Gis; --skip-inputs is refused "
-              "without --self-test" + "".join(f"; {what}: as wanted" for what, _, _ in cases))
+              "input, pin or header, DXIL without -Gis, or MSL without the contraction pragma; "
+              "--skip-inputs is refused without --self-test"
+              + "".join(f"; {what}: as wanted" for what, _, _ in cases))
     return 1 if failures else 0
