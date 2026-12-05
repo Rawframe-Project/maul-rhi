@@ -31,6 +31,18 @@ Buffers, textures, views, samplers, query sets and heaps are Metal objects whose
 
 A shader holds a library per entry point, made from the container's metallib when it has one and otherwise compiled from each entry's MSL without fast math: the safe math mode with the precise math functions on macOS 15 and iOS 18 and later, where Metal has those options, and `fastMathEnabled` off before, which selects the precise functions too. The safe mode alone leaves the functions fast, and its `sqrt` is a unit in the last place off on many normal inputs. A shader also holds a copy of the Metal map. The driver's own kernel, which clamps counted draws' records, is compiled with the same options. Each entry is the function of its own name, specialized with the pipeline's constants as function constants of their ids. Pipelines are made at the call and answered at the next poll, and keep what their frames bind, so they outlive their shader.
 
+These options and the contraction pragma that opens every cooked entry (`tools/mrhi_msl.py`) keep the source's own arithmetic: each multiply and add the MSL spells is rounded on its own. They do not reach inside Metal's built-ins. `cross`, `dot`, `length`, `normalize` and `mix` are computed with fused multiply-adds whatever the options, and SPIRV-Cross writes WGSL's and GLSL's built-ins as MSL's. The table was measured on an Apple M5 Pro, the same at MSL 2.3, 3.0 and 3.2, over 1,048,576 pairs of vectors in [-100, 100]³ and t in [0, 1). The second column counts results that differ bit for bit from the unfused written form. Every result equals the fused form beside it.
+
+| Built-in | Differs from the unfused form | Metal's form |
+|---|---|---|
+| `cross(x, y)` | 632,232 | `fma(x.y, y.z, -(x.z * y.y))`, and likewise per component |
+| `dot(x, y)` | 373,024 | `fma(x.z, y.z, fma(x.y, y.y, x.x * y.x))` |
+| `length(x)` | 123,987 | `sqrt` of the fused `dot(x, x)` |
+| `normalize(x)` | 693,041 | `x * rsqrt` of the fused `dot(x, x)` |
+| `mix(x, y, t)` | 823,668 against `x + (y - x) * t` | `fma(t, y, fma(-t, x, x))` |
+
+No API promises these built-ins the same bits as another. Vulkan's `GLSL.std.450` `Cross`, `Length` and `Normalize` and D3D12's `dot3` are each driver's own, and WGSL gives them an accuracy, not an expansion. So the cook leaves them as SPIRV-Cross writes them, and a shader that needs the same bits writes them out and marks them `precise` ([shaders.md](../user/shaders.md)). The pragma keeps the written form unfused on Metal, as `-Gis` does on D3D12; on Vulkan only `precise`, which becomes `NoContraction` in SPIR-V, stops a driver fusing it. SPIRV-Cross writes a `NoContraction` multiply or add in MSL as `spvFMul` or `spvFAdd`, `[[clang::optnone]]` helpers that compute `fma(l, r, 0)` and `fma(1, l, r)`, each one rounding of the plain operation.
+
 Vertex attributes take their locations as attribute indices, and vertex buffer n lies at buffer index 30 minus n. Refused as unsupported: a pipeline whose vertex buffers reach a buffer index its container uses; a sample mask that leaves samples out, since Metal has none; a workgroup larger than the pipeline's threads. A buffer of stride 0 takes Metal's constant step function.
 
 ## Frames
