@@ -5,6 +5,17 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.39.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.2...v0.39.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **resources:** mrhiImportSharedTexture returns mrhi_errorFormat, not mrhi_errorInvalid, for a malformed description or a handle that names nothing, and neither that nor an export open already counts a misuse. Programs that open shared textures see it.
+
+### Fixed
+
+* **resources:** refuse a malformed shared description as bad data ([#640](https://github.com/Rawframe-Project/maul-rhi/issues/640)) ([78605df](https://github.com/Rawframe-Project/maul-rhi/commit/78605dfe5292d562e6b794a767c7d3e109b63b93)), closes [#638](https://github.com/Rawframe-Project/maul-rhi/issues/638)
+
 ## [0.38.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.1...v0.38.2) (2026-12-05)
 
 ### Fixed
