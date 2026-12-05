@@ -7,12 +7,35 @@ may change the API, the ABI and every data format.
 
 ## [0.38.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.0...v0.38.1) (2026-12-05)
 
-
 ### Fixed
 
-* **shader:** check a container's interface locations once per section ([#625](https://github.com/Rawframe-Project/maul-rhi/issues/625)) ([d19004c](https://github.com/Rawframe-Project/maul-rhi/commit/d19004c4a1aed53bc5a3ed61a8ddf247d73ed81a)), closes [#622](https://github.com/Rawframe-Project/maul-rhi/issues/622)
-* **vulkan:** bound textureDimension2d by cube, framebuffer and viewport ([#626](https://github.com/Rawframe-Project/maul-rhi/issues/626)) ([9a48638](https://github.com/Rawframe-Project/maul-rhi/commit/9a4863841995afa100ae37e27803f2c55298f6e2)), closes [#623](https://github.com/Rawframe-Project/maul-rhi/issues/623)
-* **vulkan:** leave room for the position in interStageVariables ([#624](https://github.com/Rawframe-Project/maul-rhi/issues/624)) ([8a92246](https://github.com/Rawframe-Project/maul-rhi/commit/8a92246d45dbfdf36a69cc20a9fc1e9b96df56de)), closes [#621](https://github.com/Rawframe-Project/maul-rhi/issues/621)
+- Parsing a shader container no longer compares every pair of an
+  entry's interface records. A valid container of 4096 entries that
+  each named the same 4096 inputs took about 3.4·10¹⁰ comparisons, and
+  `mrhiCreateShader` parses before any limit check, so a container
+  from an untrusted source could hold the call for minutes (228 s in a
+  Windows debug build). Each section's records are now sorted by
+  location once, and each entry's range is checked in time linear in
+  its length. The format and the containers the parse accepts are
+  unchanged.
+  ([#625](https://github.com/Rawframe-Project/maul-rhi/pull/625),
+  closes [#622](https://github.com/Rawframe-Project/maul-rhi/issues/622))
+- On Vulkan, `interStageVariables` leaves room for the position
+  built-in, which Vulkan counts against `maxVertexOutputComponents` and
+  `maxFragmentInputComponents`. Every Vulkan adapter now reports one
+  variable fewer (31 instead of 32 on lavapipe and most desktop GPUs),
+  and a device with Vulkan's least, 64 components, falls below the
+  floor of 16 and is no longer listed.
+  ([#624](https://github.com/Rawframe-Project/maul-rhi/pull/624),
+  closes [#621](https://github.com/Rawframe-Project/maul-rhi/issues/621))
+- On Vulkan, `textureDimension2d` is the smallest of
+  `maxImageDimension2D`, `maxImageDimensionCube`, `maxFramebufferWidth`,
+  `maxFramebufferHeight` and `maxViewportDimensions`, since the limit
+  also bounds cube textures, render targets and viewports. Before, a
+  device whose cube, framebuffer or viewport limit was below its 2D
+  image limit was handed sizes past it.
+  ([#626](https://github.com/Rawframe-Project/maul-rhi/pull/626),
+  closes [#623](https://github.com/Rawframe-Project/maul-rhi/issues/623))
 
 ## [0.38.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.37.0...v0.38.0) (2026-12-05)
 
