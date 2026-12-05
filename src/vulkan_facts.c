@@ -182,13 +182,24 @@ void mrhiVulkanBindingLimits(const VkPhysicalDeviceLimits* limits, mrhiLimits* g
         sum > floor.tablesPlusVertexBuffers ? sum : floor.tablesPlusVertexBuffers;
 }
 
+// The side of a 2D texture: the contract's limit holds for cube textures,
+// render targets and viewports too, which Vulkan bounds apart. Vulkan
+// makes the viewport's bounds at least twice its dimensions.
+static uint32_t TextureSide(const VkPhysicalDeviceLimits* limits)
+{
+    uint32_t side = Smaller(limits->maxImageDimension2D, limits->maxImageDimensionCube);
+    side = Smaller(side, Smaller(limits->maxFramebufferWidth, limits->maxFramebufferHeight));
+    return Smaller(side,
+                   Smaller(limits->maxViewportDimensions[0], limits->maxViewportDimensions[1]));
+}
+
 mrhiLimits mrhiVulkanLimitsOf(const mrhiVulkanFacts* facts)
 {
     const VkPhysicalDeviceLimits* limits = &facts->properties.properties.limits;
     uint32_t tables = limits->maxBoundDescriptorSets;
     uint32_t vertexBuffers = Smaller(limits->maxVertexInputBindings, MRHI_VULKAN_VERTEX_BUFFERS);
     mrhiLimits granted = {
-        .textureDimension2d = limits->maxImageDimension2D,
+        .textureDimension2d = TextureSide(limits),
         .textureDimension3d = limits->maxImageDimension3D,
         .textureArrayLayers = limits->maxImageArrayLayers,
         .bindingTables = tables,
