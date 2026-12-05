@@ -93,8 +93,10 @@ void mrhiMetalForgetPipeline(mrhiMetalPipelines* pipelines, uint64_t handle);
 void mrhiMetalReleasePipeline(const mrhiMetalPipelines* pipelines, uint64_t handle);
 
 // The options every MSL library is compiled with, autoreleased: the safe
-// math mode, so that Metal keeps the float math as the source writes it
-// instead of reassociating and folding it.
+// math mode with the precise math functions, so that Metal keeps the
+// float math as the source writes it instead of reassociating and
+// folding it, and computes sqrt and the other functions as precisely as
+// it can, not with their fast approximations.
 MTLCompileOptions* mrhiMetalCompileOptions(void);
 
 // Moves up to capacity answers into events and returns how many.

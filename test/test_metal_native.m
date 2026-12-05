@@ -9,8 +9,11 @@
 // takes; indirect dispatches past the workgroup limit doing nothing, as
 // in WebGPU; the device's native objects, the refusals, the usage flags
 // of the textures the library makes, and a buffer budget that counts a
-// destroyed buffer until the next frame retires it. Skipped
-// where there is no Metal adapter, unless MAUL_RHI_REQUIRE_METAL is set.
+// destroyed buffer until the next frame retires it; and the options a
+// shader's MSL is compiled with, seen through the device's method the
+// suite swaps: the safe math mode with the precise math functions, or
+// without fast math before macOS 15 and iOS 18. Skipped where there is
+// no Metal adapter, unless MAUL_RHI_REQUIRE_METAL is set.
 
 #include "dirty_textures.h"
 #include "guarded_dispatch.h"
@@ -22,8 +25,10 @@
 #include "maul-rhi/metal.h"
 #include "maul-rhi/resources.h"
 #include "maul-rhi/vulkan.h"
+#include "shaders/noop_container.h"
 
 #import <Metal/Metal.h>
+#import <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -298,6 +303,61 @@ static void CheckUsages(mrhiDevice* device)
     }
 }
 
+// The device's newLibraryWithSource:options:error: while the suite swaps
+// it, and how many libraries it made with the options the driver must
+// pass and with others.
+typedef id (*NewLibraryFn)(id, SEL, NSString*, MTLCompileOptions*, NSError**);
+static NewLibraryFn s_newLibrary;
+static int s_preciseLibraries;
+static int s_otherLibraries;
+
+// Whether options keep the float math and its functions as the source
+// writes them: the safe math mode and the precise functions where Metal
+// has them, no fast math before.
+static bool KeepsMath(MTLCompileOptions* options)
+{
+    if (@available(macOS 15.0, iOS 18.0, *))
+    {
+        return options.mathMode == MTLMathModeSafe &&
+               options.mathFloatingPointFunctions == MTLMathFloatingPointFunctionsPrecise;
+    }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    return !options.fastMathEnabled;
+#pragma clang diagnostic pop
+}
+
+static id CountLibrary(id self, SEL selector, NSString* source, MTLCompileOptions* options,
+                       NSError** error)
+{
+    ++*(KeepsMath(options) ? &s_preciseLibraries : &s_otherLibraries);
+    return s_newLibrary(self, selector, source, options, error);
+}
+
+// A shader from a container of MSL alone compiles each entry with the
+// options that keep its math: Metal's precise sqrt, not the fast one,
+// which is a unit in the last place off on many normal inputs.
+static void CheckCompileOptions(mrhiDevice* device, id<MTLDevice> native)
+{
+    Method method = class_getInstanceMethod(object_getClass(native),
+                                            @selector(newLibraryWithSource:options:error:));
+    if (method == nullptr)
+    {
+        CHECK(false, "the device's library method");
+        return;
+    }
+    s_newLibrary = (NewLibraryFn)method_setImplementation(method, (IMP)CountLibrary);
+    mrhiShaderDef def = mrhiDefaultShaderDef();
+    def.bytes = s_noopContainer;
+    def.byteCount = sizeof(s_noopContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &def, &shader) == mrhi_success, "the MSL shader");
+    method_setImplementation(method, (IMP)s_newLibrary);
+    CHECK(s_preciseLibraries > 0 && s_otherLibraries == 0,
+          "MSL compiled in the safe math mode with the precise functions");
+    CHECK(mrhiDestroyShader(device, shader) == mrhi_success, "the shader ended");
+}
+
 static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiDeviceDef deviceDef = mrhiDefaultDeviceDef();
@@ -353,6 +413,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
         }
         CheckDirtyTextures(device, (id<MTLDevice>)native, (id<MTLCommandQueue>)queue,
                            &deviceDef.features);
+        CheckCompileOptions(device, (id<MTLDevice>)native);
     }
     CheckGuardedDispatch(device);
     CheckGuardedTables(device);
