@@ -5,6 +5,13 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.38.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.37.0...v0.38.0) (2026-12-05)
+
+
+### Added
+
+* **samples:** show a viewport another process renders ([#616](https://github.com/Rawframe-Project/maul-rhi/issues/616)) ([2bfe11b](https://github.com/Rawframe-Project/maul-rhi/commit/2bfe11b4587e4c724695cfd98114348bbea823db)), closes [#543](https://github.com/Rawframe-Project/maul-rhi/issues/543) [#617](https://github.com/Rawframe-Project/maul-rhi/issues/617)
+
 ## [0.37.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.36.1...v0.37.0) (2026-12-05)
 
 ### Added
