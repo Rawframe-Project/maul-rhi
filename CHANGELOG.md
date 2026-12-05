@@ -5,6 +5,15 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.38.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.1...v0.38.2) (2026-12-05)
+
+
+### Fixed
+
+* **d3d12:** list only adapters that load every storage format ([#632](https://github.com/Rawframe-Project/maul-rhi/issues/632)) ([d03259d](https://github.com/Rawframe-Project/maul-rhi/commit/d03259dc30815df1dcccc4bb6eb74bd2432e57b8)), closes [#629](https://github.com/Rawframe-Project/maul-rhi/issues/629)
+* **metal:** compile MSL with Metal's precise math functions ([#637](https://github.com/Rawframe-Project/maul-rhi/issues/637)) ([ff4ab13](https://github.com/Rawframe-Project/maul-rhi/commit/ff4ab13a5099dd00b09fa72637ff7c963be383c6)), closes [#636](https://github.com/Rawframe-Project/maul-rhi/issues/636)
+* **shader:** keep Metal from fusing multiplies and adds in cooked MSL ([#634](https://github.com/Rawframe-Project/maul-rhi/issues/634)) ([485fd16](https://github.com/Rawframe-Project/maul-rhi/commit/485fd16315415e005f07e5684593378bf271c398)), closes [#630](https://github.com/Rawframe-Project/maul-rhi/issues/630)
+
 ## [0.38.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.0...v0.38.1) (2026-12-05)
 
 ### Fixed
