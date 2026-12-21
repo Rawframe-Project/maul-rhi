@@ -18,4 +18,7 @@ curl -sSfL --retry 3 -o out/agility.zip \
     "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.D3D12/$version"
 echo "$digest  out/agility.zip" | sha256sum -c -
 rm -rf out/agility
-unzip -q out/agility.zip -d out/agility
+mkdir out/agility
+# Windows' own tar reads zip files. The runner's Git Bash has no unzip,
+# and its tar, GNU's, reads no zip.
+"$SYSTEMROOT/System32/tar.exe" -xf out/agility.zip -C out/agility
