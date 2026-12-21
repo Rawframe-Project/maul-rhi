@@ -23,11 +23,12 @@
 # matrices, and arrays and structs of them, are copied. Others (images,
 # samplers, pointers) are left alone.
 #
-# A read of a storage texture the module also writes is copied too, wherever it
-# is: SPIRV-Cross's MSL writes the read where its value is used, even after a
-# write to the same texel, loop or not. Its HLSL does not. Two bindings never
-# name one texture a pass writes, as in WebGPU, so only the read variable's own
-# writes count, or any where a function takes the texture as a parameter.
+# Every read of a storage texture is copied too, in a module that writes one:
+# SPIRV-Cross's MSL writes the read where its value is used, even after a write
+# to the same texel, loop or not. Its HLSL does not. Which texture is written
+# does not matter, since two variables can name one: a heap's arrays share a
+# binding, and a pass may bind one texture to a read-only and a write-only
+# slot.
 #
 # The container keeps the module as given: only the HLSL and MSL change.
 #
@@ -50,9 +51,6 @@ OP_FUNCTION_END = 56
 OP_VARIABLE = 59
 OP_LOAD = 61
 OP_STORE = 62
-OP_ACCESS_CHAIN = 65
-OP_IN_BOUNDS_ACCESS_CHAIN = 66
-OP_COPY_OBJECT = 83
 OP_IMAGE_READ = 98
 OP_IMAGE_WRITE = 99
 OP_PHI = 245
@@ -228,7 +226,7 @@ def copy_loop_loads(code):
             pointers.setdefault((instruction[2], instruction[3]), instruction[1])
         elif op == OP_FUNCTION and first_function is None:
             first_function = at
-    rewritten = reads_of_written(instructions)
+    writes = any(opcode(instruction) == OP_IMAGE_WRITE for instruction in instructions)
     bound = header[3]
     copied = []  # (instruction index, load)
     at = first_function if first_function is not None else len(instructions)
@@ -241,7 +239,8 @@ def copy_loop_loads(code):
             end += 1
         copied += loads_to_copy(instructions, at, end, values)
         copied += [(at, read) for read in range(at, end)
-                   if read in rewritten and instructions[read][1] in values]
+                   if writes and opcode(instructions[read]) == OP_IMAGE_READ and
+                   instructions[read][1] in values]
         at = end + 1
     if not copied:
         return code, 0
@@ -284,26 +283,6 @@ def copy_loop_loads(code):
     header = header[:3] + [bound] + header[4:]
     words = header + [w for instruction in out for w in instruction]
     return struct.pack(f"<{len(words)}I", *words), len(copied)
-
-
-def reads_of_written(instructions):
-    """The index of each read of a storage texture the module also writes."""
-    variables, source = set(), {}
-    for instruction in instructions:
-        op = opcode(instruction)
-        if op == OP_VARIABLE:
-            variables.add(instruction[2])
-        elif op in (OP_LOAD, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN, OP_COPY_OBJECT):
-            source[instruction[2]] = instruction[3]
-
-    def texture(image):
-        while image in source:
-            image = source[image]
-        return image if image in variables else None
-
-    written = {texture(x[1]) for x in instructions if opcode(x) == OP_IMAGE_WRITE}
-    return {at for at, x in enumerate(instructions) if opcode(x) == OP_IMAGE_READ and written and
-            (None in written or texture(x[3]) in written | {None})}
 
 
 def loads_to_copy(instructions, start, end, values):
@@ -468,27 +447,20 @@ def self_test():
         ("a struct with a pointer", 0,
          {"types": "32 32 12 1\n30 31 1 32", "kind": 31, "body": "81 1 12 11 0"}),
     ]
-    # Textures 40 and 41 of the pointer type 32, and 42, a parameter's stand-in;
-    # `61 30 9 40` loads one, 98 reads it and 99 writes it.
+    # Textures 40 and 41, of the pointer type 32; `61 30 9 40` loads one, 98
+    # reads it and 99 writes it.
     image = {"types": "25 30 1 1 0 0 0 2 3\n23 31 1 4\n32 32 0 30\n59 32 40 0\n59 32 41 0",
              "body": made}
     read, write = "61 30 9 40\n98 31 13 9 6\n", "61 30 16 {}\n99 16 6 6"
-    chain = "65 32 17 40 6\n61 30 9 17\n98 31 13 9 6\n"
     cases += [
         ("a read of a texture written later", 1, {**image, "before": read + write.format(40)}),
-        ("the same read in a loop", 1, {**image, "body": read + write.format(40) + "\n" + made}),
-        ("a read of a texture not written", 0, {**image, "before": read + write.format(41)}),
+        ("a read of a texture written through another variable", 1,
+         {**image, "before": read + write.format(41)}),
+        ("a read before a write in a loop", 1,
+         {**image, "body": read + write.format(40) + "\n" + made}),
+        ("two reads, one in a loop", 2,
+         {**image, "before": read + write.format(40), "body": "98 31 14 9 6\n" + made}),
         ("a read with no write", 0, {**image, "before": read}),
-        ("a read beside a write through a parameter", 1,
-         {**image, "before": read + write.format(42)}),
-        ("a read through a parameter", 1,
-         {**image, "before": read.replace("40", "42") + write.format(41)}),
-        ("a read of an array's texture, the array written", 1,
-         {**image, "before": chain + write.format(40)}),
-        ("a read of an array's texture, another written", 0,
-         {**image, "before": chain + write.format(41)}),
-        ("a read through a parameter with no write", 0,
-         {**image, "before": read.replace("40", "42")}),
     ]
     wrong = 0
     for name, wanted, parts in cases:
