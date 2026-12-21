@@ -2,18 +2,20 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Sirac Ozmen
 #
-# The checks, in three tiers. Each tier includes the one before it.
+# The checks, in four tiers. Each tier includes the one before it.
 #
-#   tools/check.sh changed   the files changed against origin/main: the
-#                            source rules, the contract's generated files,
-#                            formatting, the documentation checks,
-#                            clang-tidy in Release and in Debug on the
+#   tools/check.sh quick     what needs no build, on the files changed against
+#                            origin/main: the source rules, the contract's
+#                            generated files, the documentation checks and
+#                            formatting. The pre-push hook runs it; CI builds
+#                            and tests every push.
+#   tools/check.sh changed   also clang-tidy in Release and in Debug on the
 #                            changed sources (on all of them when a header
 #                            changed), and the linux-clang-20-asan preset's
 #                            tests without the integration label (the test
-#                            driver, no GPU). Under two minutes; run it
-#                            before every push. When the Metal driver or
-#                            the conformance suite changed, it also runs
+#                            driver, no GPU). Under two minutes. When the
+#                            Metal driver or the conformance suite
+#                            changed, it also runs
 #                            the conformance suite and the Metal suites on
 #                            a Mac through the workspace's tools/mac.sh
 #                            (mac_gate below).
@@ -39,9 +41,9 @@ set -euo pipefail
 
 tier=${1:-changed}
 case "$tier" in
-changed | pr | full) ;;
+quick | changed | pr | full) ;;
 *)
-    echo "usage: tools/check.sh [changed|pr|full]" >&2
+    echo "usage: tools/check.sh [quick|changed|pr|full]" >&2
     exit 2
     ;;
 esac
@@ -145,13 +147,15 @@ tidy() { # files
 # Mac that cannot be reached, is asleep or is on battery (mac.sh exits
 # 255 or 75), or a checkout outside the workspace, does not stop the
 # push: the check says the run is owed, and the pull request must say so.
-mac_gate() { # changed files
+needs_mac() { # changed files
     # A here-string, not a pipe: grep -q stopping early would fail the
     # pipe under pipefail.
-    if ! grep -qE '^src/(metal_|driver_metal)|^test/test_(conformance\.c|metal_)|^conformance/' \
-        <<<"$(printf '%s\n' "$@")"; then
-        return 0
-    fi
+    grep -qE '^src/(metal_|driver_metal)|^test/test_(conformance\.c|metal_)|^conformance/' \
+        <<<"$(printf '%s\n' "$@")"
+}
+
+mac_gate() { # changed files
+    needs_mac "$@" || return 0
     step "the conformance suite and the Metal suites on the Mac"
     local mac=$root/../../tools/mac.sh
     if [ ! -x "$mac" ]; then
@@ -176,7 +180,7 @@ mac_gate() { # changed files
     esac
 }
 
-if [ "$tier" = changed ]; then
+if [ "$tier" = quick ] || [ "$tier" = changed ]; then
     base=$(git merge-base HEAD origin/main 2>/dev/null || echo HEAD)
     mapfile -t changed < <({
         git diff --name-only "$base"
@@ -195,6 +199,13 @@ if [ "$tier" = changed ]; then
     if [ ${#present[@]} -gt 0 ]; then
         step "clang-format on ${#present[@]} changed files"
         clang-format --dry-run -Werror "${present[@]}"
+    fi
+    if [ "$tier" = quick ]; then
+        if needs_mac "${changed[@]}"; then
+            echo "the Metal driver or the conformance suite changed: run the Metal suites on a Mac" \
+                "(tools/check.sh changed does), or say in the pull request that the run is owed"
+        fi
+        exit 0
     fi
     # The pr tier's set: src/*.c, not src/generated/. A changed header of
     # the library's reaches sources that did not change, so it takes

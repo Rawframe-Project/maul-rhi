@@ -4,15 +4,16 @@ What to run before pushing, what each tier covers, and what the test presets exp
 
 ## The tiers
 
-`tools/check.sh` has three tiers; each includes the one before it.
+`tools/check.sh` has four tiers; each includes the one before it.
 
 | Tier | Runs | Budget |
 |---|---|---|
-| `changed` | The source, module, length, documentation, snippet and test hygiene rules; the contract's generated files; the organization's documentation check; clang-format on the changed files; clang-tidy in Release and in Debug on the changed sources of the set `pr` checks; the `linux-clang-20-asan` preset's tests without the `integration` label. A change to documentation alone builds nothing. | under 2 minutes |
+| `quick` | The source, module, length, documentation, snippet and test hygiene rules; the contract's generated files; the organization's documentation check; clang-format on the changed files. It builds nothing. | under a minute |
+| `changed` | Also clang-tidy in Release and in Debug on the changed sources of the set `pr` checks; the `linux-clang-20-asan` preset's tests without the `integration` label. A change to documentation alone builds nothing. | under 2 minutes |
 | `pr` | Every rule; clang-format on every file; clang-tidy in Release and in Debug on the sources it can see on Linux (`src/*.c` but the web and D3D12 ones); the `linux-clang-20-asan` and `linux-gcc-14` presets, integration tests included, on lavapipe under Xvfb; the seam check on X11; 10 seconds of fuzzing per target. | under 10 minutes |
 | `full` | Also ThreadSanitizer, the shared library, labels compiled out, the Vulkan driver's lanes split (`linux-lanes`), the seam check on Wayland under weston's headless compositor, and 60 seconds of fuzzing per target. | under 20 minutes |
 
-Run `changed` before every push. Run `pr` and `full` through the workspace's heavy-job wrapper (on Windows, in the workspace's WSL distribution through its `tools/linux.sh`):
+The pre-push hook (`tools/hooks/pre-push`) runs `quick`. Before a push, also build what changed and run the tests it reaches; CI builds and tests every push on every platform, and nothing merges until it is green. Run `pr` and `full` through the workspace's heavy-job wrapper (on Windows, in the workspace's WSL distribution through its `tools/linux.sh`):
 
 ```sh
 "$RAWFRAME_ROOT/tools/heavy.sh" tools/check.sh full
