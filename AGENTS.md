@@ -13,7 +13,8 @@ It never compromises on:
 ## Commands
 
 ```sh
-tools/check.sh changed          # before every push (tools/hooks/pre-push runs it): rules, contract, format, tidy on changed sources, the asan preset without integration tests (< 2 min)
+tools/check.sh quick            # what tools/hooks/pre-push runs: rules, contract, format of changed files; builds nothing
+tools/check.sh changed          # adds tidy on changed sources, the asan preset without integration tests, and the Metal suites on a Mac when the Metal driver changed (< 2 min)
 tools/check.sh pr               # the Linux part of the pull request check: clang-tidy, asan and gcc presets on lavapipe, seam on X11, short fuzzing
 tools/check.sh full             # adds TSan, the shared library, labels compiled out, seam on Wayland, longer fuzzing
 cmake --preset linux-clang-20-asan && cmake --build --preset linux-clang-20-asan   # one CI cell
