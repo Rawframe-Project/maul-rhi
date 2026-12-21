@@ -11,8 +11,17 @@
 #define MAUL_BENCH_CLOCK_H
 
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
+// windows.h defines near and far as empty macros, for 16-bit pointers,
+// which would turn a benchmark's variables of those names into nothing.
+#undef near
+#undef far
 #else
 #include <time.h>
 #endif
