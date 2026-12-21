@@ -21,8 +21,15 @@
 # not; a phi uses a value at the end of the block the value comes from, where
 # SPIRV-Cross writes the phi's copy. Values of numeric scalars, vectors and
 # matrices, and arrays and structs of them, are copied. Others (images,
-# samplers, pointers) are left alone. The container keeps the module as given:
-# only the HLSL and MSL change.
+# samplers, pointers) are left alone.
+#
+# A read of a storage texture the module also writes is copied too, wherever it
+# is: SPIRV-Cross's MSL writes the read where its value is used, even after a
+# write to the same texel, loop or not. Its HLSL does not. Two bindings never
+# name one texture a pass writes, as in WebGPU, so only the read variable's own
+# writes count, or any where a function takes the texture as a parameter.
+#
+# The container keeps the module as given: only the HLSL and MSL change.
 #
 # usage: spirv_loads.py --self-test
 
@@ -43,6 +50,11 @@ OP_FUNCTION_END = 56
 OP_VARIABLE = 59
 OP_LOAD = 61
 OP_STORE = 62
+OP_ACCESS_CHAIN = 65
+OP_IN_BOUNDS_ACCESS_CHAIN = 66
+OP_COPY_OBJECT = 83
+OP_IMAGE_READ = 98
+OP_IMAGE_WRITE = 99
 OP_PHI = 245
 OP_LOOP_MERGE = 246
 OP_LABEL = 248
@@ -198,8 +210,8 @@ def dominates(idom, a, b):
 
 
 def copy_loop_loads(code):
-    """The module with each load a loop would read too late copied, and the
-    number of loads copied."""
+    """The module with each load or storage texture read that SPIRV-Cross would
+    read too late copied, and the number copied."""
     header, instructions = split(code)
     values, pointers = set(), {}
     first_function = None
@@ -216,6 +228,7 @@ def copy_loop_loads(code):
             pointers.setdefault((instruction[2], instruction[3]), instruction[1])
         elif op == OP_FUNCTION and first_function is None:
             first_function = at
+    rewritten = reads_of_written(instructions)
     bound = header[3]
     copied = []  # (instruction index, load)
     at = first_function if first_function is not None else len(instructions)
@@ -227,6 +240,8 @@ def copy_loop_loads(code):
         while opcode(instructions[end]) != OP_FUNCTION_END:
             end += 1
         copied += loads_to_copy(instructions, at, end, values)
+        copied += [(at, read) for read in range(at, end)
+                   if read in rewritten and instructions[read][1] in values]
         at = end + 1
     if not copied:
         return code, 0
@@ -246,7 +261,7 @@ def copy_loop_loads(code):
         variables.setdefault(function_at, []).append(
             [(4 << 16) | OP_VARIABLE, pointer, copy, STORAGE_FUNCTION])
         loads[load_at] = [
-            [(len(load) << 16) | OP_LOAD, kind, value] + load[3:],
+            [load[0], kind, value] + load[3:],
             [(3 << 16) | OP_STORE, copy, value],
             [(4 << 16) | OP_LOAD, kind, load[2], copy],
         ]
@@ -269,6 +284,26 @@ def copy_loop_loads(code):
     header = header[:3] + [bound] + header[4:]
     words = header + [w for instruction in out for w in instruction]
     return struct.pack(f"<{len(words)}I", *words), len(copied)
+
+
+def reads_of_written(instructions):
+    """The index of each read of a storage texture the module also writes."""
+    variables, source = set(), {}
+    for instruction in instructions:
+        op = opcode(instruction)
+        if op == OP_VARIABLE:
+            variables.add(instruction[2])
+        elif op in (OP_LOAD, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN, OP_COPY_OBJECT):
+            source[instruction[2]] = instruction[3]
+
+    def texture(image):
+        while image in source:
+            image = source[image]
+        return image if image in variables else None
+
+    written = {texture(x[1]) for x in instructions if opcode(x) == OP_IMAGE_WRITE}
+    return {at for at, x in enumerate(instructions) if opcode(x) == OP_IMAGE_READ and written and
+            (None in written or texture(x[3]) in written | {None})}
 
 
 def loads_to_copy(instructions, start, end, values):
@@ -327,6 +362,45 @@ def assemble(text):
     bound = 1 + max(w for i in body for w in i[1:]) if body else 1
     words = [MAGIC, 0x10000, 0, bound, 0] + [w for i in body for w in i]
     return struct.pack(f"<{len(words)}I", *words)
+
+
+def undone(copied, count):
+    """The module before copy_loop_loads made count copies in it, for the
+    self-test: None where a copy is not a value, its one store and its one
+    load, with a variable of its type first in the function."""
+    header, now = split(copied)
+    types = {x[1]: x[2:] for x in now if opcode(x) == OP_TYPE_POINTER}
+    out, copies, at = [], {}, 0
+    while at < len(now):
+        after = now[at + 1:at + 3]
+        if (opcode(now[at]) in (OP_LOAD, OP_IMAGE_READ) and len(after) == 2 and
+                opcode(after[0]) == OP_STORE and after[0][2] == now[at][2] and
+                after[1] == [4 << 16 | OP_LOAD, now[at][1], after[1][2], after[0][1]]):
+            copies[after[0][1]] = now[at][1]
+            out.append([*now[at][:2], after[1][2], *now[at][3:]])
+            at += 3
+        else:
+            out.append(now[at])
+            at += 1
+    ids = [word for x in out for word in x[1:]]
+    for copy, kind in copies.items():
+        variable = next((x for x in out if opcode(x) == OP_VARIABLE and x[2] == copy), None)
+        if (variable is None or ids.count(copy) != 1 or
+                types.get(variable[1]) != [STORAGE_FUNCTION, kind] or
+                opcode(out[out.index(variable) - 1]) not in (OP_LABEL, OP_VARIABLE)):
+            return None
+        out.remove(variable)
+    # A pointer type the copies added stands last before the function, unused now.
+    first = next(at for at, x in enumerate(out) if opcode(x) == OP_FUNCTION)
+    while opcode(out[first - 1]) == OP_TYPE_POINTER:
+        pointer = out.pop(first - 1)[1]
+        first -= 1
+        if any(opcode(x) == OP_VARIABLE and x[1] == pointer for x in out):
+            return None
+    if len(copies) != count or header[3] <= max(copies):
+        return None
+    header[3] = 1 + max(word for x in out for word in x[1:])
+    return struct.pack(f"<{5 + sum(map(len, out))}I", *header, *(w for x in out for w in x))
 
 
 # A function that loads variable 10 into 11, loops, reads 11 (or what `before`
@@ -394,30 +468,34 @@ def self_test():
         ("a struct with a pointer", 0,
          {"types": "32 32 12 1\n30 31 1 32", "kind": 31, "body": "81 1 12 11 0"}),
     ]
+    # Textures 40 and 41 of the pointer type 32, and 42, a parameter's stand-in;
+    # `61 30 9 40` loads one, 98 reads it and 99 writes it.
+    image = {"types": "25 30 1 1 0 0 0 2 3\n23 31 1 4\n32 32 0 30\n59 32 40 0\n59 32 41 0",
+             "body": made}
+    read, write = "61 30 9 40\n98 31 13 9 6\n", "61 30 16 {}\n99 16 6 6"
+    chain = "65 32 17 40 6\n61 30 9 17\n98 31 13 9 6\n"
+    cases += [
+        ("a read of a texture written later", 1, {**image, "before": read + write.format(40)}),
+        ("the same read in a loop", 1, {**image, "body": read + write.format(40) + "\n" + made}),
+        ("a read of a texture not written", 0, {**image, "before": read + write.format(41)}),
+        ("a read with no write", 0, {**image, "before": read}),
+        ("a read beside a write through a parameter", 1,
+         {**image, "before": read + write.format(42)}),
+        ("a read through a parameter", 1,
+         {**image, "before": read.replace("40", "42") + write.format(41)}),
+        ("a read of an array's texture, the array written", 1,
+         {**image, "before": chain + write.format(40)}),
+        ("a read of an array's texture, another written", 0,
+         {**image, "before": chain + write.format(41)}),
+        ("a read through a parameter with no write", 0,
+         {**image, "before": read.replace("40", "42")}),
+    ]
     wrong = 0
     for name, wanted, parts in cases:
         blank = {"types": "", "kind": 1, "before": "", "body": "", "after": ""}
         module = assemble(SELF_TEST.format(**{**blank, **parts}))
         copied, count = copy_loop_loads(module)
-        ok = count == wanted and (count or copied == module)
-        if ok and count:
-            _, was = split(module)
-            header, now = split(copied)
-            at = next(i for i, x in enumerate(now) if opcode(x) == OP_LOAD and x[3] == 10)
-            kind, value = now[at][1:3]
-            store, load = now[at + 1:at + 3]
-            copy = store[1]
-            stores = [x for x in now if opcode(x) == OP_STORE and x[1] == copy]
-            variable = [i for i, x in enumerate(now) if opcode(x) == OP_VARIABLE and x[2] == copy]
-            pointer = [x for x in now if opcode(x) == OP_TYPE_POINTER and x[1] == now[variable[0]][1]]
-            added = [now[at], store, now[variable[0]]]
-            ok = (opcode(store) == OP_STORE and store[2] == value and stores == [store] and
-                  opcode(load) == OP_LOAD and load[1:] == [kind, 11, copy] and
-                  len(variable) == 1 and opcode(now[variable[0] - 1]) == OP_LABEL and
-                  pointer == [[4 << 16 | OP_TYPE_POINTER, pointer[0][1], STORAGE_FUNCTION, kind]] and
-                  header[3] > max(copy, value) and
-                  [x for x in now if x not in added and x != load] ==
-                  [x for x in was if x != [4 << 16 | OP_LOAD, kind, 11, 10]])
+        ok = count == wanted and (undone(copied, count) if count else copied) == module
         if not ok:
             wrong += 1
             print(f"self-test: {name}: {count} copied, {wanted} wanted, or a wrong rewrite",

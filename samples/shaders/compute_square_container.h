@@ -5,7 +5,7 @@
 // from samples/shaders/compute_square.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:bfe0a44a0bcaaf97b2e9fb682302d1811a18bbc7ae46c7c7872fc43d0c3f7958
+// inputs sha256:bbcaa80f8edfe5b09c8d4c4b9dce1f89dc50b81eca1591c6eaa3d66116eb68e4
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

@@ -5,7 +5,7 @@
 // from test/shaders/multiview.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:0c9dd148ee53f2e8d6ad704ba4f9fd5abf4f2e7c71957bcc3f84312547630ff5
+// inputs sha256:754abce125dff1530eaae9f417fd7e7917848bc9098de5f823bd2ea330c1212a
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0
