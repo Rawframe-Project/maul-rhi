@@ -139,14 +139,7 @@ tidy() { # files
     done
 }
 
-# The Metal driver's proof: CI's macOS runner has a paravirtual device
-# without the features the Metal driver grants on real Macs (timestamps
-# among them), so a change to the driver or to the conformance suite
-# runs the conformance suite and the Metal suites on a Mac, through the
-# workspace's tools/mac.sh, under Metal's API and shader validation. A
-# Mac that cannot be reached, is asleep or is on battery (mac.sh exits
-# 255 or 75), or a checkout outside the workspace, does not stop the
-# push: the check says the run is owed, and the pull request must say so.
+# Whether the changed files reach what only a real Mac proves.
 needs_mac() { # changed files
     # A here-string, not a pipe: grep -q stopping early would fail the
     # pipe under pipefail.
@@ -154,12 +147,21 @@ needs_mac() { # changed files
         <<<"$(printf '%s\n' "$@")"
 }
 
+# The Metal driver's proof: CI's macOS runner has a paravirtual device
+# without the features the Metal driver grants on real Macs (timestamps
+# among them), so a change to the driver or to the conformance suite
+# runs the conformance suite and the Metal suites on a Mac, through the
+# workspace's tools/mac.sh, under Metal's API and shader validation. A
+# Mac that cannot be reached, is asleep or is on battery (mac.sh exits
+# 255 or 75), or a checkout outside the workspace, does not fail the
+# check: it says the run is owed before the next release, which waits for
+# it (docs/operations/release.md).
 mac_gate() { # changed files
     needs_mac "$@" || return 0
     step "the conformance suite and the Metal suites on the Mac"
     local mac=$root/../../tools/mac.sh
     if [ ! -x "$mac" ]; then
-        echo "no tools/mac.sh in a workspace above the checkout: the Mac run is owed; say so in the pull request"
+        echo "no tools/mac.sh in a workspace above the checkout: the Mac run is owed before the next release"
         return 0
     fi
     local status=0
@@ -171,7 +173,7 @@ mac_gate() { # changed files
     0) ;;
     255 | 75)
         echo "the Mac did not run it (tools/mac.sh exited $status: unreachable, asleep or on battery)"
-        echo "the push goes on; the Mac run is owed, and the pull request must say so"
+        echo "the check goes on; the Mac run is owed before the next release"
         ;;
     *)
         echo "the Metal run failed (exit $status)"
@@ -202,8 +204,8 @@ if [ "$tier" = quick ] || [ "$tier" = changed ]; then
     fi
     if [ "$tier" = quick ]; then
         if needs_mac "${changed[@]}"; then
-            echo "the Metal driver or the conformance suite changed: run the Metal suites on a Mac" \
-                "(tools/check.sh changed does), or say in the pull request that the run is owed"
+            echo "the Metal driver or the conformance suite changed: the Metal suites are due on a Mac" \
+                "before the next release (tools/check.sh changed runs them)"
         fi
         exit 0
     fi
