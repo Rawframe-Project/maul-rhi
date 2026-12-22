@@ -5,7 +5,7 @@
 // from test/shaders/storage_rg16_float.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:9b3d73df6b2b3b8c459dbd53194dba42e9964cdedb98537ca8c43b91f1d21037
+// inputs sha256:8c657a7f24d38feff07ff23536128de77ef65d3a0e4ff95001b5bd596a271145
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

@@ -41,6 +41,18 @@ The options a developer uses besides the user's: `MAUL_RHI_SANITIZE` (AddressSan
 - **Windows.** Unpack the Agility SDK's NuGet package (`Microsoft.Direct3D.D3D12`, the version `tools/ci_agility.sh` pins) into `out/agility`, as `tools/ci_agility.sh` does with the download's digest checked; the `windows-d3d12` preset copies its DLLs beside the tests.
 - **The web.** `cmake --preset web-emscripten` (with `EMSDK` set) or `--preset web-wasi`, then `ctest` with `MRHI_NODE_MODULES` naming Puppeteer's modules.
 
+## Benchmarks
+
+`maul-rhi_bench` times single calls. `maul-rhi_bench_frame` times a game's frame, for comparing one release with the next: its header says what the frame holds and which frame of rawframe-engine it was counted from. It prints the CPU time of each step and the time on the GPU, with a frame right after the other and at 60 frames a second. The second is the one a game sees, and some calls cost far more there.
+
+| Driver | How to build and run it |
+|---|---|
+| Direct3D 12, on Windows | `cmake -S . -B out/bench -T ClangCL -DMAUL_RHI_SEAM=OFF -DMAUL_RHI_BUILD_TESTS=OFF`, then `cmake --build out/bench --config Release --target maul-rhi_bench_frame` and `out/bench/Release/maul-rhi_bench_frame.exe` |
+| Vulkan, on Windows | the same in a build folder of its own, with `-DMAUL_RHI_D3D12_DRIVER=OFF -DMAUL_RHI_VULKAN_DRIVER=ON` too |
+| Metal, on a Mac | `cmake -S . -B out/bench -DCMAKE_BUILD_TYPE=Release -DMAUL_RHI_SEAM=OFF -DMAUL_RHI_BUILD_TESTS=OFF`, then `cmake --build out/bench --target maul-rhi_bench_frame` and `out/bench/maul-rhi_bench_frame` |
+
+Run each version a few times in turns on an otherwise quiet machine, and compare the runs' spread before their medians. To time an older release, copy `bench/bench_frame.c`, `bench/Local.cmake` and `test/shaders/scene_container.h` into its tree.
+
 ## Generated files
 
 | Files | Generator | Inputs | In CI |
