@@ -12,7 +12,7 @@
 // A new resource starts in the common state, and a kept one in the state
 // its last frame left it in: a texture left in more than one state is
 // not kept, and a buffer decays to the common state when its lists
-// finish. Direct3D 12 also asks for an aliasing barrier before a texture
+// finish. Direct3D 12 also asks for an aliasing barrier before a resource
 // whose memory another resource used since, and for a render target or
 // depth texture to be cleared, discarded or copied to whole before
 // anything else, which the barriers do for every placed one at its first
@@ -155,19 +155,6 @@ static D3D12_RESOURCE_DESC Describe(const mrhiDriverResource* resource)
     return mrhiD3d12DescribeTexture(&def);
 }
 
-// Whether kept transients are left that no pass of the frame took.
-MRHI_NODISCARD static bool HasUntaken(const mrhiD3d12Transients* set)
-{
-    for (uint32_t i = 0; i < set->keptCount; ++i)
-    {
-        if (set->kept[i].resource != nullptr)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set, const mrhiD3d12Objects* objects,
                              const mrhiDriverFrame* frame, bool placing, mrhiD3d12Object* table)
 {
@@ -210,15 +197,16 @@ bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set, const mrhiD3d12Objects* o
         object->initial = transient->state;
         made = object->resource != nullptr;
     }
-    // Each is still the last its memory held where the slot's last frame
-    // placed just these, each in memory of its own: none is new, none
-    // comes back from a frame before that one, and none of that one's is
-    // left out. A heap no frame was placed in held none.
-    bool activate = set->heapUsed && (set->aliased || changed || returned || HasUntaken(set));
+    // One the slot's last frame used is still the last its memory held,
+    // where that frame gave each memory of its own, and needs no barrier
+    // but the plan's. A new one, or one from an older frame, may lie where
+    // another was: a frame with such a one gives them all the barrier,
+    // unless none was placed in the heap before.
+    bool activate = set->heapUsed && (set->aliased || changed || returned);
     set->heapUsed = true;
     for (uint32_t i = 0; activate && i < frame->resourceCount; ++i)
     {
-        table[i].activate = set->used[i].keep && table[i].texture != nullptr;
+        table[i].activate = set->used[i].keep;
     }
     return made;
 }

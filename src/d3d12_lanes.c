@@ -121,7 +121,12 @@ static void Place(mrhiD3d12Lanes* lanes)
         }
         for (uint32_t i = 0; i < pass->accessCount; ++i)
         {
-            const mrhiD3d12Object* object = &recorder->table[pass->accesses[i].resource - 1];
+            mrhiD3d12Object* object = &recorder->table[pass->accesses[i].resource - 1];
+            if (object->activate && object->texture == nullptr && object->activatedBy == 0)
+            {
+                object->activatedBy = pass->id.index1;
+                Lower(lanes, pass->id, mrhiD3d12LaneCompute);
+            }
             if (object->resource != nullptr && object->texture != nullptr)
             {
                 Lower(lanes, pass->id, mrhiD3d12LaneCompute);

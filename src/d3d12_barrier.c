@@ -368,6 +368,13 @@ void mrhiD3d12UseDeclared(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pas
             MoveShared(recorder, object, access->state);
             continue;
         }
+        // The plan has no barrier before a buffer's first use, unless the
+        // frame itself shares its memory.
+        if (object->activate && object->texture == nullptr)
+        {
+            QueueAliasing(recorder, object->resource);
+            object->activate = false;
+        }
         D3D12_RESOURCE_STATES state = mrhiD3d12BufferState(access->state);
         if (object->resource != nullptr && object->texture == nullptr &&
             state != D3D12_RESOURCE_STATE_COMMON)

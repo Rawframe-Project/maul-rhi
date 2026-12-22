@@ -56,9 +56,11 @@ typedef struct mrhiD3d12Object
     D3D12_RESOURCE_STATES state[mrhiD3d12LaneCount];
     D3D12_RESOURCE_STATES initial;
     bool discard;
-    // Whether a transient texture's first use has an aliasing barrier
-    // before it, as its memory may have held another since its last.
+    // Whether a transient's first use has an aliasing barrier before it,
+    // as its memory may have held another since its last; and, for a
+    // buffer that has, that use's pass, 0 until the passes have lanes.
     bool activate;
+    uint32_t activatedBy;
     // Whether a pass that may run off the direct queue is the first to use
     // it, or a part of it.
     bool startsAsync;
