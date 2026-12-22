@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sirac Ozmen
+//
+// The D3D12 driver's transients, seen from D3D12's side: the suite wraps
+// the device's CreatePlacedResource, the queues' ExecuteCommandLists and
+// the direct lists' ResourceBarrier, patching the runtime's tables in
+// this process, and puts them back at the end. A frame like one before it places nothing new,
+// whether its transients share memory or not, while one of another size does; a frame that comes
+// back after a few others finds its transients, and one that stayed away too long does not; a frame
+// that needs a larger heap makes its own; and a texture that ends in two states is made anew. A
+// kept texture whose memory another used since has an aliasing barrier before it, and one alone in
+// its memory has none. Each frame's contents are read back, whatever its memory held before. A
+// transfer pass that writes a texture stays on the compute queue in every
+// frame, though the frame before left the texture to the pixel shader.
+// Under the debug layer, whose errors fail the suite. Skipped where there
+// is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
+
+// getenv is standard C; MSVC's runtime deprecates it for its own.
+#define _CRT_SECURE_NO_WARNINGS
+#define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
+
+#include "d3d12_debug.h"
+#include "test_harness.h"
+
+#include "maul-rhi/d3d12.h"
+#include "maul-rhi/encoder.h"
+#include "maul-rhi/frame.h"
+#include "maul-rhi/instance.h"
+#include "maul-rhi/resources.h"
+
+#include <directx/d3d12.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+
+// The frames the driver has slots for, each with transients of
+// its own, and more frames than a slot keeps an unused one through.
+#define SLOTS 3
+#define LONG  30
+
+typedef HRESULT(STDMETHODCALLTYPE* PlaceFn)(ID3D12Device*, ID3D12Heap*, UINT64,
+                                            const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES,
+                                            const D3D12_CLEAR_VALUE*, REFIID, void**);
+typedef void(STDMETHODCALLTYPE* ExecuteFn)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
+
+typedef void(STDMETHODCALLTYPE* BarrierFn)(ID3D12GraphicsCommandList*, UINT,
+                                           const D3D12_RESOURCE_BARRIER*);
+
+static ID3D12DeviceVtbl* s_deviceTable;
+static ID3D12CommandQueueVtbl* s_queueTable;
+static ID3D12GraphicsCommandListVtbl* s_listTable;
+static PlaceFn s_place;
+static ExecuteFn s_execute;
+static BarrierFn s_barrier;
+// The resources placed, the aliasing barriers recorded, and the lists the
+// compute queue ran.
+static uint32_t s_placed;
+static uint32_t s_aliased;
+static uint32_t s_computeRuns;
+
+static HRESULT STDMETHODCALLTYPE Place(ID3D12Device* device, ID3D12Heap* heap, UINT64 offset,
+                                       const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES state,
+                                       const D3D12_CLEAR_VALUE* clear, REFIID riid, void** out)
+{
+    ++s_placed;
+    return s_place(device, heap, offset, desc, state, clear, riid, out);
+}
+
+static void STDMETHODCALLTYPE Execute(ID3D12CommandQueue* queue, UINT count,
+                                      ID3D12CommandList* const* lists)
+{
+    D3D12_COMMAND_QUEUE_DESC desc;
+    (void)ID3D12CommandQueue_GetDesc(queue, &desc);
+    s_computeRuns += desc.Type == D3D12_COMMAND_LIST_TYPE_COMPUTE ? count : 0;
+    s_execute(queue, count, lists);
+}
+
+static void STDMETHODCALLTYPE Barrier(ID3D12GraphicsCommandList* list, UINT count,
+                                      const D3D12_RESOURCE_BARRIER* barriers)
+{
+    for (UINT i = 0; i < count; ++i)
+    {
+        s_aliased += barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING ? 1 : 0;
+    }
+    s_barrier(list, count, barriers);
+}
+
+// Writes a table's entry, which lies in the runtime's read-only data.
+static void Patch(void* entry, const void* value, size_t size)
+{
+    DWORD old = 0;
+    if (VirtualProtect(entry, size, PAGE_READWRITE, &old))
+    {
+        memcpy(entry, value, size);
+        (void)VirtualProtect(entry, size, old, &old);
+    }
+}
+
+// The table of the device's direct lists, from one made for it.
+static ID3D12GraphicsCommandListVtbl* ListTable(ID3D12Device* device)
+{
+    ID3D12CommandAllocator* allocator = nullptr;
+    ID3D12GraphicsCommandList* list = nullptr;
+    ID3D12GraphicsCommandListVtbl* table = nullptr;
+    if (SUCCEEDED(ID3D12Device_CreateCommandAllocator(device, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                      &IID_ID3D12CommandAllocator,
+                                                      (void**)&allocator)))
+    {
+        if (SUCCEEDED(ID3D12Device_CreateCommandList(
+                device, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr,
+                &IID_ID3D12GraphicsCommandList, (void**)&list)))
+        {
+            table = (ID3D12GraphicsCommandListVtbl*)list->lpVtbl;
+            (void)ID3D12GraphicsCommandList_Close(list);
+            (void)ID3D12GraphicsCommandList_Release(list);
+        }
+        (void)ID3D12CommandAllocator_Release(allocator);
+    }
+    return table;
+}
+
+static void Hook(mrhiDevice* device)
+{
+    void* native = nullptr;
+    void* queue = nullptr;
+    CHECK(mrhiDevice_GetD3d12Device(device, &native, &queue) == mrhi_success, "the native objects");
+    ID3D12GraphicsCommandListVtbl* lists = native != nullptr ? ListTable(native) : nullptr;
+    CHECK(lists != nullptr, "a list's table");
+    if (lists == nullptr || queue == nullptr)
+    {
+        return;
+    }
+    s_listTable = lists;
+    s_barrier = lists->ResourceBarrier;
+    const BarrierFn barrier = Barrier;
+    Patch(&s_listTable->ResourceBarrier, &barrier, sizeof(barrier));
+    s_deviceTable = (ID3D12DeviceVtbl*)((ID3D12Device*)native)->lpVtbl;
+    s_queueTable = (ID3D12CommandQueueVtbl*)((ID3D12CommandQueue*)queue)->lpVtbl;
+    s_place = s_deviceTable->CreatePlacedResource;
+    s_execute = s_queueTable->ExecuteCommandLists;
+    const PlaceFn place = Place;
+    const ExecuteFn execute = Execute;
+    Patch(&s_deviceTable->CreatePlacedResource, &place, sizeof(place));
+    Patch(&s_queueTable->ExecuteCommandLists, &execute, sizeof(execute));
+}
+
+static void Unhook(void)
+{
+    if (s_deviceTable != nullptr)
+    {
+        Patch(&s_deviceTable->CreatePlacedResource, &s_place, sizeof(s_place));
+        Patch(&s_queueTable->ExecuteCommandLists, &s_execute, sizeof(s_execute));
+        Patch(&s_listTable->ResourceBarrier, &s_barrier, sizeof(s_barrier));
+        s_deviceTable = nullptr;
+    }
+}
+
+static mrhiAccess Whole(mrhiResourceId resource, mrhiAccessKind kind)
+{
+    return (mrhiAccess){
+        .resource = resource,
+        .kind = kind,
+        .range = {.mipCount = MRHI_REMAINING, .layerCount = MRHI_REMAINING},
+    };
+}
+
+// What a frame declares: how many targets of which size, whether the
+// first is still read after the others are drawn, so that none may share
+// its memory, and the mips each has, of which only the first is drawn.
+typedef struct Shape
+{
+    uint32_t targets;
+    uint32_t size;
+    bool apart;
+    uint32_t mips;
+} Shape;
+
+#define TARGETS 3
+
+static mrhiPassId AddedPass(mrhiDevice* device, mrhiPassClass passClass, const mrhiAccess* accesses,
+                            uint32_t count)
+{
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.passClass = passClass;
+    def.accesses = accesses;
+    def.accessCount = count;
+    def.neverCull = true;
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a pass");
+    return pass;
+}
+
+static mrhiResourceId DeclaredTarget(mrhiDevice* device, const Shape* shape)
+{
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = shape->size;
+    def.height = shape->size;
+    def.mipLevels = shape->mips;
+    mrhiResourceId target = {0};
+    CHECK(mrhiDeclareTexture(device, &def, &target) == mrhi_success, "a declared target");
+    return target;
+}
+
+// Waits for a frame and takes its records.
+static void Finish(mrhiDevice* device, mrhiRequestId token)
+{
+    CHECK(mrhiRequest_WaitFrame(device, token, UINT64_C(10000000000)) == mrhi_success,
+          "the frame finished");
+    mrhiDeviceNotification record;
+    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+    {
+        CHECK(record.outcome == mrhi_success, "an answer a success");
+    }
+}
+
+// Runs a frame of a shape: each target cleared to a color of its own and
+// this frame's, then read back at once, or, apart, after every clear.
+// Checks the colors, and gives the resources D3D12 placed for it.
+static uint32_t Run(mrhiDevice* device, const Shape* shape)
+{
+    static uint32_t frames;
+    ++frames;
+    s_placed = 0;
+    s_aliased = 0;
+    mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "a frame");
+    mrhiResourceId targets[TARGETS] = {{0}};
+    mrhiPassId clears[TARGETS] = {{0}};
+    mrhiPassId reads[TARGETS] = {{0}};
+    for (uint32_t i = 0; i < shape->targets; ++i)
+    {
+        targets[i] = DeclaredTarget(device, shape);
+    }
+    for (uint32_t step = 0; step < 2 * shape->targets; ++step)
+    {
+        uint32_t i = shape->apart ? step % shape->targets : step / 2;
+        if (shape->apart ? step >= shape->targets : step % 2 == 1)
+        {
+            mrhiAccess read = Whole(targets[i], mrhi_accessCopySource);
+            read.range = (mrhiTextureRange){.mipCount = 1, .layerCount = 1};
+            reads[i] = AddedPass(device, mrhi_passGraphics, &read, 1);
+            continue;
+        }
+        mrhiPassDef def = mrhiDefaultPassDef();
+        def.colorTargets[0] = (mrhiColorTarget){
+            .resource = targets[i],
+            .load = mrhi_loadClear,
+            .clear = {(double)(frames % 256) / 255.0, (double)(i * 80) / 255.0, 1.0, 1.0},
+        };
+        def.colorTargetCount = 1;
+        CHECK(mrhiAddPass(device, &def, &clears[i]) == mrhi_success, "a clearing pass");
+    }
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    mrhiRequestId requests[TARGETS] = {{0}};
+    for (uint32_t i = 0; i < shape->targets; ++i)
+    {
+        const mrhiTextureCopy source = {.resource = targets[i]};
+        const mrhiExtent3d texel = {1, 1, 1};
+        CHECK(mrhiPass_Begin(device, clears[i]) == mrhi_success &&
+                  mrhiPass_End(device, clears[i]) == mrhi_success &&
+                  mrhiPass_Begin(device, reads[i]) == mrhi_success &&
+                  mrhiPass_ReadTexture(device, reads[i], &source, &texel, &requests[i]) ==
+                      mrhi_success &&
+                  mrhiPass_End(device, reads[i]) == mrhi_success,
+              "cleared and read");
+    }
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success, "submitted");
+    Finish(device, token);
+    for (uint32_t i = 0; i < shape->targets; ++i)
+    {
+        const uint8_t wanted[4] = {(uint8_t)(frames % 256), (uint8_t)(i * 80), 255, 255};
+        uint8_t got[4] = {0};
+        size_t taken = 0;
+        CHECK(mrhiRequest_TakeReadback(device, requests[i], got, sizeof(got), &taken) ==
+                      mrhi_success &&
+                  taken == sizeof(got) && memcmp(got, wanted, sizeof(got)) == 0,
+              "this frame's color");
+    }
+    return s_placed;
+}
+
+// Runs frames of a shape, and gives the resources placed for them all.
+static uint32_t RunSome(mrhiDevice* device, const Shape* shape, uint32_t frames)
+{
+    uint32_t placed = 0;
+    for (uint32_t i = 0; i < frames; ++i)
+    {
+        placed += Run(device, shape);
+    }
+    return placed;
+}
+
+static void CheckKept(mrhiDevice* device)
+{
+    // The largest first, whose heap holds the others.
+    const Shape large = {.targets = 3, .size = 256, .apart = true, .mips = 1};
+    const Shape shared = {.targets = 3, .size = 64, .mips = 1};
+    const Shape apart = {.targets = 3, .size = 64, .apart = true, .mips = 1};
+    const Shape scaled = {.targets = 3, .size = 96, .mips = 1};
+    const Shape mipped = {.targets = 1, .size = 64, .mips = 2};
+    CHECK(RunSome(device, &shared, SLOTS) == 3 * SLOTS, "each slot's first frame places its own");
+    CHECK(RunSome(device, &shared, 3 * SLOTS) == 0, "a frame like the last places nothing");
+    CHECK(s_aliased == 3, "three targets in the same memory, each after an aliasing barrier");
+    CHECK(RunSome(device, &large, SLOTS) == 3 * SLOTS, "a larger heap's frame places its own");
+    CHECK(RunSome(device, &large, 2 * SLOTS) == 0, "targets apart in memory kept as well");
+    CHECK(s_aliased == 0, "no aliasing barrier between them");
+    CHECK(RunSome(device, &shared, SLOTS) == 3 * SLOTS, "none kept from the smaller heap");
+    CHECK(RunSome(device, &scaled, SLOTS) == 3 * SLOTS, "another size placed");
+    CHECK(RunSome(device, &shared, SLOTS) == 0 && RunSome(device, &scaled, SLOTS) == 0,
+          "two sizes in turns, both kept");
+    CHECK(s_aliased == 3, "each after an aliasing barrier");
+    CHECK(RunSome(device, &apart, SLOTS) > 0 && RunSome(device, &apart, SLOTS) == 0,
+          "the same targets elsewhere placed once");
+    CHECK(RunSome(device, &apart, LONG) == 0 && RunSome(device, &scaled, SLOTS) == 3 * SLOTS,
+          "one unused for long is gone");
+    CHECK(RunSome(device, &mipped, 2 * SLOTS) == 2 * SLOTS,
+          "a texture left in two states is placed each time");
+}
+
+// Each frame a transfer pass writes a texture and a graphics pass samples
+// it, so the frame leaves it in a state no compute list takes.
+static void CheckAsyncStart(mrhiDevice* device)
+{
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = 4;
+    def.height = 4;
+    for (uint32_t i = 0; i < 3 * SLOTS; ++i)
+    {
+        s_computeRuns = 0;
+        mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+        mrhiResourceId texture = {0};
+        CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success &&
+                  mrhiDeclareTexture(device, &def, &texture) == mrhi_success,
+              "a frame of a texture");
+        const mrhiAccess write = Whole(texture, mrhi_accessCopyDestination);
+        mrhiPassId upload = AddedPass(device, mrhi_passTransfer, &write, 1);
+        const mrhiAccess sample = Whole(texture, mrhi_accessSampled);
+        mrhiPassId sampled = AddedPass(device, mrhi_passGraphics, &sample, 1);
+        static const uint8_t texels[64] = {1, 2, 3, 4};
+        const mrhiTextureCopy destination = {.resource = texture};
+        const mrhiTexelLayout layout = {.bytesPerRow = 16, .rowsPerImage = 4};
+        const mrhiExtent3d extent = {4, 4, 1};
+        mrhiRequestId token = {0};
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+                  mrhiPass_Begin(device, upload) == mrhi_success &&
+                  mrhiPass_WriteTexture(device, upload, &destination, texels, sizeof(texels),
+                                        &layout, &extent) == mrhi_success &&
+                  mrhiPass_End(device, upload) == mrhi_success &&
+                  mrhiPass_Begin(device, sampled) == mrhi_success &&
+                  mrhiPass_End(device, sampled) == mrhi_success &&
+                  mrhiDevice_SubmitFrame(device, &token) == mrhi_success,
+              "written and sampled");
+        Finish(device, token);
+        CHECK(s_computeRuns == 1, "the write on the compute queue");
+    }
+}
+
+static mrhiDevice* OpenDevice(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    mrhiDevice* device = nullptr;
+    mrhiRequestId opened = {0};
+    mrhiInstanceNotification record;
+    CHECK(mrhiCreateDevice(instance, &def, &device, &opened) == mrhi_success &&
+              mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+              record.outcome == mrhi_success,
+          "a device");
+    return device;
+}
+
+int main(void)
+{
+    // Before the library opens a device, as the debug layer needs.
+    mrhiTestWatchD3d12(true);
+    mrhiInstanceDef def = mrhiDefaultInstanceDef();
+    mrhiInstance* instance = nullptr;
+    CHECK(mrhiCreateInstance(&def, &instance) == mrhi_success, "an instance");
+    mrhiAdapterRequestDef request = mrhiDefaultAdapterRequestDef();
+    request.allowSoftware = true;
+    mrhiRequestId searched = {0};
+    mrhiInstanceNotification record;
+    mrhiAdapterId adapter = {0};
+    size_t count = 0;
+    bool found = instance != nullptr &&
+                 mrhiInstance_RequestAdapters(instance, &request, &searched) == mrhi_success &&
+                 mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+                 mrhiInstance_GetAdapters(instance, &adapter, 1, &count) == mrhi_success &&
+                 count >= 1;
+    mrhiDevice* device = found ? OpenDevice(instance, adapter) : nullptr;
+    if (device != nullptr)
+    {
+        Hook(device);
+        CheckKept(device);
+        CheckAsyncStart(device);
+        Unhook();
+        mrhiDestroyDevice(device);
+    }
+    else
+    {
+        const char* required = getenv("MAUL_RHI_REQUIRE_D3D12");
+        CHECK(required == nullptr || required[0] == '\0', "D3D12 where required");
+        printf("skip: no D3D12 adapter\n");
+    }
+    mrhiDestroyInstance(instance);
+    CHECK(mrhiTestD3d12Errors() == 0, "no D3D12 debug layer error");
+    return s_failures == 0 ? 0 : 1;
+}
