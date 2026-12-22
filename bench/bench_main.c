@@ -3,8 +3,9 @@
 //
 // The CPU cost of the library on the build's native driver: per draw
 // recorded, per pass declared and
-// recorded, the compile of a fixed frame, and a frame's start to its
-// submission; then what zeroing a new buffer of 1 MiB, 64 MiB and 1 GiB
+// recorded, the compile of a fixed frame, a pass that declares many
+// buffers, its frame's compile and its buffers' binding, and a frame's
+// start to its submission; then what zeroing a new buffer of 1 MiB, 64 MiB and 1 GiB
 // adds to a frame, from its submission to its end; each the best of five
 // runs. Then, exactly, the bytes an
 // instance and a device with the default defs take from their
@@ -29,7 +30,10 @@
 // The draws one frame records, and the passes of the pass frame.
 #define DRAWS  10000
 #define PASSES 200
-#define RUNS   5
+// The buffers each pass of the wide frame reads, and its passes.
+#define WIDE        1000
+#define WIDE_PASSES 4
+#define RUNS        5
 
 // The sizes of new buffers whose zeroing is timed.
 #define ZERO_SIZES 3
@@ -182,6 +186,106 @@ static void PassFrame(Sample* sample, double* passesOut, double* compileOut)
     SampleCheck(sample, ready && SampleWait(sample, token), "the pass frame");
     *passesOut = submitted - start;
     *compileOut = compiled - compiling;
+}
+
+// Makes the wide frame's buffers.
+static bool MakeWide(Sample* sample, mrhiBufferId* buffers)
+{
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = 256;
+    def.usage = mrhi_bufferVertex;
+    bool made = true;
+    for (uint32_t i = 0; i < WIDE && made; ++i)
+    {
+        made = mrhiCreateBuffer(sample->device, &def, &buffers[i]) == mrhi_success;
+    }
+    return made;
+}
+
+// One frame of WIDE_PASSES render passes, each reading the same WIDE
+// buffers and binding each once: the seconds adding the passes took, the
+// compile's, and the bindings'.
+static void WideFrame(Sample* sample, const mrhiBufferId* buffers, double* addOut,
+                      double* compileOut, double* bindOut)
+{
+    mrhiDevice* device = sample->device;
+    static mrhiAccess accesses[WIDE];
+    mrhiPassId passes[WIDE_PASSES];
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiTextureDef targetDef = mrhiDefaultTextureDef();
+    targetDef.format = mrhi_formatRgba8Unorm;
+    targetDef.width = 64;
+    targetDef.height = 64;
+    mrhiResourceId target = {0};
+    bool ready = mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+                 mrhiDeclareTexture(device, &targetDef, &target) == mrhi_success;
+    for (uint32_t i = 0; i < WIDE && ready; ++i)
+    {
+        accesses[i] = (mrhiAccess){.kind = mrhi_accessVertex};
+        ready = mrhiImportBuffer(device, buffers[i], &accesses[i].resource) == mrhi_success;
+    }
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.colorTargets[0] = (mrhiColorTarget){.resource = target, .load = mrhi_loadClear};
+    def.colorTargetCount = 1;
+    def.accesses = accesses;
+    def.accessCount = WIDE;
+    def.neverCull = true;
+    double adding = BenchSeconds();
+    for (uint32_t p = 0; p < WIDE_PASSES && ready; ++p)
+    {
+        ready = mrhiAddPass(device, &def, &passes[p]) == mrhi_success;
+    }
+    double added = BenchSeconds();
+    ready = ready && mrhiDevice_CompileFrame(device) == mrhi_success;
+    double compiled = BenchSeconds();
+    for (uint32_t p = 0; p < WIDE_PASSES && ready; ++p)
+    {
+        ready = mrhiPass_Begin(device, passes[p]) == mrhi_success;
+        for (uint32_t i = 0; i < WIDE && ready; ++i)
+        {
+            ready = mrhiPass_SetVertexBuffer(device, passes[p], 0, accesses[i].resource, 0,
+                                             MRHI_WHOLE_SIZE) == mrhi_success;
+        }
+        ready = ready && mrhiPass_End(device, passes[p]) == mrhi_success;
+    }
+    double bound = BenchSeconds();
+    mrhiRequestId token = {0};
+    ready = ready && mrhiDevice_SubmitFrame(device, &token) == mrhi_success;
+    SampleCheck(sample, ready && SampleWait(sample, token), "the wide frame");
+    *addOut = added - adding;
+    *compileOut = compiled - added;
+    *bindOut = bound - compiled;
+}
+
+// Times the wide frame, the best of RUNS.
+static void WideTimes(Sample* sample)
+{
+    static mrhiBufferId buffers[WIDE];
+    SampleCheck(sample, MakeWide(sample, buffers), "the wide frame's buffers");
+    double add = 1e9;
+    double compile = 1e9;
+    double bind = 1e9;
+    for (int run = 0; run < RUNS && sample->failures == 0; ++run)
+    {
+        double a = 0.0;
+        double b = 0.0;
+        double c = 0.0;
+        WideFrame(sample, buffers, &a, &b, &c);
+        add = a < add ? a : add;
+        compile = b < compile ? b : compile;
+        bind = c < bind ? c : bind;
+    }
+    for (uint32_t i = 0; i < WIDE; ++i)
+    {
+        SampleCheck(sample, mrhiDestroyBuffer(sample->device, buffers[i]) == mrhi_success,
+                    "a wide frame's buffer destroyed");
+    }
+    if (sample->failures == 0)
+    {
+        Report("pass of 1000 uses, declared", add * 1e6 / WIDE_PASSES, "us");
+        Report("compile, 4 passes of 1000 uses", compile * 1e6, "us");
+        Report("vertex buffer bound, of 1000", bind * 1e9 / (WIDE * WIDE_PASSES), "ns");
+    }
 }
 
 // The seconds from submitting a frame that imports a new buffer of the
@@ -382,6 +486,7 @@ int main(int argc, char** argv)
         Report("draw frame, start to submit", drawFrame * 1e6, "us");
         Report("pass, declared and recorded", passes * 1e9 / PASSES, "ns");
         Report("compile, 200 chained passes", compile * 1e6, "us");
+        WideTimes(&sample);
         ZeroTimes(&sample);
     }
     int status = SampleClose(&sample);
