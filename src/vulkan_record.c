@@ -168,8 +168,7 @@ MRHI_NODISCARD static bool IsTexture(const mrhiDriverFrame* frame, uint32_t inde
            kind == mrhiDriverSurfaceImage;
 }
 
-// What an aliasing barrier waits for: every earlier use of the memory
-// its resource takes.
+// What a barrier waits for where another had the memory: all uses of it.
 static const Use s_aliased = {VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
                               VK_IMAGE_LAYOUT_UNDEFINED};
 
@@ -228,13 +227,14 @@ static Use Fit(const mrhiVulkanRecording* recording, const Use* use)
 static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* barrier,
                        bool native, Batch* batch)
 {
-    const Use* before = barrier->aliasing ? &s_aliased : &s_uses[barrier->before];
+    bool aliased = mrhiVulkanAliases(&recording->slot->transients, barrier);
+    const Use* before = aliased ? &s_aliased : &s_uses[barrier->before];
     Use into = NativeUse(&s_uses[barrier->after]);
     const Use* after = native ? &into : &s_uses[barrier->after];
     uint32_t index1 = barrier->resource.index1;
     if (!IsTexture(recording->frame, index1))
     {
-        before = barrier->aliasing ? &s_aliased : BufferUse(barrier->before);
+        before = aliased ? &s_aliased : BufferUse(barrier->before);
         into = NativeUse(BufferUse(barrier->after));
         after = native ? &into : BufferUse(barrier->after);
         Use from = Fit(recording, before);

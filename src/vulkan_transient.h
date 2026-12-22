@@ -37,7 +37,8 @@ typedef struct mrhiVulkanShape
 
 // A transient: its image or its buffer, the memory of its own a target
 // kept on chip has, the memory types it takes, whether it has its memory
-// yet, and the slot's frames since one used it.
+// yet, whether another of the running frame had it before, and the slot's
+// frames since one used it.
 typedef struct mrhiVulkanTransient
 {
     VkImage image;
@@ -47,6 +48,7 @@ typedef struct mrhiVulkanTransient
     uint32_t types;
     uint32_t idle;
     bool bound;
+    bool aliased;
 } mrhiVulkanTransient;
 
 typedef struct mrhiVulkanTransients
@@ -84,6 +86,12 @@ typedef struct mrhiVulkanMaker
 MRHI_NODISCARD VkResult mrhiVulkanTakeTransients(mrhiVulkanTransients* set,
                                                  const mrhiVulkanMaker* maker,
                                                  const mrhiDriverFrame* frame);
+
+// Whether a barrier of the running frame, taken in their order, is a first
+// use of memory that another of its transients had before. The plan marks
+// the resource's first pass; its parts first used later are from the
+// undefined state too, and an image barrier covers only the part it names.
+MRHI_NODISCARD bool mrhiVulkanAliases(mrhiVulkanTransients* set, const mrhiBarrier* barrier);
 
 // Keeps a finished frame's transients for the slot's next frame, and
 // destroys those that went unused too long.

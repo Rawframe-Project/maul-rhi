@@ -264,6 +264,14 @@ VkResult mrhiVulkanTakeTransients(mrhiVulkanTransients* set, const mrhiVulkanMak
     return result;
 }
 
+bool mrhiVulkanAliases(mrhiVulkanTransients* set, const mrhiBarrier* barrier)
+{
+    MRHI_ASSERT(barrier->resource.index1 != 0 && barrier->resource.index1 <= set->usedCount);
+    mrhiVulkanTransient* transient = &set->used[barrier->resource.index1 - 1];
+    transient->aliased = transient->aliased || barrier->aliasing;
+    return transient->aliased && barrier->before == mrhi_stateUndefined;
+}
+
 void mrhiVulkanKeepTransients(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker)
 {
     uint32_t keeping = 0;
@@ -294,6 +302,7 @@ void mrhiVulkanKeepTransients(mrhiVulkanTransients* set, const mrhiVulkanMaker* 
         if (IsMade(&set->used[i]))
         {
             set->used[i].idle = 0;
+            set->used[i].aliased = false;
             set->kept[count++] = set->used[i];
         }
     }

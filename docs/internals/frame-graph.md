@@ -51,7 +51,7 @@ Planning tracks this per part beside the state, so parts that never meet order n
 
 ## Aliasing
 
-When the first use of a transient lands on memory that resources used earlier in the frame, its barriers are marked `aliasing`, and a buffer's first use gains a barrier from the undefined state, which it would not otherwise have. Drivers order such a barrier after the earlier resources' uses: Vulkan waits for all commands' writes, Direct3D 12 records an aliasing barrier and discards a placed render target or depth texture whole at its first use, as D3D12 requires before anything else touches it.
+When the first use of a transient lands on memory that resources used earlier in the frame, its barriers are marked `aliasing`, and a buffer's first use gains a barrier from the undefined state, which it would not otherwise have. The mark is on the resource's first pass only: a mip or layer first used in a later pass has a barrier from the undefined state without it, so a driver whose barriers cover only the part they name treats those as marked too. Drivers order such a barrier after the earlier resources' uses: Vulkan waits for all commands' writes, for each part at its first use, Direct3D 12 records an aliasing barrier and discards a placed render target or depth texture whole at its first use, as D3D12 requires before anything else touches it.
 
 ## Imported, sealed and presented states
 
