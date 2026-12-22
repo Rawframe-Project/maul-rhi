@@ -55,43 +55,16 @@ static void Empty(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker)
 
 static mrhiVulkanShape ShapeOf(const mrhiDriverResource* resource)
 {
-    mrhiVulkanShape shape = {
+    return (mrhiVulkanShape){
+        .made = mrhiShapeOfTransient(resource),
         .offset = resource->memoryBytes > 0 ? resource->memoryOffset : 0,
         .placed = resource->memoryBytes > 0,
-        .usage = resource->usage,
     };
-    if (resource->kind == mrhiDriverTransientBuffer)
-    {
-        shape.size = resource->size;
-        return shape;
-    }
-    const mrhiTextureDef* def = resource->texture;
-    shape.kind = def->kind;
-    shape.format = def->format;
-    shape.width = def->width;
-    shape.height = def->height;
-    shape.depthOrLayers = def->depthOrLayers;
-    shape.mipLevels = def->mipLevels;
-    shape.sampleCount = def->sampleCount;
-    for (uint32_t i = 0; i < MRHI_VIEW_FORMATS; ++i)
-    {
-        shape.viewFormats[i] = def->viewFormats[i];
-    }
-    return shape;
 }
 
 MRHI_NODISCARD static bool IsSame(const mrhiVulkanShape* a, const mrhiVulkanShape* b)
 {
-    bool same = a->size == b->size && a->offset == b->offset && a->placed == b->placed &&
-                a->usage == b->usage && a->kind == b->kind && a->format == b->format &&
-                a->width == b->width && a->height == b->height &&
-                a->depthOrLayers == b->depthOrLayers && a->mipLevels == b->mipLevels &&
-                a->sampleCount == b->sampleCount;
-    for (uint32_t i = 0; i < MRHI_VIEW_FORMATS; ++i)
-    {
-        same = same && a->viewFormats[i] == b->viewFormats[i];
-    }
-    return same;
+    return a->offset == b->offset && a->placed == b->placed && mrhiIsSameShape(&a->made, &b->made);
 }
 
 // Takes a kept transient of the shape, looking from where the last one

@@ -53,6 +53,22 @@ Metal tracks hazards between encoders on a queue itself, so the core's barriers 
 
 `mrhiPass_ClearBuffer` is `fillBuffer:range:value:`. The core's clear of a new texture is a render pass that clears each mip and layer, ending the pass's blit encoder and opening a new one after, for a depth texture, its depth and stencil in one pass, and for a render target of one layer that is not a volume, where it measured 3.6 times faster than a copy at 4096 by 4096 RGBA8 on the Apple Paravirtual device ([#135](https://github.com/Rawframe-Project/maul-rhi/issues/135)). Every other texture takes blit copies from a 256 KiB shared buffer of zeros, a row of the widest texture of the largest texel, in bands of as many rows of blocks as it holds, which measured faster than a pass per layer or depth slice: 1.8 against 2.6 ms for 16 layers of 1024 by 1024, and 2.5 against 37 ms for 256 depth slices. So every depth texture is made with `MTLTextureUsageRenderTarget`. Counted multi-draw is emulated: a compute pass of the library's copies the records into scratch, every record past the count drawing no instances, then `maxCount` indirect draws run from the scratch. A multi-draw without a count skips the compute pass: its `maxCount` indirect draws read the records in place. Metal leaves an indirect dispatch past the workgroup limit undefined, so a compute pass's indirect dispatches are guarded the same way first: a compute encoder of the library's copies each one's counts into the scratch, zeros when one passes `workgroupsPerDimension`, or when they make more than 2<sup>32</sup> - 1 workgroups, or invocations, for a pipeline whose entry reads WGSL's `workgroup_index`, or `global_invocation_index` (the pipeline keeps which, and its workgroup's invocations, from the entry's reflection), as WebGPU's `dispatchWorkgroupsIndirect` does nothing then, and the dispatch reads the copy. A pass never writes a buffer it reads counts from, so the counts are final before the pass. Multiview is vertex amplification onto layers, as many views as the device amplifies to; the container's MSL for a view-index entry reads the amplification id (vertex) or the render target array index (fragment), which `tools/mrhi_msl.py` substitutes for SPIRV-Cross's constant view index. Draws and indirect records stay as they are, where instanced views would have changed every vertex entry and every indirect draw.
 
+## Transients
+
+A frame's declared buffers and textures are kept for the frames after it (`metal_transient.m`), since the first use of new memory is dear: the system prepares it as the GPU meets it. Clearing 8 depth and 7 color targets of a game's sizes, on an M5 Pro, one frame right after the other:
+
+| Textures | GPU |
+|---|---|
+| Made anew each frame | 4.5 ms |
+| Kept | 0.08 ms |
+| Made anew each frame in a heap that is kept | 0.12 ms |
+
+The third row shows that it is the memory and not the texture. Neither the load action nor optimized contents make a difference to the first row, and buffers pay as well, in the system's time instead of the GPU's: 4.7 ms for 240 MB. The driver keeps the objects and not a heap, because Metal tracks a heap's resources as one, which would order passes that share nothing.
+
+- **Sets.** A frame takes a whole set that no running frame uses, the one used last first, so a device holds as many sets as its frames overlap, at most 3. In a set it finds each resource by what it is made from.
+- **Purgeable.** Between frames a set's memory is volatile: the system takes it back when it runs short, as on a phone with the program in the background, and the next frame's first use prepares it again. Metal puts a small buffer in memory it shares among several, which stays.
+- **Letting go.** A transient that 8 of its set's frames in a row did not use is released, and so are a whole set's when none of the last 8 frames took it.
+
 ## Timestamps
 
 A timestamp set is a counter sample buffer of the timestamp counter set, in shared memory, with a sample per query. A pass's start is sampled at the start of its first encoder that does work and its end at the end of its last one, through the encoders' sample buffer attachments: a render encoder samples at the start of its vertex work and the end of its fragment work, a compute or blit encoder at its start and end. Nothing is sampled within a pass, at a draw or a dispatch. The period is the CPU's nanoseconds over the GPU's ticks between a `sampleTimestamps` pair taken as the device opens and one at the first ask, kept from then on.

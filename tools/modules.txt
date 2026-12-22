@@ -10,6 +10,7 @@ diagnostics: invariant
 device: allocator capabilities_core chain device_core diagnostics driver heap_core instance_core invariant label outputs pool
 device_core: allocator capabilities_core command diagnostics driver pool reflection
 driver: command reflection
+transient_shape: driver invariant
 driver_test: allocator capabilities_core command driver driver_test_platform format_caps frame_walk invariant pipeline_walk
 driver_test_platform: allocator driver host_clock invariant
 driver_unshared: driver
@@ -23,7 +24,7 @@ vulkan_layout: allocator tlsf vulkan_frame vulkan_heap vulkan_memory vulkan_obje
 vulkan_timing: allocator driver invariant vulkan_adapter vulkan_api vulkan_swapchain
 vulkan_shared: allocator driver invariant vulkan_adapter vulkan_api vulkan_label vulkan_object vulkan_resource
 vulkan_frame: invariant vulkan_api vulkan_heap vulkan_memory vulkan_object vulkan_pipeline vulkan_resource vulkan_swapchain vulkan_transient vulkan_view
-vulkan_transient: driver invariant vulkan_memory vulkan_resource vulkan_view
+vulkan_transient: driver invariant transient_shape vulkan_memory vulkan_resource vulkan_view
 vulkan_heap: driver invariant vulkan_api vulkan_object vulkan_pipeline
 vulkan_swapchain: capabilities_core driver invariant vulkan_adapter vulkan_api vulkan_resource vulkan_surface vulkan_view
 vulkan_record: capabilities_core command invariant vulkan_adapter vulkan_frame vulkan_heap vulkan_label vulkan_lanes vulkan_pass vulkan_query
@@ -68,9 +69,10 @@ d3d12_names: capabilities_core d3d12_api driver invariant
 d3d12_api:
 driver_metal: allocator driver format_caps invariant metal_device metal_frame metal_resource metal_shared metal_surface
 metal_device: allocator driver driver_untimed invariant metal_frame metal_lanes metal_native metal_pipeline metal_resource metal_shared metal_surface
+metal_transient: driver invariant metal_resource transient_shape
 metal_shared: driver invariant metal_names metal_resource
 metal_surface: allocator driver invariant metal_names
-metal_frame: invariant metal_encode metal_guard metal_lanes metal_pipeline metal_resource metal_shared metal_state metal_surface
+metal_frame: invariant metal_encode metal_guard metal_lanes metal_pipeline metal_resource metal_shared metal_state metal_surface metal_transient
 metal_lanes: driver invariant
 metal_encode: capabilities_core invariant metal_bind metal_copy metal_guard metal_names metal_resource metal_state
 metal_bind: invariant metal_names metal_resource metal_state
