@@ -9,6 +9,8 @@
 # no WGSL, test/shaders/{f16,subgroups,int64}.*, one optional
 # shader feature each (int64 without WGSL, which has no 64-bit
 # integers), test/shaders/instanced.*, a color per instance,
+# test/shaders/culling.* and culled.*, a culling pass and the indirect
+# draw it feeds,
 # test/shaders/dual.*, two blend sources, test/shaders/outputs.* and
 # blends.*, the fragment outputs the CTS's alpha-to-coverage,
 # fragment_state and frag_depth cases write, test/shaders/inputs.* and
@@ -79,6 +81,8 @@ CONTAINERS = (
     ("test/shaders", "subgroups", (("comp", "cs"),), True),
     ("test/shaders", "int64", (("comp", "cs"),), False),
     ("test/shaders", "instanced", (("vert", "vs"), ("frag", "fs")), True),
+    ("test/shaders", "culling", (("comp", "cs"),), True),
+    ("test/shaders", "culled", (("vert", "vs"), ("frag", "fs")), True),
     ("test/shaders", "dual", (("vert", "vs"), ("frag", "fs")), True),
     ("test/shaders", "outputs", (("vert", "vs"), ("second.frag", "f1"), ("masked.frag", "fm"),
                                  ("uint.frag", "fu"), ("sint.frag", "fi"), ("none.frag", "on"),

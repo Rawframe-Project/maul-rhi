@@ -23,6 +23,7 @@ capabilities.dual_source_blending
 capabilities.required
 binding.draws
 binding.culling
+binding.culled_draw
 binding.render_state
 binding.root_block
 binding.compute_split
