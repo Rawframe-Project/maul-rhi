@@ -37,9 +37,7 @@ typedef struct mrhiVulkanLayout
     // The frame slots, their transients and readback ranges, and the
     // retiring objects.
     size_t frames;
-    size_t images;
-    size_t buffers2;
-    size_t own;
+    size_t transients;
     size_t readbacks;
     size_t frameViews;
     uint32_t viewLimit;

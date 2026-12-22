@@ -255,15 +255,15 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
     {
         const mrhiTextureRange* range = &barrier->range;
         mrhiVulkanFrameTexture texture = mrhiVulkanFrameImage(recording, index1);
-        // A surface image's first transition waits for its acquire, whose
-        // semaphore the frame waits on at all commands.
-        bool acquired = barrier->before == mrhi_stateUndefined &&
-                        recording->frame->resources[index1 - 1].kind == mrhiDriverSurfaceImage;
         Use from = Fit(recording, before);
         Use to = Fit(recording, after);
+        // An image's first transition follows the frame's semaphore waits, a
+        // surface image's acquire and the slot's last frame, which may have
+        // used the same transient, only through a stage it waits for itself.
+        from.stages = from.stages == VK_PIPELINE_STAGE_2_NONE ? to.stages : from.stages;
         batch->images[batch->imageCount++] = (VkImageMemoryBarrier2){
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .srcStageMask = acquired ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : from.stages,
+            .srcStageMask = from.stages,
             .srcAccessMask = from.access,
             .dstStageMask = to.stages,
             .dstAccessMask = to.access,

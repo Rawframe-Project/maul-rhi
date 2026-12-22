@@ -1,0 +1,616 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sirac Ozmen
+//
+// The Vulkan driver's transients, seen from Vulkan's side: the device's
+// functions are read through an adopted instance whose getters hand the
+// library wrappers that count the images made, bound and destroyed and
+// the memory allocated and freed. A frame like one before it makes and
+// allocates nothing, whether its transients share memory or not, while
+// one of another size makes its own; a frame that comes back after a few
+// others finds its transients, and one that stayed away too long does
+// not; a frame that needs a larger block, or one of another memory type,
+// makes the block and its transients anew; and one that fails to bind an
+// image is refused, and the next runs. Each frame's contents are read
+// back, whatever its memory held before, and at the end nothing is left.
+// Validation does not see a missing barrier between two images in the
+// same memory, so the suite asks for them: each first use the plan marks
+// as aliasing waits for every write, for kept images as for new ones, and
+// each frame waits for the one that used its slot before it.
+// The other memory type is added by the test, backed by the adapter's
+// own. Skipped where there is no Vulkan 1.3 adapter, unless
+// MAUL_RHI_REQUIRE_VULKAN is set.
+
+#ifdef _WIN32
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+
+#include "test_harness.h"
+#include "vulkan_adapter.h"
+#include "vulkan_api.h"
+
+#include "maul-rhi/encoder.h"
+#include "maul-rhi/frame.h"
+#include "maul-rhi/vulkan.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// The frames a device runs at once by default, each with transients of
+// its own, and more frames than a slot keeps an unused one through.
+#define SLOTS 2
+#define LONG  20
+
+// The loader's functions, and the adapter's and the device's own behind
+// the wrappers.
+static mrhiVulkan s_vulkan;
+static PFN_vkGetDeviceProcAddr s_getDevice;
+static PFN_vkGetPhysicalDeviceMemoryProperties s_memoryProperties;
+static PFN_vkCreateImage s_createImage;
+static PFN_vkDestroyImage s_destroyImage;
+static PFN_vkGetDeviceImageMemoryRequirements s_deviceImageNeeds;
+static PFN_vkGetImageMemoryRequirements2 s_imageNeeds;
+static PFN_vkAllocateMemory s_allocate;
+static PFN_vkFreeMemory s_free;
+static PFN_vkBindImageMemory s_bindImage;
+static PFN_vkCmdPipelineBarrier2 s_barrier;
+static PFN_vkQueueSubmit2 s_submit;
+
+// The added type and the adapter's that backs it, and whether an image
+// takes the added one only.
+static uint32_t s_addedType = UINT32_MAX;
+static uint32_t s_backing;
+static bool s_onlyAdded;
+// The images made and destroyed, the allocations made and freed, and
+// whether the next image's binding fails.
+static uint32_t s_made;
+static uint32_t s_destroyed;
+static uint32_t s_allocated;
+static uint32_t s_freed;
+static bool s_failBind;
+// The aliasing barriers the frame's plan has, and the image barriers from
+// the undefined layout that wait for every write.
+static uint32_t s_planned;
+static uint32_t s_aliased;
+// The image barriers that wait at no stage, so not for the frame's wait
+// for its slot either.
+static uint32_t s_loose;
+// The semaphore values the frame waits for at all commands, and whether
+// it signalled one of those semaphores SLOTS frames on.
+static VkSemaphoreSubmitInfo s_waits[8];
+static uint32_t s_waitCount;
+static bool s_followed;
+
+static VKAPI_ATTR void VKAPI_CALL MemoryProperties(VkPhysicalDevice physical,
+                                                   VkPhysicalDeviceMemoryProperties* properties)
+{
+    s_memoryProperties(physical, properties);
+    uint32_t count = properties->memoryTypeCount;
+    for (uint32_t i = 0; i < count && count < VK_MAX_MEMORY_TYPES; ++i)
+    {
+        if ((properties->memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0)
+        {
+            s_backing = i;
+            s_addedType = count;
+            properties->memoryTypes[count] = properties->memoryTypes[i];
+            properties->memoryTypeCount = count + 1;
+            return;
+        }
+    }
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImageCreateInfo* info,
+                                                  const VkAllocationCallbacks* callbacks,
+                                                  VkImage* image)
+{
+    VkResult result = s_createImage(device, info, callbacks, image);
+    s_made += result == VK_SUCCESS ? 1 : 0;
+    return result;
+}
+
+static VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage image,
+                                               const VkAllocationCallbacks* callbacks)
+{
+    s_destroyed += image != VK_NULL_HANDLE ? 1 : 0;
+    s_destroyImage(device, image, callbacks);
+}
+
+// The types an image takes: the added one beside or instead of the
+// adapter's.
+static uint32_t TypesOf(uint32_t types)
+{
+    uint32_t added = s_addedType != UINT32_MAX ? 1u << s_addedType : 0u;
+    return s_onlyAdded ? added : types | added;
+}
+
+static VKAPI_ATTR void VKAPI_CALL DeviceImageNeeds(VkDevice device,
+                                                   const VkDeviceImageMemoryRequirements* info,
+                                                   VkMemoryRequirements2* needs)
+{
+    s_deviceImageNeeds(device, info, needs);
+    needs->memoryRequirements.memoryTypeBits = TypesOf(needs->memoryRequirements.memoryTypeBits);
+}
+
+static VKAPI_ATTR void VKAPI_CALL ImageNeeds(VkDevice device,
+                                             const VkImageMemoryRequirementsInfo2* info,
+                                             VkMemoryRequirements2* needs)
+{
+    s_imageNeeds(device, info, needs);
+    needs->memoryRequirements.memoryTypeBits = TypesOf(needs->memoryRequirements.memoryTypeBits);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL Allocate(VkDevice device, const VkMemoryAllocateInfo* info,
+                                               const VkAllocationCallbacks* callbacks,
+                                               VkDeviceMemory* memory)
+{
+    VkMemoryAllocateInfo backed = *info;
+    backed.memoryTypeIndex =
+        info->memoryTypeIndex == s_addedType ? s_backing : info->memoryTypeIndex;
+    VkResult result = s_allocate(device, &backed, callbacks, memory);
+    s_allocated += result == VK_SUCCESS ? 1 : 0;
+    return result;
+}
+
+static VKAPI_ATTR void VKAPI_CALL Free(VkDevice device, VkDeviceMemory memory,
+                                       const VkAllocationCallbacks* callbacks)
+{
+    s_freed += memory != VK_NULL_HANDLE ? 1 : 0;
+    s_free(device, memory, callbacks);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL BindImage(VkDevice device, VkImage image,
+                                                VkDeviceMemory memory, VkDeviceSize offset)
+{
+    if (s_failBind)
+    {
+        s_failBind = false;
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+    return s_bindImage(device, image, memory, offset);
+}
+
+static VKAPI_ATTR void VKAPI_CALL Barrier(VkCommandBuffer commands,
+                                          const VkDependencyInfo* dependency)
+{
+    for (uint32_t i = 0; i < dependency->imageMemoryBarrierCount; ++i)
+    {
+        const VkImageMemoryBarrier2* barrier = &dependency->pImageMemoryBarriers[i];
+        s_aliased += barrier->oldLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
+                             barrier->srcStageMask == VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT &&
+                             (barrier->srcAccessMask & VK_ACCESS_2_MEMORY_WRITE_BIT) != 0
+                         ? 1
+                         : 0;
+    }
+    for (uint32_t i = 0; i < dependency->imageMemoryBarrierCount; ++i)
+    {
+        s_loose += dependency->pImageMemoryBarriers[i].srcStageMask == VK_PIPELINE_STAGE_2_NONE;
+    }
+    s_barrier(commands, dependency);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL Submit(VkQueue queue, uint32_t count,
+                                             const VkSubmitInfo2* submits, VkFence fence)
+{
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        for (uint32_t w = 0; w < submits[i].waitSemaphoreInfoCount && s_waitCount < 8; ++w)
+        {
+            const VkSemaphoreSubmitInfo* wait = &submits[i].pWaitSemaphoreInfos[w];
+            if (wait->stageMask == VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
+            {
+                s_waits[s_waitCount++] = *wait;
+            }
+        }
+        for (uint32_t g = 0; g < submits[i].signalSemaphoreInfoCount; ++g)
+        {
+            const VkSemaphoreSubmitInfo* signal = &submits[i].pSignalSemaphoreInfos[g];
+            for (uint32_t w = 0; w < s_waitCount; ++w)
+            {
+                s_followed = s_followed || (s_waits[w].semaphore == signal->semaphore &&
+                                            s_waits[w].value + SLOTS == signal->value);
+            }
+        }
+    }
+    return s_submit(queue, count, submits, fence);
+}
+
+// A function the wrappers replace: its wrapper, keeping the adapter's or
+// the device's own.
+static PFN_vkVoidFunction Wrap(const char* name, PFN_vkVoidFunction own)
+{
+    static const struct
+    {
+        const char* name;
+        PFN_vkVoidFunction* own;
+        PFN_vkVoidFunction wrapper;
+    } wrapped[] = {
+        {"vkGetPhysicalDeviceMemoryProperties", (PFN_vkVoidFunction*)&s_memoryProperties,
+         (PFN_vkVoidFunction)MemoryProperties},
+        {"vkCreateImage", (PFN_vkVoidFunction*)&s_createImage, (PFN_vkVoidFunction)CreateImage},
+        {"vkDestroyImage", (PFN_vkVoidFunction*)&s_destroyImage, (PFN_vkVoidFunction)DestroyImage},
+        {"vkGetDeviceImageMemoryRequirements", (PFN_vkVoidFunction*)&s_deviceImageNeeds,
+         (PFN_vkVoidFunction)DeviceImageNeeds},
+        {"vkGetImageMemoryRequirements2", (PFN_vkVoidFunction*)&s_imageNeeds,
+         (PFN_vkVoidFunction)ImageNeeds},
+        {"vkAllocateMemory", (PFN_vkVoidFunction*)&s_allocate, (PFN_vkVoidFunction)Allocate},
+        {"vkFreeMemory", (PFN_vkVoidFunction*)&s_free, (PFN_vkVoidFunction)Free},
+        {"vkBindImageMemory", (PFN_vkVoidFunction*)&s_bindImage, (PFN_vkVoidFunction)BindImage},
+        {"vkCmdPipelineBarrier2", (PFN_vkVoidFunction*)&s_barrier, (PFN_vkVoidFunction)Barrier},
+        {"vkQueueSubmit2", (PFN_vkVoidFunction*)&s_submit, (PFN_vkVoidFunction)Submit},
+    };
+    for (size_t i = 0; own != nullptr && i < sizeof(wrapped) / sizeof(wrapped[0]); ++i)
+    {
+        if (strcmp(name, wrapped[i].name) == 0)
+        {
+            *wrapped[i].own = own;
+            return wrapped[i].wrapper;
+        }
+    }
+    return own;
+}
+
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDevice(VkDevice device, const char* name)
+{
+    return Wrap(name, s_getDevice(device, name));
+}
+
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstance(VkInstance instance, const char* name)
+{
+    PFN_vkVoidFunction own = s_vulkan.vkGetInstanceProcAddr(instance, name);
+    if (own != nullptr && strcmp(name, "vkGetDeviceProcAddr") == 0)
+    {
+        s_getDevice = (PFN_vkGetDeviceProcAddr)own;
+        return (PFN_vkVoidFunction)GetDevice;
+    }
+    return Wrap(name, own);
+}
+
+// An instance the test makes, Vulkan 1.3, or VK_NULL_HANDLE.
+static VkInstance MakeInstance(void)
+{
+    uint32_t version = 0;
+    if (!mrhiOpenVulkan(&s_vulkan) || s_vulkan.vkEnumerateInstanceVersion(&version) != VK_SUCCESS ||
+        version < VK_API_VERSION_1_3)
+    {
+        return VK_NULL_HANDLE;
+    }
+    const VkApplicationInfo application = {
+        .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+        .apiVersion = VK_API_VERSION_1_3,
+    };
+    const VkInstanceCreateInfo info = {
+        .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+        .pApplicationInfo = &application,
+    };
+    VkInstance instance = VK_NULL_HANDLE;
+    return s_vulkan.vkCreateInstance(&info, nullptr, &instance) == VK_SUCCESS ? instance
+                                                                              : VK_NULL_HANDLE;
+}
+
+// A device on the adopted instance's first adapter, or NULL.
+static mrhiDevice* OpenDevice(mrhiInstance* instance)
+{
+    mrhiAdapterRequestDef request = mrhiDefaultAdapterRequestDef();
+    request.allowSoftware = true;
+    mrhiRequestId id;
+    mrhiInstanceNotification record;
+    mrhiAdapterId adapter = {0};
+    size_t count = 0;
+    if (mrhiInstance_RequestAdapters(instance, &request, &id) != mrhi_success ||
+        mrhiInstance_TakeNotification(instance, &record) != mrhi_success ||
+        mrhiInstance_GetAdapters(instance, &adapter, 1, &count) != mrhi_success || count == 0)
+    {
+        return nullptr;
+    }
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    mrhiDevice* device = nullptr;
+    mrhiRequestId ready;
+    if (mrhiCreateDevice(instance, &def, &device, &ready) != mrhi_success ||
+        mrhiInstance_TakeNotification(instance, &record) != mrhi_success ||
+        record.outcome != mrhi_success)
+    {
+        return nullptr;
+    }
+    return device;
+}
+
+static mrhiAccess Whole(mrhiResourceId resource, mrhiAccessKind kind)
+{
+    return (mrhiAccess){
+        .resource = resource,
+        .kind = kind,
+        .range = {.mipCount = MRHI_REMAINING, .layerCount = MRHI_REMAINING},
+    };
+}
+
+// What a frame declares: how many targets of which size, whether the
+// first is still read after the others are drawn, so that none may share
+// its memory, the mips each has, of which only the first is drawn, and
+// the last one's size when it is another.
+typedef struct Shape
+{
+    uint32_t targets;
+    uint32_t size;
+    bool apart;
+    uint32_t mips;
+    uint32_t lastSize;
+} Shape;
+
+#define TARGETS 3
+
+static mrhiPassId AddedPass(mrhiDevice* device, mrhiPassClass passClass, const mrhiAccess* accesses,
+                            uint32_t count)
+{
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.passClass = passClass;
+    def.accesses = accesses;
+    def.accessCount = count;
+    def.neverCull = true;
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a pass");
+    return pass;
+}
+
+static mrhiResourceId DeclaredTarget(mrhiDevice* device, const Shape* shape, uint32_t index)
+{
+    bool other = shape->lastSize != 0 && index + 1 == shape->targets;
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = other ? shape->lastSize : shape->size;
+    def.height = def.width;
+    def.mipLevels = shape->mips;
+    mrhiResourceId target = {0};
+    CHECK(mrhiDeclareTexture(device, &def, &target) == mrhi_success, "a declared target");
+    return target;
+}
+
+// Waits for a frame and takes its records.
+static void Finish(mrhiDevice* device, mrhiRequestId token)
+{
+    CHECK(mrhiRequest_WaitFrame(device, token, UINT64_C(10000000000)) == mrhi_success,
+          "the frame finished");
+    mrhiDeviceNotification record;
+    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+    {
+        CHECK(record.outcome == mrhi_success, "an answer a success");
+    }
+}
+
+// The aliasing barriers of the compiled frame's plan.
+static uint32_t Planned(mrhiDevice* device)
+{
+    mrhiBarrier barriers[32];
+    size_t count = 0;
+    CHECK(mrhiDevice_GetFrameBarriers(device, barriers, 32, &count) == mrhi_success && count <= 32,
+          "the plan's barriers");
+    uint32_t planned = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        planned += barriers[i].aliasing ? 1 : 0;
+    }
+    return planned;
+}
+
+// Runs a frame of a shape: each target cleared to a color of its own and
+// this frame's, then read back at once, or, apart, after every clear.
+// Checks the colors, and gives the images made for it.
+static uint32_t Run(mrhiDevice* device, const Shape* shape)
+{
+    static uint32_t frames;
+    ++frames;
+    uint32_t made = s_made;
+    mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "a frame");
+    mrhiResourceId targets[TARGETS] = {{0}};
+    mrhiPassId clears[TARGETS] = {{0}};
+    mrhiPassId reads[TARGETS] = {{0}};
+    for (uint32_t i = 0; i < shape->targets; ++i)
+    {
+        targets[i] = DeclaredTarget(device, shape, i);
+    }
+    for (uint32_t step = 0; step < 2 * shape->targets; ++step)
+    {
+        uint32_t i = shape->apart ? step % shape->targets : step / 2;
+        if (shape->apart ? step >= shape->targets : step % 2 == 1)
+        {
+            mrhiAccess read = Whole(targets[i], mrhi_accessCopySource);
+            read.range = (mrhiTextureRange){.mipCount = 1, .layerCount = 1};
+            reads[i] = AddedPass(device, mrhi_passGraphics, &read, 1);
+            continue;
+        }
+        mrhiPassDef def = mrhiDefaultPassDef();
+        def.colorTargets[0] = (mrhiColorTarget){
+            .resource = targets[i],
+            .load = mrhi_loadClear,
+            .clear = {(double)(frames % 256) / 255.0, (double)(i * 80) / 255.0, 1.0, 1.0},
+        };
+        def.colorTargetCount = 1;
+        CHECK(mrhiAddPass(device, &def, &clears[i]) == mrhi_success, "a clearing pass");
+    }
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    s_planned = Planned(device);
+    s_aliased = 0;
+    s_waitCount = 0;
+    s_followed = false;
+    mrhiRequestId requests[TARGETS] = {{0}};
+    for (uint32_t i = 0; i < shape->targets; ++i)
+    {
+        const mrhiTextureCopy source = {.resource = targets[i]};
+        const mrhiExtent3d texel = {1, 1, 1};
+        CHECK(mrhiPass_Begin(device, clears[i]) == mrhi_success &&
+                  mrhiPass_End(device, clears[i]) == mrhi_success &&
+                  mrhiPass_Begin(device, reads[i]) == mrhi_success &&
+                  mrhiPass_ReadTexture(device, reads[i], &source, &texel, &requests[i]) ==
+                      mrhi_success &&
+                  mrhiPass_End(device, reads[i]) == mrhi_success,
+              "cleared and read");
+    }
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success, "submitted");
+    CHECK(s_aliased == s_planned, "each first use the plan marks waits for every write");
+    CHECK(frames <= SLOTS || s_followed, "the frame waits for the one that used its slot before");
+    Finish(device, token);
+    for (uint32_t i = 0; i < shape->targets; ++i)
+    {
+        const uint8_t wanted[4] = {(uint8_t)(frames % 256), (uint8_t)(i * 80), 255, 255};
+        uint8_t got[4] = {0};
+        size_t taken = 0;
+        CHECK(mrhiRequest_TakeReadback(device, requests[i], got, sizeof(got), &taken) ==
+                      mrhi_success &&
+                  taken == sizeof(got) && memcmp(got, wanted, sizeof(got)) == 0,
+              "this frame's color");
+    }
+    return s_made - made;
+}
+
+// Runs frames of a shape, and gives the images made for them all.
+static uint32_t RunSome(mrhiDevice* device, const Shape* shape, uint32_t frames)
+{
+    uint32_t made = 0;
+    for (uint32_t i = 0; i < frames; ++i)
+    {
+        made += Run(device, shape);
+    }
+    return made;
+}
+
+static void CheckKept(mrhiDevice* device)
+{
+    // The largest first, whose block holds the others.
+    const Shape large = {.targets = 3, .size = 256, .apart = true, .mips = 1};
+    const Shape shared = {.targets = 3, .size = 64, .mips = 1};
+    const Shape apart = {.targets = 3, .size = 64, .apart = true, .mips = 1};
+    const Shape scaled = {.targets = 3, .size = 96, .mips = 1};
+    CHECK(RunSome(device, &shared, SLOTS) == 3 * SLOTS, "each slot's first frame makes its own");
+    uint32_t allocated = s_allocated;
+    CHECK(RunSome(device, &shared, 3 * SLOTS) == 0 && s_allocated == allocated,
+          "a frame like the last makes and allocates nothing");
+    uint32_t destroyed = s_destroyed;
+    CHECK(RunSome(device, &large, SLOTS) == 3 * SLOTS && s_destroyed == destroyed + 3 * SLOTS &&
+              s_allocated == allocated + SLOTS,
+          "a larger block's frame makes its own, and the smaller one's go");
+    CHECK(RunSome(device, &large, 2 * SLOTS) == 0, "targets apart in memory kept as well");
+    CHECK(RunSome(device, &shared, SLOTS) == 3 * SLOTS &&
+              RunSome(device, &scaled, SLOTS) == 3 * SLOTS,
+          "two other sizes made");
+    CHECK(RunSome(device, &shared, SLOTS) == 0 && RunSome(device, &scaled, SLOTS) == 0,
+          "in turns, both kept");
+    CHECK(RunSome(device, &apart, SLOTS) > 0 && RunSome(device, &apart, SLOTS) == 0,
+          "the same targets elsewhere made once");
+    CHECK(RunSome(device, &scaled, LONG) == 0 && RunSome(device, &shared, SLOTS) == 3 * SLOTS,
+          "one unused for long is gone");
+}
+
+// Two targets kept in the same memory, each from a frame of its own: a
+// frame of both takes them, and the plan has the second's barrier.
+static void CheckPlanned(mrhiDevice* device)
+{
+    const Shape one = {.targets = 1, .size = 64, .mips = 1};
+    const Shape other = {.targets = 1, .size = 96, .mips = 1};
+    const Shape both = {.targets = 2, .size = 64, .mips = 1, .lastSize = 96};
+    (void)RunSome(device, &one, SLOTS);
+    CHECK(s_planned == 0, "one alone needs none");
+    (void)RunSome(device, &other, SLOTS);
+    CHECK(RunSome(device, &both, SLOTS) == 0 && s_planned == 1 && s_aliased == 1,
+          "both kept, the second after an aliasing barrier");
+    CHECK(RunSome(device, &one, SLOTS) == 0 && s_planned == 0,
+          "the first alone, whose memory the second had, after its slot's last frame");
+}
+
+// A frame with one kept target and one that takes only another memory
+// type than the block's.
+static void CheckOtherType(mrhiDevice* device)
+{
+    const Shape one = {.targets = 1, .size = 64, .mips = 1};
+    const Shape both = {.targets = 2, .size = 64, .mips = 1, .lastSize = 96};
+    (void)RunSome(device, &both, SLOTS);
+    (void)RunSome(device, &one, LONG);
+    CHECK(RunSome(device, &one, SLOTS) == 0, "one target kept");
+    uint32_t allocated = s_allocated;
+    s_onlyAdded = true;
+    // The second is made, refuses the block, and both are made for the new.
+    CHECK(RunSome(device, &both, SLOTS) == 3 * SLOTS && s_allocated == allocated + SLOTS,
+          "a block of the other type, with both made for it");
+    CHECK(RunSome(device, &both, SLOTS) == 0, "both kept in it");
+    s_onlyAdded = false;
+}
+
+// A frame whose second image fails to bind, with the first one kept.
+static void CheckFailed(mrhiDevice* device)
+{
+    const Shape one = {.targets = 1, .size = 64, .mips = 1};
+    (void)RunSome(device, &one, LONG);
+    mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "a frame");
+    const Shape other = {.targets = 1, .size = 32, .mips = 1};
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.colorTargets[0] =
+        (mrhiColorTarget){.resource = DeclaredTarget(device, &one, 0), .load = mrhi_loadClear};
+    def.colorTargetCount = 1;
+    def.neverCull = true;
+    mrhiPassId passes[2] = {{0}};
+    CHECK(mrhiAddPass(device, &def, &passes[0]) == mrhi_success, "a pass on the kept target");
+    def.colorTargets[0].resource = DeclaredTarget(device, &other, 0);
+    CHECK(mrhiAddPass(device, &def, &passes[1]) == mrhi_success, "a pass on a new one");
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        CHECK(mrhiPass_Begin(device, passes[i]) == mrhi_success &&
+                  mrhiPass_End(device, passes[i]) == mrhi_success,
+              "cleared");
+    }
+    s_failBind = true;
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_errorCapacity && !s_failBind,
+          "a frame whose image has no memory refused");
+    (void)RunSome(device, &one, SLOTS);
+    CHECK(RunSome(device, &one, SLOTS) == 0, "the next frames run, and keep theirs");
+}
+
+int main(void)
+{
+    VkInstance made = MakeInstance();
+    if (made == VK_NULL_HANDLE)
+    {
+        const char* required = getenv("MAUL_RHI_REQUIRE_VULKAN");
+        CHECK(required == nullptr || required[0] == '\0', "Vulkan where required");
+        printf("skip: no Vulkan 1.3 adapter on this host\n");
+        mrhiCloseVulkan(&s_vulkan);
+        return s_failures == 0 ? 0 : 1;
+    }
+    PFN_vkGetInstanceProcAddr entry = GetInstance;
+    mrhiInstanceVulkanAdopt adopt = {
+        .chain = {.type = mrhi_structInstanceVulkanAdopt},
+        .instance = (void*)made,
+        .apiVersion = VK_API_VERSION_1_3,
+    };
+    static_assert(sizeof(adopt.getInstanceProcAddr) == sizeof(entry), "function pointers");
+    memcpy((void*)&adopt.getInstanceProcAddr, (const void*)&entry, sizeof(entry));
+    mrhiInstanceDef def = mrhiDefaultInstanceDef();
+    def.next = &adopt.chain;
+    mrhiInstance* instance = nullptr;
+    CHECK(mrhiCreateInstance(&def, &instance) == mrhi_success, "an adopted instance");
+    mrhiDevice* device = OpenDevice(instance);
+    CHECK(device != nullptr && s_addedType != UINT32_MAX, "a device, with the type added");
+    if (device != nullptr)
+    {
+        CheckKept(device);
+        CheckPlanned(device);
+        CheckOtherType(device);
+        CheckFailed(device);
+        mrhiDestroyDevice(device);
+    }
+    CHECK(s_loose == 0, "every transition after the frame's wait for its slot");
+    CHECK(s_made > 0 && s_destroyed == s_made, "every image destroyed");
+    CHECK(s_allocated > 0 && s_freed == s_allocated, "every allocation freed");
+    mrhiDestroyInstance(instance);
+    PFN_vkDestroyInstance destroy =
+        (PFN_vkDestroyInstance)s_vulkan.vkGetInstanceProcAddr(made, "vkDestroyInstance");
+    if (destroy != nullptr)
+    {
+        destroy(made, nullptr);
+    }
+    mrhiCloseVulkan(&s_vulkan);
+    return s_failures == 0 ? 0 : 1;
+}
