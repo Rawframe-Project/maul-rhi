@@ -518,6 +518,53 @@ static void CheckPlanned(mrhiDevice* device)
           "the first alone, whose memory the second had, after its slot's last frame");
 }
 
+// A clearing pass on a mip of a target.
+static mrhiPassId ClearedMip(mrhiDevice* device, mrhiResourceId target, uint32_t mip)
+{
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.colorTargets[0] = (mrhiColorTarget){.resource = target, .mip = mip, .load = mrhi_loadClear};
+    def.colorTargetCount = 1;
+    def.neverCull = true;
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a pass on a mip");
+    return pass;
+}
+
+// A target whose mips are first used in a pass each, as a bloom chain's,
+// in memory that another had before: the plan marks its first pass only,
+// and a Vulkan image barrier covers the mips it names, so each mip's
+// waits for every write.
+static void CheckMips(mrhiDevice* device)
+{
+    const Shape before = {.targets = 1, .size = 128, .mips = 1};
+    const Shape chain = {.targets = 1, .size = 64, .mips = 3};
+    for (uint32_t frame = 0; frame < 2 * SLOTS; ++frame)
+    {
+        mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+        CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "a frame");
+        mrhiPassId passes[4];
+        passes[0] = ClearedMip(device, DeclaredTarget(device, &before, 0), 0);
+        mrhiResourceId target = DeclaredTarget(device, &chain, 0);
+        for (uint32_t mip = 0; mip < 3; ++mip)
+        {
+            passes[mip + 1] = ClearedMip(device, target, mip);
+        }
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success && Planned(device) == 1,
+              "the chain's first pass marked");
+        s_aliased = 0;
+        for (uint32_t i = 0; i < 4; ++i)
+        {
+            CHECK(mrhiPass_Begin(device, passes[i]) == mrhi_success &&
+                      mrhiPass_End(device, passes[i]) == mrhi_success,
+                  "cleared");
+        }
+        mrhiRequestId token = {0};
+        CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success, "submitted");
+        CHECK(s_aliased == 3, "each mip's first use waits for what had the memory");
+        Finish(device, token);
+    }
+}
+
 // A frame with one kept target and one that takes only another memory
 // type than the block's.
 static void CheckOtherType(mrhiDevice* device)
@@ -597,6 +644,7 @@ int main(void)
     {
         CheckKept(device);
         CheckPlanned(device);
+        CheckMips(device);
         CheckOtherType(device);
         CheckFailed(device);
         mrhiDestroyDevice(device);
