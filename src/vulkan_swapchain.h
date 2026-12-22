@@ -20,6 +20,7 @@
 
 #include "driver.h"
 #include "vulkan_api.h"
+#include "vulkan_view.h"
 
 // The images a swapchain may have.
 #define MRHI_VULKAN_SWAPCHAIN_IMAGES 16
@@ -72,6 +73,7 @@ typedef struct mrhiVulkanSwapchains
     // device not granted present timing, whose swapchains are not timed.
     uint32_t timingQueue;
     VkFormat depthStencil;
+    mrhiVulkanViews* views;
     mrhiVulkanSwapchain* slots;
     uint32_t capacity;
     // Room for one frame's surface images, a swapchain acquiring once a

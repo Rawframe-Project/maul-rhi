@@ -40,6 +40,9 @@ typedef struct mrhiVulkanLayout
     size_t transients;
     size_t readbacks;
     size_t frameViews;
+    size_t keptViews;
+    size_t viewBuckets;
+    uint32_t keptViewCount;
     uint32_t viewLimit;
     // Each slot's command buffers, submits, batches and their submissions
     // and semaphores, and the frames' marks by pass.

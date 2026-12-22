@@ -71,6 +71,15 @@ A frame slot keeps the transient images and buffers of its frames (`vulkan_trans
 - **Room.** A slot keeps as many as `frameResources` at most, and lets one go that 8 of its frames in a row did not use. They lie in the block, so they hold no more memory of the device. A target a tile GPU keeps on chip has lazily allocated memory of its own, which is kept with it.
 - **A frame that fails** destroys the transients it took and leaves the others kept.
 
+## Views
+
+The device keeps the image views its frames take for targets and bindings (`vulkan_view.c`). A frame like the engine's takes 2,062 views of far fewer images, at 0.4 us each on an RTX 5080. A view never changes, so one serves every frame in flight, found by its image's handle and its shape: type, format, aspects, mips, layers and the one use it has.
+
+- **A handle that comes back.** Vulkan may give a new image the handle of one destroyed. So whatever ends an image forgets its views first: a texture as it retires, a transient, and a swapchain's images with the swapchain. An image the program lent is the program's to destroy once its frames have finished, so its views are forgotten as the texture is destroyed. A frame open at that moment may still use it, and keeps no view it takes of it.
+- **Frames in flight.** A forgotten view that a frame may still use is destroyed as that frame finishes.
+- **Room.** There is an entry of 80 bytes for each texture and each frame resource the budgets allow. A full table gives up the view used longest ago, and where the frames in flight use them all, the frame makes a view and destroys it as it finishes. One that 16 frames in a row did not use goes.
+- **A frame that fails** leaves its views kept; none of its commands run.
+
 ## Passes
 
 A pass renders between `vkCmdBeginRendering` and `vkCmdEndRendering` over views of its targets, a resolve averaging samples. Its viewport covers the targets with a negative height, so that +Y points up in normalized device coordinates as on every driver, with the targets' origin at their top-left corner. Every draw state starts at its default. A table's bindings are written into a descriptor set taken from the slot's pools, and each recorded binding carries its slot's kind, so the driver knows the descriptor type without the reflection. The root block is pushed as constants to the pipeline's stages: whole, from the pass's zeroed copy, with each pipeline, and each write after it as far as the pipeline reads.

@@ -136,8 +136,10 @@ mrhiResult mrhiVulkanCreateTexture(mrhiVulkanObjects* objects, const mrhiTexture
 void mrhiVulkanDestroyTexture(mrhiVulkanObjects* objects, uint64_t handle)
 {
     mrhiVulkanTexture* texture = &objects->textures[handle - 1];
+    // An adopted image's views went as the program destroyed the texture.
     if (!texture->adopted)
     {
+        mrhiVulkanDropViews(objects->frameViews, texture->image, false);
         objects->api->vkDestroyImage(objects->device, texture->image, nullptr);
         mrhiVulkanRelease(objects->memory, &texture->allocation);
     }

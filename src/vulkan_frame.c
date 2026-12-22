@@ -309,10 +309,11 @@ static mrhiVulkanMaker MakerOf(const mrhiVulkanFrames* frames)
                              .device = frames->device,
                              .memory = frames->memory,
                              .depthStencil = frames->depthStencil,
-                             .sharing = frames->sharing};
+                             .sharing = frames->sharing,
+                             .views = frames->views};
 }
 
-// Destroys a slot's views and resets its descriptor pools: a frame's that
+// Destroys a slot's own views and resets its descriptor pools: a frame's that
 // ended, or one's that failed.
 static void ClearSlot(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot)
 {
@@ -680,6 +681,7 @@ mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* fra
     if (result != VK_SUCCESS || status != mrhi_success)
     {
         ClearSlot(frames, slot);
+        mrhiVulkanFailViews(frames->views, frames->submitted + 1);
         mrhiVulkanDropTransients(&slot->transients, &maker);
         slot->readbackCount = 0;
         frames->lost = result == VK_ERROR_DEVICE_LOST;
@@ -748,6 +750,7 @@ size_t mrhiVulkanPollFrames(mrhiVulkanFrames* frames, mrhiDriverEvent* events, s
         mrhiVulkanSlot* slot = &frames->slots[frames->finished % frames->slotCount];
         FillReadbacks(frames, slot);
         ClearSlot(frames, slot);
+        mrhiVulkanFinishViews(frames->views, slot->serial);
         mrhiVulkanKeepTransients(&slot->transients, &maker);
         RetireUpTo(frames, slot->serial);
         events[moved++] = (mrhiDriverEvent){.tag = slot->tag, .outcome = mrhi_success};

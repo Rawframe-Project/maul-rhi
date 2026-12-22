@@ -218,6 +218,34 @@ static VKAPI_ATTR VkResult VKAPI_CALL WaitIdle(VkQueue queue)
 
 static mrhiVulkan s_vulkan;
 static mrhiVulkanDevice s_api;
+
+// The views frames took, with room for a few, and those alive.
+static mrhiVulkanView s_entries[4];
+static uint32_t s_buckets[8];
+static mrhiVulkanViews s_views;
+static uint32_t s_viewsAlive;
+
+static VKAPI_ATTR VkResult VKAPI_CALL CreateView(VkDevice device, const VkImageViewCreateInfo* info,
+                                                 const VkAllocationCallbacks* callbacks,
+                                                 VkImageView* view)
+{
+    (void)device;
+    (void)info;
+    (void)callbacks;
+    uint64_t handle = NextHandle();
+    memcpy((void*)view, &handle, sizeof(handle));
+    ++s_viewsAlive;
+    return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL DestroyView(VkDevice device, VkImageView view,
+                                              const VkAllocationCallbacks* callbacks)
+{
+    (void)device;
+    (void)view;
+    (void)callbacks;
+    --s_viewsAlive;
+}
 static mrhiVulkanSwapchain s_slots[2];
 
 // Swapchains of the fake driver in capacity slots, one configured as the
@@ -237,11 +265,24 @@ static uint64_t Configured(mrhiVulkanSwapchains* swapchains, uint32_t capacity)
         .vkQueueWaitIdle = WaitIdle,
         .vkGetSemaphoreCounterValue = Counter,
         .vkAcquireNextImageKHR = Acquire,
+        .vkCreateImageView = CreateView,
+        .vkDestroyImageView = DestroyView,
+    };
+    memset(s_buckets, 0, sizeof(s_buckets));
+    s_viewsAlive = 0;
+    s_views = (mrhiVulkanViews){
+        .api = &s_api,
+        .entries = s_entries,
+        .capacity = 4,
+        .byShape = s_buckets,
+        .byImage = s_buckets + 4,
+        .bucketCount = 4,
     };
     memset(s_slots, 0, sizeof(s_slots));
     *swapchains = (mrhiVulkanSwapchains){
         .vulkan = &s_vulkan,
         .api = &s_api,
+        .views = &s_views,
         .slots = s_slots,
         .capacity = capacity,
     };
@@ -352,6 +393,28 @@ static void TestAcquired(void)
     mrhiVulkanSwapchainsDestroy(&swapchains);
 }
 
+// The views of a swapchain's images go with it, before their handles may
+// name the next one's.
+static void TestViews(void)
+{
+    mrhiVulkanSwapchains swapchains;
+    uint64_t old = Configured(&swapchains, 1);
+    const mrhiVulkanSwapchain* slot = mrhiVulkanSwapchainOf(&swapchains, old);
+    const mrhiVulkanViewShape shape = {.format = mrhi_formatBgra8Unorm, .mips = 1, .layers = 1};
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        VkImageView view = VK_NULL_HANDLE;
+        bool kept = true;
+        CHECK(mrhiVulkanTakeView(&s_views, slot->images[i], &shape, 1, &view, &kept) ==
+                      VK_SUCCESS &&
+                  kept,
+              "a view of an image");
+    }
+    CHECK(s_viewsAlive == 3, "a view of each image");
+    mrhiVulkanUnconfigure(&swapchains, old);
+    CHECK(s_viewsAlive == 0, "none left of a swapchain gone");
+}
+
 int main(void)
 {
     TestSizes();
@@ -359,5 +422,6 @@ int main(void)
     TestRefusalsKeep();
     TestRetired();
     TestAcquired();
+    TestViews();
     return s_failures == 0 ? 0 : 1;
 }

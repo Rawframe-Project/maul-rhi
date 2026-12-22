@@ -16,6 +16,7 @@
 #include "vulkan_resource.h"
 #include "vulkan_swapchain.h"
 #include "vulkan_transient.h"
+#include "vulkan_view.h"
 
 #include "maul-rhi/device.h"
 
@@ -129,7 +130,7 @@ typedef struct mrhiVulkanSlot
     uint8_t* ring;
     mrhiVulkanRange* readbacks;
     uint32_t readbackCount;
-    // The views the frame's targets and bindings take.
+    // The views the frame took that the device had no room to keep.
     VkImageView* views;
     uint32_t viewCount;
     // Descriptor pools, made as the frames need them and reset with the
@@ -173,6 +174,7 @@ typedef struct mrhiVulkanFrames
     mrhiVulkanPipelines* pipelines;
     mrhiVulkanHeaps* heaps;
     mrhiVulkanSwapchains* swapchains;
+    mrhiVulkanViews* views;
     mrhiVulkanSlot* slots;
     uint32_t slotCount;
     // The command buffers each slot's pool has, and the batches a slot

@@ -258,6 +258,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL PastTiming(VkDevice device,
 
 static mrhiVulkan s_vulkan;
 static mrhiVulkanDevice s_api;
+// The views frames took: none.
+static mrhiVulkanViews s_views;
 static mrhiVulkanSwapchain s_slots[1];
 static VkSemaphoreSubmitInfo s_waits[2];
 static VkSemaphoreSubmitInfo s_signals[2];
@@ -297,6 +299,7 @@ static uint64_t Configured(mrhiVulkanSwapchains* swapchains)
     *swapchains = (mrhiVulkanSwapchains){
         .vulkan = &s_vulkan,
         .api = &s_api,
+        .views = &s_views,
         .slots = s_slots,
         .capacity = 1,
         .timingQueue = QUEUE,

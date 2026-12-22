@@ -179,7 +179,7 @@ if(MAUL_RHI_VULKAN_DRIVER)
                                    src/vulkan_query.c src/vulkan_recipe.c src/vulkan_record.c
                                    src/vulkan_resource.c src/vulkan_shared.c
                                    src/vulkan_surface.c src/vulkan_swapchain.c src/vulkan_timing.c
-                                   src/vulkan_transient.c)
+                                   src/vulkan_transient.c src/vulkan_view.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_VULKAN_DRIVER)
     if(MAUL_RHI_VULKAN_SPLIT_LANES)
         target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_VULKAN_SPLIT_LANES)
@@ -260,12 +260,13 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(vulkan_frame WHITEBOX)
         maul_add_test(vulkan_memory_types WHITEBOX)
         maul_add_test(vulkan_transients WHITEBOX)
+        maul_add_test(vulkan_views WHITEBOX)
         maul_add_test(vulkan_zero)
         maul_add_test(vulkan_dispatch)
         maul_add_test(vulkan_cache WHITEBOX)
         foreach(test vulkan_label vulkan_limits vulkan_facts vulkan_surface vulkan_swapchain
                      vulkan_timing vulkan_memory vulkan_external vulkan_frame vulkan_memory_types
-                     vulkan_transients vulkan_zero vulkan_cache vulkan_dispatch)
+                     vulkan_transients vulkan_views vulkan_zero vulkan_cache vulkan_dispatch)
             if(TARGET test_${test})
                 target_include_directories(test_${test} SYSTEM PRIVATE
                                            ${PROJECT_SOURCE_DIR}/khronos)
