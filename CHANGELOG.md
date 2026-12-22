@@ -7,17 +7,45 @@ may change the API, the ABI and every data format.
 
 ## [0.39.5](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.4...v0.39.5) (2026-12-22)
 
+### Changed
+
+- On Vulkan, a frame's transient images and buffers are kept for the
+  frames after it, and so are the image views its targets and bindings
+  take, where each submit made them all anew. On an RTX 5080, the
+  library's own benchmark of a game's frame (`bench_frame`: 22 passes,
+  15 transient textures, 8 of them depth targets, and 2,062 views) went
+  from 3.7 to 4.3 ms down to 0.54 to 0.65 ms in
+  `mrhiDevice_SubmitFrame`, from 2.3 to 2.8 ms down to about 0.02 ms in
+  the poll that sees it finish, and from 0.09 ms to 0.07 ms on the GPU.
+  Most of that was binding depth images to their memory and destroying
+  them, which this GPU's driver takes about 0.28 ms each for. No tile
+  GPU was measured.
+  ([#679](https://github.com/Rawframe-Project/maul-rhi/pull/679),
+  [#683](https://github.com/Rawframe-Project/maul-rhi/pull/683) and
+  [#685](https://github.com/Rawframe-Project/maul-rhi/pull/685))
+- What a program holds more of for it, on Vulkan: the transients lie in
+  the memory the frames already had, and one goes once 8 frames of its
+  frame slot have not used it, or when the frames need a larger block or
+  another type of memory. A transient target that a tile GPU keeps on
+  chip keeps its lazily allocated memory with it. A device keeps 5,120
+  views in all by default, the sum of its `textures` and
+  `frameResources` budgets, and one goes with its texture, or once 16
+  frames have not used it. The device takes about 0.9 MB more CPU memory
+  at the default budgets, and more with a larger `textures` or
+  `frameResources`.
+  ([#679](https://github.com/Rawframe-Project/maul-rhi/pull/679),
+  [#683](https://github.com/Rawframe-Project/maul-rhi/pull/683) and
+  [#685](https://github.com/Rawframe-Project/maul-rhi/pull/685))
 
 ### Fixed
 
-* **vulkan:** find a kept view by its texture, not its image's handle ([#685](https://github.com/Rawframe-Project/maul-rhi/issues/685)) ([d047f39](https://github.com/Rawframe-Project/maul-rhi/commit/d047f398029f535c890d0f12fbd3d632028a789b)), closes [#677](https://github.com/Rawframe-Project/maul-rhi/issues/677)
-* **vulkan:** order each part's first use after what had its memory ([#681](https://github.com/Rawframe-Project/maul-rhi/issues/681)) ([e4edc0d](https://github.com/Rawframe-Project/maul-rhi/commit/e4edc0d750034c51d8baae8394e692259bd865b5)), closes [#680](https://github.com/Rawframe-Project/maul-rhi/issues/680)
-
-
-### Changed
-
-* **vulkan:** keep a frame's transient images and buffers ([#679](https://github.com/Rawframe-Project/maul-rhi/issues/679)) ([1d64e3f](https://github.com/Rawframe-Project/maul-rhi/commit/1d64e3fe4759f9deca85f687520ddbbbd4ed57fa)), closes [#677](https://github.com/Rawframe-Project/maul-rhi/issues/677)
-* **vulkan:** keep image views for the frames after ([#683](https://github.com/Rawframe-Project/maul-rhi/issues/683)) ([b3028b5](https://github.com/Rawframe-Project/maul-rhi/commit/b3028b5b5367007e442ad47c01489d61a02293e3)), closes [#677](https://github.com/Rawframe-Project/maul-rhi/issues/677)
+- On Vulkan, a mip or layer of a transient texture that is first used in
+  a later pass than the texture's first, as in a bloom chain, waits for
+  what used its memory earlier in the frame. Before, only the part the
+  first pass used did, so an earlier resource's writes could in theory
+  land in the others. Earlier releases have this too; the other drivers
+  do not.
+  ([#681](https://github.com/Rawframe-Project/maul-rhi/pull/681))
 
 ## [0.39.4](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.3...v0.39.4) (2026-12-22)
 
