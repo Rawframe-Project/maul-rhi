@@ -7,10 +7,24 @@ may change the API, the ABI and every data format.
 
 ## [0.39.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.1...v0.39.2) (2026-12-22)
 
-
 ### Changed
 
-* **graph:** check and plan a frame in the time its uses take ([#664](https://github.com/Rawframe-Project/maul-rhi/issues/664)) ([90c85f0](https://github.com/Rawframe-Project/maul-rhi/commit/90c85f0bc730322f9a1b9da8e83010ef6ccb643d)), closes [#663](https://github.com/Rawframe-Project/maul-rhi/issues/663)
+- A frame whose passes declare many resources costs much less CPU time.
+  `mrhiAddPass` compared every resource a pass declares with every
+  other, and the compile read every declaration of the frame for each
+  resource, so both grew with the square of a scene's size. Both now
+  grow with the number of declarations, and so does recording: a command
+  finds its declaration without reading the pass's others. With 4,000
+  buffers read in each of five passes, on an Apple M5 Pro, adding a pass
+  went from 1.8 ms to 25 µs and the compile from 19 ms to 0.3 ms; with
+  150, from 3.6 µs to 0.6 µs and from 46 µs to 10 µs. What a program is
+  refused, the barriers and the frame a driver is handed stay the same.
+  A device takes 78 KB more memory at the default budgets, and more with
+  larger `frameAccesses` and `frameResources`; a frame still allocates
+  nothing. One texture declared part by part, some parts written or in
+  different states, still has its parts compared with each other.
+  ([#664](https://github.com/Rawframe-Project/maul-rhi/pull/664),
+  closes [#663](https://github.com/Rawframe-Project/maul-rhi/issues/663))
 
 ## [0.39.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.0...v0.39.1) (2026-12-22)
 
