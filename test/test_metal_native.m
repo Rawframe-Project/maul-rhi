@@ -28,7 +28,7 @@
 #include "maul-rhi/vulkan.h"
 #include "shaders/noop_container.h"
 
-#import <IOSurface/IOSurface.h>
+#include <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
 #include <mach/mach.h>
 #import <objc/runtime.h>
