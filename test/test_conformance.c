@@ -36,6 +36,7 @@
 #include "shaders/instanced_container.h"
 #include "shaders/int64_container.h"
 #include "shaders/multiview_container.h"
+#include "shaders/names_container.h"
 #include "shaders/split_tables_container.h"
 #include "shaders/storage_container.h"
 #include "shaders/subgroups_container.h"
@@ -621,6 +622,7 @@ static Case s_cases[] = {
     {"binding.root_block", 0, 0},
     {"binding.compute_split", 0, 0},
     {"binding.constants", 0, 0},
+    {"binding.names", 0, 0},
     {"binding.heaps", 0, 0},
     {"binding.dispatch_past_limit", 0, 0},
     {"hazards.aliasing", 0, 0},
@@ -3480,6 +3482,67 @@ static void CheckIndirectFirstInstance(Scene* scene)
           "destroyed");
 }
 
+// A shader's own functions run where the driver's language has others of
+// their names: with 0.25 and the like, each of the container's gives a
+// value its namesake in HLSL or Metal does not.
+static void CheckNames(mrhiDevice* device)
+{
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_namesContainer;
+    shaderDef.byteCount = sizeof(s_namesContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "the names shader");
+    mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
+    def.shader = shader;
+    def.entry = "cs";
+    def.entryLength = 2;
+    mrhiComputePipelineId pipeline = {0};
+    mrhiRequestId request = {0};
+    CHECK(mrhiCreateComputePipeline(device, &def, &pipeline, &request) == mrhi_success,
+          "a pipeline of names");
+    AwaitPipelines(device, 1, 0);
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
+    // The bits of 0.25 * 12, of 0.25 - 1 * 2 and of 0.25 - 2 * 3, then
+    // 9 - 2, 7 * 10 and the bits of 0.25.
+    static const uint32_t kWanted[6] = {0x40400000u, 0xBFE00000u, 0xC0B80000u, 7, 70, 0x3E800000u};
+    mrhiResourceId output = Declared(device, sizeof(kWanted));
+    const mrhiAccess write = Whole(output, mrhi_accessStorageWrite);
+    mrhiPassId dispatch = CopyPass(device, &write, 1);
+    const mrhiAccess source = Whole(output, mrhi_accessCopySource);
+    mrhiPassId read = CopyPass(device, &source, 1);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    const mrhiBinding binding = {.slot = 0, .resource = output, .size = MRHI_WHOLE_SIZE};
+    mrhiRequestId result = {0};
+    CHECK(mrhiPass_Begin(device, dispatch) == mrhi_success &&
+              mrhiPass_SetComputePipeline(device, dispatch, pipeline) == mrhi_success &&
+              mrhiPass_SetBindings(device, dispatch, 0, &binding, 1) == mrhi_success &&
+              mrhiPass_Dispatch(device, dispatch, 1, 1, 1) == mrhi_success &&
+              mrhiPass_End(device, dispatch) == mrhi_success &&
+              mrhiPass_Begin(device, read) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, output, 0, sizeof(kWanted), &result) ==
+                  mrhi_success &&
+              mrhiPass_End(device, read) == mrhi_success,
+          "dispatched and read");
+    Finish(device, 1);
+    uint32_t got[6] = {0};
+    size_t taken = 0;
+    CHECK(mrhiRequest_TakeReadback(device, result, got, sizeof(got), &taken) == mrhi_success &&
+              taken == sizeof(got),
+          "read back");
+    for (uint32_t i = 0; s_runs && i < 6; ++i)
+    {
+        if (got[i] != kWanted[i])
+        {
+            printf("word %u: %#x, wanted %#x\n", i, got[i], kWanted[i]);
+        }
+        CHECK(got[i] == kWanted[i], "the shader's own function");
+    }
+    CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
 // The cells of the culled draw: 4 by 4 of 2 by 2 pixels, and which of
 // them the compute pass keeps, a bit each.
 #define CELLS 16
@@ -4373,6 +4436,7 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
         CheckStorageBindings(device, false);
     });
     RUN("binding.constants", CheckConstants(device));
+    RUN("binding.names", CheckNames(device));
     RUN("hazards.pass_classes", CheckPassClasses(&scene));
     if (features.pipelineStatisticsQuery)
     {

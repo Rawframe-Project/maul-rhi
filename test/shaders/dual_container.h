@@ -5,7 +5,7 @@
 // from test/shaders/dual.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:544c9b1198da296671978beec3593f31e4ee1397eb2355e03c75c71ad591e5f9
+// inputs sha256:92b5b57259829e7b652cb962639de7a41d02f24fb4b0febb1b4cbe091cb5a9bb
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

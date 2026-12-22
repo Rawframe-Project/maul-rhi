@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sirac Ozmen
+//
+// The names container's compute entry "cs": functions, a parameter and a
+// member named like HLSL's and Metal's own, which GLSL does not have. Each
+// function gives another value than theirs does, so a test reads back which
+// one ran.
+
+#version 450
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) buffer Outputs
+{
+    uint values[];
+} outputs;
+
+struct Ray
+{
+    vec2 float2;
+};
+
+// HLSL and Metal clamp to 0 and 1.
+float saturate(float v)
+{
+    return v * 12.0;
+}
+
+// HLSL blends a to b by t.
+float lerp(float a, float b, float t)
+{
+    return a - b * t;
+}
+
+// HLSL adds t to a * b.
+float mad(float a, float b, float t)
+{
+    return a - b * t;
+}
+
+// Metal rotates the bits of two integers.
+int rotate(int v, int by)
+{
+    return v - by;
+}
+
+// Metal counts the bits set.
+int popcount(int v)
+{
+    return v * 10;
+}
+
+// SPIRV-Cross's MSL needs Metal's as_type for the bits, and its HLSL
+// HLSL's asuint.
+uint bits(float as_type, float asuint)
+{
+    return floatBitsToUint(as_type) + floatBitsToUint(asuint);
+}
+
+void main()
+{
+    // 0 in the only workgroup, which no compiler can know.
+    int zero = int(gl_WorkGroupID.x);
+    float quarter = float(zero) + 0.25;
+    Ray ray;
+    ray.float2 = vec2(quarter, 1.0);
+    outputs.values[0] = floatBitsToUint(saturate(quarter));
+    outputs.values[1] = floatBitsToUint(lerp(ray.float2.x, ray.float2.y, 2.0));
+    outputs.values[2] = floatBitsToUint(mad(quarter, 2.0, 3.0));
+    outputs.values[3] = uint(rotate(zero + 9, 2));
+    outputs.values[4] = uint(popcount(zero + 7));
+    outputs.values[5] = bits(quarter, float(zero));
+}
