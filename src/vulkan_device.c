@@ -236,7 +236,7 @@ static void DestroyTexture(void* self, uint64_t handle)
     texture->ended = true;
     if (texture->adopted)
     {
-        mrhiVulkanDropViews(&device->views, texture->image, false);
+        mrhiVulkanDropViews(&device->views, texture->number, false);
     }
     mrhiVulkanRetireLater(&device->frames, mrhiVulkanRetiredTexture, handle);
 }

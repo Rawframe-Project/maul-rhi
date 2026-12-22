@@ -31,6 +31,8 @@ typedef struct mrhiVulkanSwapchain
     VkSurfaceKHR surface;
     uint32_t imageCount;
     VkImage images[MRHI_VULKAN_SWAPCHAIN_IMAGES];
+    // The first image's number (vulkan_view.h), the others' following.
+    uint64_t numbers;
     VkSemaphore presentReady[MRHI_VULKAN_SWAPCHAIN_IMAGES];
     VkSemaphore acquired[MRHI_VULKAN_SWAPCHAIN_IMAGES + 1];
     // The frame that waited on each acquire semaphore (0 for none yet),
@@ -120,9 +122,9 @@ void mrhiVulkanGiveBack(mrhiVulkanSwapchains* swapchains, uint64_t handle, uint6
 // The swapchain a handle names, or NULL for one gone.
 mrhiVulkanSwapchain* mrhiVulkanSwapchainOf(const mrhiVulkanSwapchains* swapchains, uint64_t handle);
 
-// The image of a swapchain a frame acquired.
-VkImage mrhiVulkanSwapchainImage(const mrhiVulkanSwapchains* swapchains, uint64_t handle,
-                                 uint64_t image);
+// The image of a swapchain a frame acquired, with its number.
+mrhiVulkanViewed mrhiVulkanSwapchainImage(const mrhiVulkanSwapchains* swapchains, uint64_t handle,
+                                          uint64_t image);
 
 // Fills the semaphores a frame's surface images add to its submission:
 // the acquire semaphores it waits on, from waits[1], and the present

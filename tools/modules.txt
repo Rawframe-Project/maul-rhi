@@ -32,7 +32,7 @@ vulkan_pass: capabilities_core command invariant vulkan_adapter vulkan_frame vul
 vulkan_query: command invariant vulkan_frame vulkan_pass
 vulkan_pipeline: container driver invariant reflection vulkan_api vulkan_label vulkan_object
 vulkan_graphics: capabilities_core container invariant reflection vulkan_adapter vulkan_label vulkan_pipeline
-vulkan_view: driver invariant vulkan_adapter vulkan_api vulkan_label
+vulkan_view: driver invariant vulkan_adapter vulkan_api
 vulkan_memory: allocator invariant tlsf vulkan_api
 vulkan_object: capabilities_core chain invariant vulkan_adapter vulkan_api vulkan_label vulkan_memory vulkan_resource vulkan_view
 vulkan_resource: capabilities_core driver vulkan_adapter vulkan_api

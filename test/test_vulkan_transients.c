@@ -622,10 +622,12 @@ static void ClearTexture(mrhiDevice* device, mrhiTextureId texture, bool ending)
     Finish(device, token);
 }
 
-// An image the program lent, whose texture is destroyed while the frame
-// that uses it is open. The program may destroy the image once that frame
-// has finished, and its handle may name another in the next: no view of it
-// is left by then.
+// An image the program lent twice. A view is found by its texture, never
+// by the image's handle: the program may destroy an image before the
+// texture, and the handle may come back for another image, whose texture
+// must meet no view of the first. And a texture destroyed while the frame
+// that uses it is open leaves no view when that frame has finished, as the
+// image may then go.
 static void CheckLent(mrhiDevice* device)
 {
     mrhiTextureDef def = mrhiDefaultTextureDef();
@@ -647,13 +649,19 @@ static void CheckLent(mrhiDevice* device)
     def.next = &adopt.chain;
     mrhiTextureId lent = {0};
     CHECK(mrhiCreateTexture(device, &def, &lent) == mrhi_success, "its image lent");
+    mrhiTextureId again = {0};
+    CHECK(mrhiCreateTexture(device, &def, &again) == mrhi_success, "and lent again");
     ClearTexture(device, lent, false);
-    CHECK(s_watchedMade == 1 && s_watchedViews[0] != VK_NULL_HANDLE,
-          "one view of it kept for both");
+    CHECK(s_watchedMade == 2, "a texture of the same handle has a view of its own");
+    ClearTexture(device, again, false);
+    CHECK(s_watchedMade == 3, "and so has the next");
+    ClearTexture(device, lent, false);
+    CHECK(s_watchedMade == 3, "each kept");
     ClearTexture(device, lent, true);
-    CHECK(s_watchedMade == 2 && s_watchedViews[0] == VK_NULL_HANDLE &&
-              s_watchedViews[1] == VK_NULL_HANDLE,
-          "none left after its last frame");
+    CHECK(s_watchedMade == 4 && s_watchedViews[1] == VK_NULL_HANDLE &&
+              s_watchedViews[3] == VK_NULL_HANDLE && s_watchedViews[2] != VK_NULL_HANDLE,
+          "none of an ended texture's left after its last frame, and the other's kept");
+    CHECK(mrhiDestroyTexture(device, again) == mrhi_success, "the second ended");
     s_watched = VK_NULL_HANDLE;
     CHECK(mrhiDestroyTexture(device, owner) == mrhi_success, "the owner ended");
 }
