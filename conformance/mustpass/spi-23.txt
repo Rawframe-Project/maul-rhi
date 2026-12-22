@@ -28,6 +28,7 @@ binding.render_state
 binding.root_block
 binding.compute_split
 binding.constants
+binding.names
 binding.heaps
 binding.dispatch_past_limit
 hazards.aliasing

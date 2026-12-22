@@ -16,7 +16,8 @@
 # fragment_state and frag_depth cases write, test/shaders/inputs.* and
 # inputs_past.*, the vertex inputs of its vertex_state cases,
 # test/shaders/linear.*, two compute entries reading WGSL's flattened
-# indices, test/shaders/constants.*, a constant of each type, and each
+# indices, test/shaders/constants.*, a constant of each type,
+# test/shaders/names.*, names HLSL and Metal have too, and each
 # sample's samples/shaders/NAME.*. glslangValidator compiles each stage
 # under its entry name, spirv-link joins them into one module, spirv-val
 # checks it for Vulkan 1.3, tools/mrhi_msl.py crosses each entry to MSL
@@ -59,7 +60,7 @@ PINS = (PINNED["glslang"], PINNED["SPIRV-Tools"], PINNED["spirv-cross"], *shader
 # writer reads.
 SCRIPTS = ("tools/gen_test_shaders.py", "tools/shader_stamp.py", "tools/shader_tools.py",
            "tools/mrhi_container.py", "tools/mrhi_dxil.py", "tools/mrhi_msl.py",
-           "tools/spirv_loads.py",
+           "tools/spirv_loads.py", "tools/shader_names.py", "tools/shader_words.py",
            shader_stamp.CONTRACT_VALUES)
 # Each container: its directory, its name, its stages' sources and
 # entries, and whether it has WGSL (a container reading heaps or the
@@ -75,6 +76,7 @@ CONTAINERS = (
     ("test/shaders", "lone_table", (("comp", "cs"),), True),
     ("test/shaders", "split_tables", (("comp", "cs"),), True),
     ("test/shaders", "constants", (("comp", "cs"),), True),
+    ("test/shaders", "names", (("comp", "cs"),), True),
     ("test/shaders", "linear", (("comp", "wi"), ("gi.comp", "gi")), True),
     ("test/shaders", "flat", (("comp", "wi"), ("gi.comp", "gi")), True),
     ("test/shaders", "f16", (("comp", "cs"),), True),
