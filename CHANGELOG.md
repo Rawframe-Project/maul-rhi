@@ -5,6 +5,20 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.39.5](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.4...v0.39.5) (2026-12-22)
+
+
+### Fixed
+
+* **vulkan:** find a kept view by its texture, not its image's handle ([#685](https://github.com/Rawframe-Project/maul-rhi/issues/685)) ([d047f39](https://github.com/Rawframe-Project/maul-rhi/commit/d047f398029f535c890d0f12fbd3d632028a789b)), closes [#677](https://github.com/Rawframe-Project/maul-rhi/issues/677)
+* **vulkan:** order each part's first use after what had its memory ([#681](https://github.com/Rawframe-Project/maul-rhi/issues/681)) ([e4edc0d](https://github.com/Rawframe-Project/maul-rhi/commit/e4edc0d750034c51d8baae8394e692259bd865b5)), closes [#680](https://github.com/Rawframe-Project/maul-rhi/issues/680)
+
+
+### Changed
+
+* **vulkan:** keep a frame's transient images and buffers ([#679](https://github.com/Rawframe-Project/maul-rhi/issues/679)) ([1d64e3f](https://github.com/Rawframe-Project/maul-rhi/commit/1d64e3fe4759f9deca85f687520ddbbbd4ed57fa)), closes [#677](https://github.com/Rawframe-Project/maul-rhi/issues/677)
+* **vulkan:** keep image views for the frames after ([#683](https://github.com/Rawframe-Project/maul-rhi/issues/683)) ([b3028b5](https://github.com/Rawframe-Project/maul-rhi/commit/b3028b5b5367007e442ad47c01489d61a02293e3)), closes [#677](https://github.com/Rawframe-Project/maul-rhi/issues/677)
+
 ## [0.39.4](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.3...v0.39.4) (2026-12-22)
 
 ### Changed
