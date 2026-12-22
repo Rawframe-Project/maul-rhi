@@ -32,9 +32,10 @@ defaults:
     shell: bash
 
 jobs:
-  # Whether anything beyond documentation changed; the builds skip when not.
+  # Whether anything beyond documentation changed, or, on a release pull
+  # request, beyond its notes and version lines; the builds skip when not.
   changes:
-    uses: Rawframe-Project/.github/.github/workflows/changes.yml@d0bbb777564e18e252a61369363af45d8012d51a # v0.0.71
+    uses: Rawframe-Project/.github/.github/workflows/changes.yml@ef02237a814935727577e0854a58554434f11f6c # v0.0.72
     permissions:
       pull-requests: read
 
@@ -50,12 +51,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Rawframe-Project/.github/.github/actions/docs-check@d0bbb777564e18e252a61369363af45d8012d51a # v0.0.71
+      - uses: Rawframe-Project/.github/.github/actions/docs-check@ef02237a814935727577e0854a58554434f11f6c # v0.0.72
         with:
           exclude: khronos directx
 
   zizmor:
-    uses: Rawframe-Project/.github/.github/workflows/zizmor.yml@d0bbb777564e18e252a61369363af45d8012d51a # v0.0.71
+    uses: Rawframe-Project/.github/.github/workflows/zizmor.yml@ef02237a814935727577e0854a58554434f11f6c # v0.0.72
     permissions:
       contents: read
 
@@ -190,7 +191,7 @@ jobs:
           - { preset: macos-clang-debug, runner: macos-26, setup: tools/ci_metal.sh }
           - { preset: windows-d3d12, runner: windows-2025, setup: tools/ci_agility.sh }
           - { preset: windows-vulkan, runner: windows-2025 }
-    uses: Rawframe-Project/.github/.github/workflows/cpp.yml@d0bbb777564e18e252a61369363af45d8012d51a # v0.0.71
+    uses: Rawframe-Project/.github/.github/workflows/cpp.yml@ef02237a814935727577e0854a58554434f11f6c # v0.0.72
     permissions:
       contents: read
     with:
@@ -783,14 +784,14 @@ jobs:
   prune-caches:
     needs: [build, fuzz-nightly]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@d0bbb777564e18e252a61369363af45d8012d51a # v0.0.71
+    uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@ef02237a814935727577e0854a58554434f11f6c # v0.0.72
     permissions:
       actions: write
 
   # The one check the ruleset requires: it passes when every job above
-  # passed or was skipped (for a documentation-only change, or a nightly
-  # job on a pull request), so adding or renaming a job never touches the
-  # ruleset.
+  # passed or was skipped (for a documentation-only change, a release pull
+  # request, or a nightly job on a pull request), so adding or renaming a
+  # job never touches the ruleset.
   required:
     if: always()
     needs: [changes, docs, zizmor, checks, build, msvc-headers, android-32-bit, windows-x86,
