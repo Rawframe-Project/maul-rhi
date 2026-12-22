@@ -31,10 +31,12 @@ typedef struct mrhiD3d12Transient
 typedef struct mrhiD3d12Transients
 {
     // The heap they are placed in, kept while large enough, with its
-    // bytes and whether it takes multisampled textures.
+    // bytes, whether it takes multisampled textures, and whether a frame
+    // was placed in it before.
     ID3D12Heap* heap;
     uint64_t heapBytes;
     bool heapSamples;
+    bool heapUsed;
     // The frame's, by frame slot, null where it has none.
     mrhiD3d12Transient* used;
     uint32_t usedCount;

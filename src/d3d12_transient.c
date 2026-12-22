@@ -76,19 +76,24 @@ static ID3D12Heap* Reserve(mrhiD3d12Transients* set, ID3D12Device* device,
     return set->heap;
 }
 
-// Marks the objects whose first use is in a pass that may run off the
-// direct queue.
-static void MarkFirstUses(const mrhiDriverFrame* frame, mrhiD3d12Object* table)
+// Marks the objects of which a pass that may run off the direct queue is
+// the first to use a part, as a barrier from the undefined state before
+// it tells. Barriers and passes both go by the passes' order.
+static void MarkAsyncStarts(const mrhiDriverFrame* frame, mrhiD3d12Object* table)
 {
-    for (uint32_t p = 0; p < frame->passCount; ++p)
+    uint32_t p = 0;
+    for (size_t i = 0; i < frame->barrierCount; ++i)
     {
-        const mrhiDriverPass* pass = &frame->passes[p];
-        for (uint32_t i = 0; i < pass->accessCount; ++i)
+        const mrhiBarrier* barrier = &frame->barriers[i];
+        while (p < frame->passCount && frame->passes[p].id.index1 < barrier->pass.index1)
         {
-            mrhiD3d12Object* object = &table[pass->accesses[i].resource - 1];
-            object->startsAsync =
-                object->used ? object->startsAsync : pass->passClass != mrhi_passGraphics;
-            object->used = true;
+            ++p;
+        }
+        if (p < frame->passCount && frame->passes[p].id.index1 == barrier->pass.index1 &&
+            barrier->before == mrhi_stateUndefined &&
+            frame->passes[p].passClass != mrhi_passGraphics)
+        {
+            table[barrier->resource.index1 - 1].startsAsync = true;
         }
     }
 }
@@ -104,8 +109,9 @@ MRHI_NODISCARD static bool IsSame(const D3D12_RESOURCE_DESC* a, const D3D12_RESO
 }
 
 // Whether a kept transient can stand for a new one of the def and place:
-// a texture whose first use may be on the compute queue has to be in a
-// state its lists take, unless it is discarded, which a direct list does.
+// a texture first used, whole or in part, on what may be the compute
+// queue has to be in a state its lists take, unless it is discarded,
+// which a direct list does.
 MRHI_NODISCARD static bool Matches(const mrhiD3d12Transient* kept, const mrhiD3d12Transient* wanted,
                                    const mrhiD3d12Object* object)
 {
@@ -128,6 +134,7 @@ MRHI_NODISCARD static bool TakeKept(mrhiD3d12Transients* set, mrhiD3d12Transient
         {
             wanted->resource = kept->resource;
             wanted->state = kept->state;
+            wanted->idle = kept->idle;
             kept->resource = nullptr;
             set->next = at + 1 < set->keptCount ? at + 1 : 0;
             return true;
@@ -167,10 +174,10 @@ bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set, const mrhiD3d12Objects* o
     MRHI_ASSERT(set->usedCount == 0 && frame->resourceCount <= set->limit);
     ID3D12Heap* heap =
         placing && frame->memoryBytes > 0 ? Reserve(set, objects->device, frame) : nullptr;
-    bool fresh = set->keptCount == 0;
     bool changed = false;
+    bool returned = false;
     bool made = true;
-    MarkFirstUses(frame, table);
+    MarkAsyncStarts(frame, table);
     set->usedCount = frame->resourceCount;
     for (uint32_t i = 0; i < frame->resourceCount; ++i)
     {
@@ -198,13 +205,17 @@ bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set, const mrhiD3d12Objects* o
                 placed ? mrhiD3d12PlaceTransient(objects, heap, &desc, resource->memoryOffset)
                        : mrhiD3d12CommitTransient(objects, &desc);
         }
+        returned = returned || transient->idle != 0;
         object->resource = transient->resource;
         object->initial = transient->state;
         made = object->resource != nullptr;
     }
-    // Where the frame before placed the same transients, each in memory of
-    // its own, every one is still the last its memory held.
-    bool activate = !fresh && (set->aliased || changed || HasUntaken(set));
+    // Each is still the last its memory held where the slot's last frame
+    // placed just these, each in memory of its own: none is new, none
+    // comes back from a frame before that one, and none of that one's is
+    // left out. A heap no frame was placed in held none.
+    bool activate = set->heapUsed && (set->aliased || changed || returned || HasUntaken(set));
+    set->heapUsed = true;
     for (uint32_t i = 0; activate && i < frame->resourceCount; ++i)
     {
         table[i].activate = set->used[i].keep && table[i].texture != nullptr;
@@ -319,4 +330,5 @@ void mrhiD3d12CloseTransients(mrhiD3d12Transients* set)
     }
     set->heap = nullptr;
     set->heapBytes = 0;
+    set->heapUsed = false;
 }

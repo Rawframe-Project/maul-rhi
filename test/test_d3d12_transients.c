@@ -168,13 +168,15 @@ static mrhiAccess Whole(mrhiResourceId resource, mrhiAccessKind kind)
 
 // What a frame declares: how many targets of which size, whether the
 // first is still read after the others are drawn, so that none may share
-// its memory, and the mips each has, of which only the first is drawn.
+// its memory, the mips each has, of which only the first is drawn, and
+// the last one's size when it is another.
 typedef struct Shape
 {
     uint32_t targets;
     uint32_t size;
     bool apart;
     uint32_t mips;
+    uint32_t lastSize;
 } Shape;
 
 #define TARGETS 3
@@ -192,12 +194,13 @@ static mrhiPassId AddedPass(mrhiDevice* device, mrhiPassClass passClass, const m
     return pass;
 }
 
-static mrhiResourceId DeclaredTarget(mrhiDevice* device, const Shape* shape)
+static mrhiResourceId DeclaredTarget(mrhiDevice* device, const Shape* shape, uint32_t index)
 {
+    bool other = shape->lastSize != 0 && index + 1 == shape->targets;
     mrhiTextureDef def = mrhiDefaultTextureDef();
     def.format = mrhi_formatRgba8Unorm;
-    def.width = shape->size;
-    def.height = shape->size;
+    def.width = other ? shape->lastSize : shape->size;
+    def.height = def.width;
     def.mipLevels = shape->mips;
     mrhiResourceId target = {0};
     CHECK(mrhiDeclareTexture(device, &def, &target) == mrhi_success, "a declared target");
@@ -232,7 +235,7 @@ static uint32_t Run(mrhiDevice* device, const Shape* shape)
     mrhiPassId reads[TARGETS] = {{0}};
     for (uint32_t i = 0; i < shape->targets; ++i)
     {
-        targets[i] = DeclaredTarget(device, shape);
+        targets[i] = DeclaredTarget(device, shape, i);
     }
     for (uint32_t step = 0; step < 2 * shape->targets; ++step)
     {
@@ -321,14 +324,37 @@ static void CheckKept(mrhiDevice* device)
           "a texture left in two states is placed each time");
 }
 
+// A kept texture whose memory another used since its last use, though the
+// frame before is not one that shared memory, and nothing is placed.
+static void CheckActivated(mrhiDevice* device)
+{
+    const Shape one = {.targets = 1, .size = 64, .mips = 1};
+    const Shape other = {.targets = 1, .size = 96, .mips = 1};
+    const Shape both = {.targets = 2, .size = 64, .mips = 1, .lastSize = 96};
+    const Shape mipped = {.targets = 1, .size = 64, .mips = 2};
+    CHECK(RunSome(device, &mipped, LONG) == LONG && s_aliased == 1,
+          "a new one in used memory, after an aliasing barrier");
+    CHECK(RunSome(device, &one, LONG) == SLOTS && s_aliased == 0, "one target, alone");
+    CHECK(RunSome(device, &mipped, SLOTS) == SLOTS, "one not kept in its memory");
+    CHECK(RunSome(device, &one, SLOTS) == 0 && s_aliased == 1,
+          "the first again, after an aliasing barrier");
+    CHECK(RunSome(device, &one, SLOTS) == 0 && s_aliased == 0, "and then without one");
+    CHECK(RunSome(device, &other, SLOTS) == SLOTS, "one kept in its memory");
+    CHECK(RunSome(device, &both, SLOTS) == 0 && s_aliased == 2,
+          "both again, each after an aliasing barrier");
+}
+
 // Each frame a transfer pass writes a texture and a graphics pass samples
-// it, so the frame leaves it in a state no compute list takes.
-static void CheckAsyncStart(mrhiDevice* device)
+// it, so the frame leaves it in a state no compute list takes. In parts,
+// a graphics pass writes the first mip before, and the transfer pass the
+// second.
+static void CheckAsyncStart(mrhiDevice* device, bool parts)
 {
     mrhiTextureDef def = mrhiDefaultTextureDef();
     def.format = mrhi_formatRgba8Unorm;
     def.width = 4;
     def.height = 4;
+    def.mipLevels = parts ? 2 : 1;
     for (uint32_t i = 0; i < 3 * SLOTS; ++i)
     {
         s_computeRuns = 0;
@@ -337,17 +363,31 @@ static void CheckAsyncStart(mrhiDevice* device)
         CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success &&
                   mrhiDeclareTexture(device, &def, &texture) == mrhi_success,
               "a frame of a texture");
-        const mrhiAccess write = Whole(texture, mrhi_accessCopyDestination);
+        mrhiAccess write = Whole(texture, mrhi_accessCopyDestination);
+        write.range.mipCount = 1;
+        mrhiPassId first = {0};
+        if (parts)
+        {
+            first = AddedPass(device, mrhi_passGraphics, &write, 1);
+            write.range.baseMip = 1;
+        }
         mrhiPassId upload = AddedPass(device, mrhi_passTransfer, &write, 1);
         const mrhiAccess sample = Whole(texture, mrhi_accessSampled);
         mrhiPassId sampled = AddedPass(device, mrhi_passGraphics, &sample, 1);
         static const uint8_t texels[64] = {1, 2, 3, 4};
-        const mrhiTextureCopy destination = {.resource = texture};
+        const mrhiTextureCopy top = {.resource = texture};
+        const mrhiTextureCopy destination = {.resource = texture, .mip = parts ? 1 : 0};
         const mrhiTexelLayout layout = {.bytesPerRow = 16, .rowsPerImage = 4};
-        const mrhiExtent3d extent = {4, 4, 1};
+        const mrhiExtent3d whole = {4, 4, 1};
+        const mrhiExtent3d extent = {parts ? 2 : 4, parts ? 2 : 4, 1};
         mrhiRequestId token = {0};
-        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
-                  mrhiPass_Begin(device, upload) == mrhi_success &&
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+        CHECK(!parts || (mrhiPass_Begin(device, first) == mrhi_success &&
+                         mrhiPass_WriteTexture(device, first, &top, texels, sizeof(texels), &layout,
+                                               &whole) == mrhi_success &&
+                         mrhiPass_End(device, first) == mrhi_success),
+              "the first mip written");
+        CHECK(mrhiPass_Begin(device, upload) == mrhi_success &&
                   mrhiPass_WriteTexture(device, upload, &destination, texels, sizeof(texels),
                                         &layout, &extent) == mrhi_success &&
                   mrhiPass_End(device, upload) == mrhi_success &&
@@ -397,7 +437,9 @@ int main(void)
     {
         Hook(device);
         CheckKept(device);
-        CheckAsyncStart(device);
+        CheckActivated(device);
+        CheckAsyncStart(device, false);
+        CheckAsyncStart(device, true);
         Unhook();
         mrhiDestroyDevice(device);
     }

@@ -59,9 +59,8 @@ typedef struct mrhiD3d12Object
     // Whether a transient texture's first use has an aliasing barrier
     // before it, as its memory may have held another since its last.
     bool activate;
-    // Whether a kept pass uses it, and whether the first that does may run
-    // off the direct queue.
-    bool used;
+    // Whether a pass that may run off the direct queue is the first to use
+    // it, or a part of it.
     bool startsAsync;
     // Whether a transient texture's subresources are counted by the plan's
     // state they are in, so that the frame's end knows whether it is one;
