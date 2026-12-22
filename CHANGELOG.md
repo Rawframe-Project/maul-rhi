@@ -7,12 +7,51 @@ may change the API, the ABI and every data format.
 
 ## [0.39.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.0...v0.39.1) (2026-12-22)
 
+### Changed
+
+- On Vulkan, a program should open a shared texture only from a process
+  it trusts. The documentation of `mrhiSharedTexture` said that every
+  field is checked as hostile input, but Vulkan gives no way to check
+  its two handles, and a handle of something else puts the driver
+  outside valid usage. D3D12 and Metal check what their handles name.
+  Two processes of one program, such as an editor and the game it runs,
+  are inside that boundary. No code changes: the documentation now says
+  so, and `contract_version` rises to 53.
+  ([#647](https://github.com/Rawframe-Project/maul-rhi/pull/647))
 
 ### Fixed
 
-* **d3d12:** refuse shared memory a maker never makes ([#648](https://github.com/Rawframe-Project/maul-rhi/issues/648)) ([67d9d5d](https://github.com/Rawframe-Project/maul-rhi/commit/67d9d5d641a7e3f09842c2e82393e1132579fecb)), closes [#642](https://github.com/Rawframe-Project/maul-rhi/issues/642)
-* **metal:** refuse a shared surface Metal cannot make a texture on ([#649](https://github.com/Rawframe-Project/maul-rhi/issues/649)) ([ccd157a](https://github.com/Rawframe-Project/maul-rhi/commit/ccd157a1cdb0a0cccdc6a56ae6e2f71841ba90f7)), closes [#644](https://github.com/Rawframe-Project/maul-rhi/issues/644)
-* **shader:** copy values SPIRV-Cross would read too late ([#656](https://github.com/Rawframe-Project/maul-rhi/issues/656)) ([f6fdc24](https://github.com/Rawframe-Project/maul-rhi/commit/f6fdc24922d8d98d0ef62bfe17f039bfeb5c4749)), closes [#646](https://github.com/Rawframe-Project/maul-rhi/issues/646) [#653](https://github.com/Rawframe-Project/maul-rhi/issues/653)
+- MSL and DXIL cooked by `tools/mrhi_msl.py` and `tools/mrhi_dxil.py`
+  read each value when the SPIR-V does. SPIRV-Cross could write a read
+  later than it was made, so a shader computed something else on Metal
+  or D3D12 than on Vulkan, in two cases: a value loaded before a loop
+  and used in it above a store to its source, and, on Metal, a storage
+  texture read before a write to the same texel. Shader cooks see it:
+  cook such shaders again to get the fix. Bytes may change where the
+  results do not. Containers cooked before still load.
+  ([#656](https://github.com/Rawframe-Project/maul-rhi/pull/656),
+  closes [#646](https://github.com/Rawframe-Project/maul-rhi/issues/646)
+  and [#653](https://github.com/Rawframe-Project/maul-rhi/issues/653))
+- On macOS, `mrhiImportSharedTexture` refuses a surface Metal cannot
+  make a texture on with `mrhi_errorPlatform`. Before, a peer process
+  that sent a surface with unaligned rows aborted the importing process.
+  A surface with another pixel format or with planes is refused too, and
+  one Metal makes no texture on is no longer reported as
+  `mrhi_errorCapacity`. What a Maul RHI program exports opens as before.
+  ([#649](https://github.com/Rawframe-Project/maul-rhi/pull/649),
+  closes [#644](https://github.com/Rawframe-Project/maul-rhi/issues/644))
+- On Direct3D 12, `mrhiImportSharedTexture` refuses memory whose layout
+  or flags no Maul RHI program makes, such as a row-major texture, with
+  `mrhi_errorPlatform`. Before, it opened such memory and sampled and
+  copied it as its own.
+  ([#648](https://github.com/Rawframe-Project/maul-rhi/pull/648),
+  closes [#642](https://github.com/Rawframe-Project/maul-rhi/issues/642))
+- `tools/ci_agility.sh` unpacks the Agility SDK with Windows' own `tar`.
+  GitHub's newer `windows-2025` images have no `unzip` in Git Bash, so
+  the script failed there, also for a library that runs it from the tag
+  it fetches.
+  ([#654](https://github.com/Rawframe-Project/maul-rhi/pull/654),
+  closes [#652](https://github.com/Rawframe-Project/maul-rhi/issues/652))
 
 ## [0.39.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.2...v0.39.0) (2026-12-05)
 
