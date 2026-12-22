@@ -87,10 +87,10 @@ mrhiVulkanLayout mrhiVulkanLayoutOf(const mrhiDeviceDef* def, const mrhiVulkanFr
     at.slots = mrhiLayoutAdd(layout, mrhiLayoutPlus(layout, links, limits->heaps), sizeof(uint32_t),
                              alignof(uint32_t));
     at.frames = mrhiLayoutAdd(layout, slots, sizeof(mrhiVulkanSlot), alignof(mrhiVulkanSlot));
-    size_t transients = mrhiLayoutTimes(layout, slots, limits->frameResources);
-    at.images = mrhiLayoutAdd(layout, transients, sizeof(VkImage), alignof(VkImage));
-    at.buffers2 = mrhiLayoutAdd(layout, transients, sizeof(VkBuffer), alignof(VkBuffer));
-    at.own = mrhiLayoutAdd(layout, transients, sizeof(VkDeviceMemory), alignof(VkDeviceMemory));
+    // Each slot's used and kept transients.
+    at.transients = mrhiLayoutAdd(
+        layout, mrhiLayoutTimes(layout, mrhiLayoutTimes(layout, slots, 2), limits->frameResources),
+        sizeof(mrhiVulkanTransient), alignof(mrhiVulkanTransient));
     // A texture binding takes a record at least, and a pass's targets
     // and resolves a view each.
     at.viewLimit = mrhiLayoutPlus32(

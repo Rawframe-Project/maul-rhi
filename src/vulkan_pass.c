@@ -37,7 +37,7 @@ mrhiVulkanFrameTexture mrhiVulkanFrameImage(const mrhiVulkanRecording* recording
                     : resource->kind == mrhiDriverSurfaceImage
                         ? mrhiVulkanSwapchainImage(recording->frames->swapchains, resource->handle,
                                                    resource->image)
-                        : recording->slot->images[index1 - 1];
+                        : recording->slot->transients.used[index1 - 1].image;
     return (mrhiVulkanFrameTexture){.image = image, .def = resource->texture};
 }
 
@@ -46,7 +46,7 @@ VkBuffer mrhiVulkanFrameBuffer(const mrhiVulkanRecording* recording, uint32_t in
     const mrhiDriverResource* resource = Find(recording->frame, index1);
     return resource->kind == mrhiDriverDeviceBuffer
                ? recording->frames->objects->buffers[resource->handle - 1].buffer
-               : recording->slot->buffers[index1 - 1];
+               : recording->slot->transients.used[index1 - 1].buffer;
 }
 
 VkImageAspectFlags mrhiVulkanAspect(mrhiTextureAspect aspect, mrhiFormat format)

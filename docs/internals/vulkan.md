@@ -28,7 +28,7 @@ A shader is a module over the container's SPIR-V. A pipeline's layout comes from
 
 ## Frames
 
-Each frame in flight has a slot: its command buffers, its transients made at submission and bound where the core placed them in the slot's block, its mapped staging, the readback ranges it fills, and descriptor pools that reset when the slot is reused. A frame signals the device's timeline semaphore with its serial, so a poll reads one counter, copies finished frames' readbacks into the core's ring and reports them in order. A frame also waits on the timeline for the frame that used its slot before it. The host has already seen that frame finish before reusing the slot, so the wait costs nothing, but it puts the reuse in the queue's order, where synchronization validation can see it. A command buffer that fails to begin or end stops the recording: nothing more is recorded into or ended on the frame's buffers, nothing is submitted, and the submission reports the failure (`test_vulkan_frame` fails each begin in turn).
+Each frame in flight has a slot: its command buffers, its transients, made or found kept at submission ([below](#transients)) and bound where the core placed them in the slot's block, its mapped staging, the readback ranges it fills, and descriptor pools that reset when the slot is reused. A frame signals the device's timeline semaphore with its serial, so a poll reads one counter, copies finished frames' readbacks into the core's ring and reports them in order. A frame also waits on the timeline for the frame that used its slot before it. The host has already seen that frame finish before reusing the slot, so the wait costs nothing, but it puts the reuse in the queue's order, where synchronization validation can see it. A command buffer that fails to begin or end stops the recording: nothing more is recorded into or ended on the frame's buffers, nothing is submitted, and the submission reports the failure (`test_vulkan_frame` fails each begin in turn).
 
 The core's resource states map to Vulkan stages, accesses and layouts for its barriers. A barrier marked aliasing waits for all commands' writes. A copy destination's barriers name the clear stage beside the copy stage, since `mrhiPass_ClearBuffer` is `vkCmdFillBuffer` and the core's clear of a new texture is a clear command too.
 
@@ -60,6 +60,16 @@ What checks the lanes, each for its own part:
 - `hazards.pass_classes` reads back wrong values when a pass lands in a batch submitted before one it follows.
 
 No CI runner has an adapter with a second family, so the lanes on queues of their own are checked on a developer's machine: every suite under synchronization validation on an adapter that has them ([#64](https://github.com/Rawframe-Project/maul-rhi/issues/64)).
+
+## Transients
+
+A frame slot keeps the transient images and buffers of its frames (`vulkan_transient.c`). Binding a depth image to its memory costs the CPU about 0.28 ms on an RTX 5080, and destroying it as much, where a color one takes a microsecond: a frame with 8 depth targets took 4 ms to submit and 2.5 ms more as it finished, and takes 1.5 and 0.25 ms with its transients kept. A frame's transient takes a kept one that was made from the same def, with the same usage and at the same offset of the slot's block, and is made anew where there is none.
+
+- **Nothing is noted between two uses.** The plan begins an image's first use in the undefined layout in every frame, kept or new, so the layouts it ended in do not matter. The slot's frame before has finished, as the host has seen and as the queue waits for on the timeline, so what used the memory last is done. The first transition names the stages of the use after it as those it waits for, which ties it to that wait: with no stage it could begin before.
+- **Shared memory.** Within a frame the plan marks the barriers of transients that share bytes, by their places, which a kept one has as a new one does.
+- **The block.** A frame that needs a larger block, or whose transients take only another memory type, makes the block and its transients anew.
+- **Room.** A slot keeps as many as `frameResources` at most, and lets one go that 8 of its frames in a row did not use. They lie in the block, so they hold no more memory of the device. A target a tile GPU keeps on chip has lazily allocated memory of its own, which is kept with it.
+- **A frame that fails** destroys the transients it took and leaves the others kept.
 
 ## Passes
 

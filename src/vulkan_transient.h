@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sirac Ozmen
+//
+// A Vulkan frame slot's transients: the block of memory the core's plan
+// places them in, the images and buffers the slot's running frame uses,
+// and those of its frames before, kept to be used again. Included by the
+// driver's files only.
+
+#ifndef MAUL_RHI_SRC_VULKAN_TRANSIENT_H
+#define MAUL_RHI_SRC_VULKAN_TRANSIENT_H
+
+#include "driver.h"
+#include "vulkan_resource.h"
+
+// The slot's frames in a row that leave a kept transient unused before
+// it is destroyed.
+#define MRHI_VULKAN_IDLE_FRAMES 8
+
+// What a transient was made from, by which a later frame knows it: a
+// buffer's size, 0 for a texture, a texture's def without its label, and
+// the place in the block, or none for a target a tile GPU keeps on chip.
+typedef struct mrhiVulkanShape
+{
+    uint64_t size;
+    uint64_t offset;
+    bool placed;
+    uint32_t usage;
+    mrhiTextureKind kind;
+    mrhiFormat format;
+    uint32_t width;
+    uint32_t height;
+    uint32_t depthOrLayers;
+    uint32_t mipLevels;
+    uint32_t sampleCount;
+    mrhiFormat viewFormats[MRHI_VIEW_FORMATS];
+} mrhiVulkanShape;
+
+// A transient: its image or its buffer, the memory of its own a target
+// kept on chip has, the memory types it takes, whether it has its memory
+// yet, and the slot's frames since one used it.
+typedef struct mrhiVulkanTransient
+{
+    VkImage image;
+    VkBuffer buffer;
+    VkDeviceMemory own;
+    mrhiVulkanShape shape;
+    uint32_t types;
+    uint32_t idle;
+    bool bound;
+} mrhiVulkanTransient;
+
+typedef struct mrhiVulkanTransients
+{
+    // The block, kept while large enough and of a type its frame takes.
+    VkDeviceMemory memory;
+    VkDeviceSize memoryBytes;
+    uint32_t memoryType;
+    // The frame's, by frame slot, with no object where it has none.
+    mrhiVulkanTransient* used;
+    uint32_t usedCount;
+    // Those kept, the last frame's last and in its order, from next on; a
+    // frame like it finds each where it looks first. Both tables have a
+    // place for each resource a frame may have.
+    mrhiVulkanTransient* kept;
+    uint32_t keptCount;
+    uint32_t next;
+    uint32_t limit;
+} mrhiVulkanTransients;
+
+// What transients are made with: the device, its memory, its depth and
+// stencil format and the families that share it.
+typedef struct mrhiVulkanMaker
+{
+    const mrhiVulkanDevice* api;
+    VkDevice device;
+    const VkPhysicalDeviceMemoryProperties* memory;
+    VkFormat depthStencil;
+    const mrhiVulkanSharing* sharing;
+} mrhiVulkanMaker;
+
+// Gives each of a frame's transients that a pass uses its object: a kept
+// one made the same at the same place, or a new one bound where the core
+// put it. On a failure those taken are still in the set, to be dropped.
+MRHI_NODISCARD VkResult mrhiVulkanTakeTransients(mrhiVulkanTransients* set,
+                                                 const mrhiVulkanMaker* maker,
+                                                 const mrhiDriverFrame* frame);
+
+// Keeps a finished frame's transients for the slot's next frame, and
+// destroys those that went unused too long.
+void mrhiVulkanKeepTransients(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker);
+
+// Destroys the transients of a frame that failed.
+void mrhiVulkanDropTransients(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker);
+
+// Destroys every transient and frees the block.
+void mrhiVulkanCloseTransients(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker);
+
+#endif // MAUL_RHI_SRC_VULKAN_TRANSIENT_H

@@ -22,7 +22,8 @@ vulkan_device: allocator command driver invariant tlsf vulkan_adapter vulkan_api
 vulkan_layout: allocator tlsf vulkan_frame vulkan_heap vulkan_memory vulkan_object vulkan_pipeline vulkan_swapchain vulkan_timing
 vulkan_timing: allocator driver invariant vulkan_adapter vulkan_api vulkan_swapchain
 vulkan_shared: allocator driver invariant vulkan_adapter vulkan_api vulkan_label vulkan_object vulkan_resource
-vulkan_frame: invariant vulkan_api vulkan_heap vulkan_memory vulkan_object vulkan_pipeline vulkan_resource vulkan_swapchain
+vulkan_frame: invariant vulkan_api vulkan_heap vulkan_memory vulkan_object vulkan_pipeline vulkan_resource vulkan_swapchain vulkan_transient
+vulkan_transient: driver invariant vulkan_memory vulkan_resource
 vulkan_heap: driver invariant vulkan_api vulkan_object vulkan_pipeline
 vulkan_swapchain: capabilities_core driver invariant vulkan_adapter vulkan_api vulkan_resource vulkan_surface
 vulkan_record: capabilities_core command invariant vulkan_adapter vulkan_frame vulkan_heap vulkan_label vulkan_lanes vulkan_pass vulkan_query

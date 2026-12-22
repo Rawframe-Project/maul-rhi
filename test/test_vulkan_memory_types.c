@@ -552,8 +552,9 @@ static void Finish(mrhiDevice* device)
 // A frame clearing four samples it discards and resolving them into a
 // texture that is read back: the samples take lazily allocated memory of
 // their own, the resolved texture its place in the frame's memory, and
-// the clear color comes back.
-static void CheckOnChip(mrhiDevice* device)
+// the clear color comes back. A slot's later frame finds the samples, and
+// their memory, kept.
+static void CheckOnChip(mrhiDevice* device, bool kept)
 {
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
@@ -596,7 +597,8 @@ static void CheckOnChip(mrhiDevice* device)
     CHECK(samplesPlan.memoryBytes == 0, "the discarded samples placed nowhere");
     CHECK(resolvedPlan.memoryBytes > 0, "the texture read back placed in the frame's memory");
     Finish(device);
-    CHECK(s_lazyAllocations == allocations + 1 && s_lazyBinds == binds + 1,
+    uint32_t fresh = kept ? 0 : 1;
+    CHECK(s_lazyAllocations == allocations + fresh && s_lazyBinds == binds + fresh,
           "the samples given lazily allocated memory of their own, bound at its start");
     CHECK(s_badLazyBinds == 0, "nothing else bound to lazily allocated memory");
     uint8_t image[256];
@@ -722,7 +724,10 @@ int main(void)
     CHECK(device != nullptr && s_lazyType != UINT32_MAX, "a device, with the two types added");
     if (device != nullptr)
     {
-        CheckOnChip(device);
+        // Each of the two frame slots' first, and one more.
+        CheckOnChip(device, false);
+        CheckOnChip(device, false);
+        CheckOnChip(device, true);
         mrhiDestroyDevice(device);
     }
     CHECK(s_lazyAllocations > 0 && s_lazyFrees == s_lazyAllocations,

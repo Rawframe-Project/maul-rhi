@@ -15,6 +15,7 @@
 #include "vulkan_pipeline.h"
 #include "vulkan_resource.h"
 #include "vulkan_swapchain.h"
+#include "vulkan_transient.h"
 
 #include "maul-rhi/device.h"
 
@@ -120,16 +121,7 @@ typedef struct mrhiVulkanSlot
     uint64_t tag;
     // The frame's serial, the timeline value its end signals.
     uint64_t serial;
-    // The transients' block and its size.
-    VkDeviceMemory memory;
-    VkDeviceSize memoryBytes;
-    uint32_t memoryType;
-    // The frame's transients by frame slot, and memory of their own for
-    // a target a tile GPU keeps on chip.
-    VkImage* images;
-    VkBuffer* buffers;
-    VkDeviceMemory* own;
-    uint32_t transients;
+    mrhiVulkanTransients transients;
     VkDeviceMemory stagingMemory;
     VkBuffer staging;
     uint8_t* stagingBytes;

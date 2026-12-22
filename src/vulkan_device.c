@@ -706,11 +706,12 @@ static void PlaceFrames(VulkanDevice* device, const mrhiVulkanLayout* at, const 
     MRHI_ASSERT(frames->poolCount == at->poolCount);
     for (uint32_t i = 0; i < frames->slotCount; ++i)
     {
-        size_t first = (size_t)i * limits->frameResources;
+        mrhiVulkanTransient* transients =
+            (mrhiVulkanTransient*)(block + at->transients) + (size_t)i * 2 * limits->frameResources;
         frames->slots[i] = (mrhiVulkanSlot){
-            .images = (VkImage*)(block + at->images) + first,
-            .buffers = (VkBuffer*)(block + at->buffers2) + first,
-            .own = (VkDeviceMemory*)(block + at->own) + first,
+            .transients = {.used = transients,
+                           .kept = transients + limits->frameResources,
+                           .limit = limits->frameResources},
             .readbacks = (mrhiVulkanRange*)(block + at->readbacks) + (size_t)i * limits->readbacks,
             .views = (VkImageView*)(block + at->frameViews) + (size_t)i * at->viewLimit,
             .submits = (VkCommandBufferSubmitInfo*)(block + at->submits) +
