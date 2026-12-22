@@ -76,7 +76,7 @@ The library version in `base.h` is not generated: release-please moves it, and `
 
 ## Family files
 
-The files listed under "Editing shared family files" in [AGENTS.md](../../AGENTS.md#ways-to-hurt-yourself) are synced from the organization's `.github` repository. Take a new family revision with
+Every file that also exists under `maul/files/` in the organization's `.github` repository, and the renamed ones its `maul/libraries.txt` names for this library, is synced from there. Take a new family revision with
 
 ```sh
 python3 ../../.github/maul/family_sync.py --write maul-rhi
