@@ -22,6 +22,7 @@
 
 static void Destroy(const mrhiVulkanMaker* maker, mrhiVulkanTransient* transient)
 {
+    mrhiVulkanDropViews(maker->views, transient->image, true);
     maker->api->vkDestroyImage(maker->device, transient->image, nullptr);
     maker->api->vkDestroyBuffer(maker->device, transient->buffer, nullptr);
     maker->api->vkFreeMemory(maker->device, transient->own, nullptr);

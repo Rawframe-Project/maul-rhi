@@ -48,6 +48,8 @@ static PFN_vkGetDeviceProcAddr s_getDevice;
 static PFN_vkGetPhysicalDeviceMemoryProperties s_memoryProperties;
 static PFN_vkCreateImage s_createImage;
 static PFN_vkDestroyImage s_destroyImage;
+static PFN_vkCreateImageView s_createView;
+static PFN_vkDestroyImageView s_destroyView;
 static PFN_vkGetDeviceImageMemoryRequirements s_deviceImageNeeds;
 static PFN_vkGetImageMemoryRequirements2 s_imageNeeds;
 static PFN_vkAllocateMemory s_allocate;
@@ -64,6 +66,12 @@ static bool s_onlyAdded;
 // The images made and destroyed, the allocations made and freed, and
 // whether the next image's binding fails.
 static uint32_t s_made;
+static uint32_t s_viewsMade;
+static uint32_t s_viewsDestroyed;
+// An image, how many views of it were made, and those alive.
+static VkImage s_watched;
+static VkImageView s_watchedViews[4];
+static uint32_t s_watchedMade;
 static uint32_t s_destroyed;
 static uint32_t s_allocated;
 static uint32_t s_freed;
@@ -113,6 +121,30 @@ static VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage image,
 {
     s_destroyed += image != VK_NULL_HANDLE ? 1 : 0;
     s_destroyImage(device, image, callbacks);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL CreateView(VkDevice device, const VkImageViewCreateInfo* info,
+                                                 const VkAllocationCallbacks* callbacks,
+                                                 VkImageView* view)
+{
+    VkResult result = s_createView(device, info, callbacks, view);
+    s_viewsMade += result == VK_SUCCESS ? 1 : 0;
+    if (result == VK_SUCCESS && info->image == s_watched)
+    {
+        s_watchedViews[s_watchedMade++ % 4] = *view;
+    }
+    return result;
+}
+
+static VKAPI_ATTR void VKAPI_CALL DestroyView(VkDevice device, VkImageView view,
+                                              const VkAllocationCallbacks* callbacks)
+{
+    s_viewsDestroyed += view != VK_NULL_HANDLE ? 1 : 0;
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        s_watchedViews[i] = s_watchedViews[i] == view ? VK_NULL_HANDLE : s_watchedViews[i];
+    }
+    s_destroyView(device, view, callbacks);
 }
 
 // The types an image takes: the added one beside or instead of the
@@ -228,6 +260,9 @@ static PFN_vkVoidFunction Wrap(const char* name, PFN_vkVoidFunction own)
          (PFN_vkVoidFunction)MemoryProperties},
         {"vkCreateImage", (PFN_vkVoidFunction*)&s_createImage, (PFN_vkVoidFunction)CreateImage},
         {"vkDestroyImage", (PFN_vkVoidFunction*)&s_destroyImage, (PFN_vkVoidFunction)DestroyImage},
+        {"vkCreateImageView", (PFN_vkVoidFunction*)&s_createView, (PFN_vkVoidFunction)CreateView},
+        {"vkDestroyImageView", (PFN_vkVoidFunction*)&s_destroyView,
+         (PFN_vkVoidFunction)DestroyView},
         {"vkGetDeviceImageMemoryRequirements", (PFN_vkVoidFunction*)&s_deviceImageNeeds,
          (PFN_vkVoidFunction)DeviceImageNeeds},
         {"vkGetImageMemoryRequirements2", (PFN_vkVoidFunction*)&s_imageNeeds,
@@ -484,8 +519,10 @@ static void CheckKept(mrhiDevice* device)
     const Shape scaled = {.targets = 3, .size = 96, .mips = 1};
     CHECK(RunSome(device, &shared, SLOTS) == 3 * SLOTS, "each slot's first frame makes its own");
     uint32_t allocated = s_allocated;
-    CHECK(RunSome(device, &shared, 3 * SLOTS) == 0 && s_allocated == allocated,
-          "a frame like the last makes and allocates nothing");
+    uint32_t views = s_viewsMade;
+    CHECK(RunSome(device, &shared, 3 * SLOTS) == 0 && s_allocated == allocated &&
+              s_viewsMade == views && s_viewsDestroyed == 0,
+          "a frame like the last makes no image and no view, and allocates nothing");
     uint32_t destroyed = s_destroyed;
     CHECK(RunSome(device, &large, SLOTS) == 3 * SLOTS && s_destroyed == destroyed + 3 * SLOTS &&
               s_allocated == allocated + SLOTS,
@@ -563,6 +600,62 @@ static void CheckMips(mrhiDevice* device)
         CHECK(s_aliased == 3, "each mip's first use waits for what had the memory");
         Finish(device, token);
     }
+}
+
+// Clears a texture in a frame of its own; with ending, the texture is
+// destroyed while that frame is open.
+static void ClearTexture(mrhiDevice* device, mrhiTextureId texture, bool ending)
+{
+    mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+    mrhiResourceId resource = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success &&
+              mrhiImportTexture(device, texture, &resource) == mrhi_success,
+          "a frame of a texture");
+    mrhiPassId pass = ClearedMip(device, resource, 0);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    CHECK(!ending || mrhiDestroyTexture(device, texture) == mrhi_success, "ended in the frame");
+    mrhiRequestId token = {0};
+    CHECK(mrhiPass_Begin(device, pass) == mrhi_success &&
+              mrhiPass_End(device, pass) == mrhi_success &&
+              mrhiDevice_SubmitFrame(device, &token) == mrhi_success,
+          "cleared");
+    Finish(device, token);
+}
+
+// An image the program lent, whose texture is destroyed while the frame
+// that uses it is open. The program may destroy the image once that frame
+// has finished, and its handle may name another in the next: no view of it
+// is left by then.
+static void CheckLent(mrhiDevice* device)
+{
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = 16;
+    def.height = 16;
+    def.usage = mrhi_textureRenderTarget;
+    mrhiTextureId owner = {0};
+    CHECK(mrhiCreateTexture(device, &def, &owner) == mrhi_success, "a texture to lend from");
+    mrhiVulkanTextureInfo native;
+    CHECK(mrhiTexture_GetVulkanTexture(device, owner, &native) == mrhi_success, "its image");
+    s_watched = (VkImage)native.image;
+    // The frame leaves it a color target, as a lent image rests.
+    ClearTexture(device, owner, false);
+    mrhiTextureVulkanAdopt adopt = {
+        .chain = {.type = mrhi_structTextureVulkanAdopt},
+        .image = native.image,
+    };
+    def.next = &adopt.chain;
+    mrhiTextureId lent = {0};
+    CHECK(mrhiCreateTexture(device, &def, &lent) == mrhi_success, "its image lent");
+    ClearTexture(device, lent, false);
+    CHECK(s_watchedMade == 1 && s_watchedViews[0] != VK_NULL_HANDLE,
+          "one view of it kept for both");
+    ClearTexture(device, lent, true);
+    CHECK(s_watchedMade == 2 && s_watchedViews[0] == VK_NULL_HANDLE &&
+              s_watchedViews[1] == VK_NULL_HANDLE,
+          "none left after its last frame");
+    s_watched = VK_NULL_HANDLE;
+    CHECK(mrhiDestroyTexture(device, owner) == mrhi_success, "the owner ended");
 }
 
 // A frame with one kept target and one that takes only another memory
@@ -645,12 +738,14 @@ int main(void)
         CheckKept(device);
         CheckPlanned(device);
         CheckMips(device);
+        CheckLent(device);
         CheckOtherType(device);
         CheckFailed(device);
         mrhiDestroyDevice(device);
     }
     CHECK(s_loose == 0, "every transition after the frame's wait for its slot");
     CHECK(s_made > 0 && s_destroyed == s_made, "every image destroyed");
+    CHECK(s_viewsMade > 0 && s_viewsDestroyed == s_viewsMade, "every view destroyed");
     CHECK(s_allocated > 0 && s_freed == s_allocated, "every allocation freed");
     mrhiDestroyInstance(instance);
     PFN_vkDestroyInstance destroy =

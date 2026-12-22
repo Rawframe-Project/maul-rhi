@@ -42,6 +42,10 @@ static void Free(const mrhiVulkanSwapchains* swapchains, mrhiVulkanSwapchain* sl
     {
         api->vkDestroySemaphore(swapchains->device, slot->acquired[i], nullptr);
     }
+    for (uint32_t i = 0; i < slot->imageCount; ++i)
+    {
+        mrhiVulkanDropViews(swapchains->views, slot->images[i], true);
+    }
     api->vkDestroySwapchainKHR(swapchains->device, slot->swapchain, nullptr);
     *slot = (mrhiVulkanSwapchain){.generation = slot->generation + 1};
 }

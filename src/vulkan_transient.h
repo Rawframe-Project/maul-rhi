@@ -11,6 +11,7 @@
 
 #include "driver.h"
 #include "vulkan_resource.h"
+#include "vulkan_view.h"
 
 // The slot's frames in a row that leave a kept transient unused before
 // it is destroyed.
@@ -70,7 +71,7 @@ typedef struct mrhiVulkanTransients
 } mrhiVulkanTransients;
 
 // What transients are made with: the device, its memory, its depth and
-// stencil format and the families that share it.
+// stencil format, the families that share it and its kept views.
 typedef struct mrhiVulkanMaker
 {
     const mrhiVulkanDevice* api;
@@ -78,6 +79,7 @@ typedef struct mrhiVulkanMaker
     const VkPhysicalDeviceMemoryProperties* memory;
     VkFormat depthStencil;
     const mrhiVulkanSharing* sharing;
+    mrhiVulkanViews* views;
 } mrhiVulkanMaker;
 
 // Gives each of a frame's transients that a pass uses its object: a kept
