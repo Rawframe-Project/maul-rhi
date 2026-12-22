@@ -27,7 +27,7 @@ CI is the full check: before a push, run the tests the change reaches, not a who
 ## What to know before a change
 
 - **The contract.** `contract/mrhi.json` is the source of the public API, its headers and most of `src/generated/`. Edit it and regenerate ([contract.md](docs/internals/contract.md)).
-- **The driver interface.** A change to what the SPI headers declare, or to what a driver must do or may assume even without a header edit, raises `MRHI_SPI_VERSION` and renames `conformance/mustpass/spi-<N>.txt`. Any change a driver sees needs `tools/check_spi_version.py --write`; two pull requests that both do conflict on the digest line, so merge main and write it again.
+- **The driver interface.** A change to the types, macros or inline functions the installed SPI headers declare, or to what a driver must do or may assume even without a header edit, raises `MRHI_SPI_VERSION` and renames `conformance/mustpass/spi-<N>.txt`. Any change a driver sees needs `tools/check_spi_version.py --write`; two pull requests that both do conflict on the digest line, so merge main and write it again.
 - **Drivers never call the core.** They answer when the core polls, and read a frame only through the view in `src/driver.h`.
 - **The shader container's version** rises with any change to its bytes, in `src/container_table.c`, `tools/mrhi_container.py` and [shader-container-format.md](docs/user/shader-container-format.md) together.
 - **Shader bytes are committed** because CI has no glslang, SPIRV-Cross or DXC. Regenerate them only with the pinned tools ([development.md](docs/operations/development.md#generated-files)). `khronos/` and `directx/` are replaced whole, never patched.
