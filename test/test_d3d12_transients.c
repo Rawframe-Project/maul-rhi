@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// The D3D12 driver's transients, seen from D3D12's side: the suite wraps
-// the device's CreatePlacedResource, the queues' ExecuteCommandLists and
-// the direct lists' ResourceBarrier, patching the runtime's tables in
-// this process, and puts them back at the end. A frame like one before it places nothing new,
-// whether its transients share memory or not, while one of another size does; a frame that comes
-// back after a few others finds its transients, and one that stayed away too long does not; a frame
-// that needs a larger heap makes its own; and a texture that ends in two states is made anew. A
-// kept texture whose memory another used since has an aliasing barrier before it, and one alone in
-// its memory has none. Each frame's contents are read back, whatever its memory held before. A
-// transfer pass that writes a texture stays on the compute queue in every
-// frame, though the frame before left the texture to the pixel shader.
-// Under the debug layer, whose errors fail the suite. Skipped where there
-// is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
+// The D3D12 driver's transients, seen from D3D12's side: the suite
+// wraps the device's CreatePlacedResource, the queues'
+// ExecuteCommandLists and the direct lists' ResourceBarrier, patching
+// the runtime's tables in this process, and puts them back at the end.
+// A frame like one before it places nothing new, whether its transients
+// share memory or not, while one of another size does; a frame that
+// comes back after a few others finds its transients, and one that
+// stayed away too long does not; a frame that needs a larger heap makes
+// its own; and a texture that ends in two states is made anew. A kept
+// texture whose memory another used since has an aliasing barrier
+// before it, and one alone in its memory has none. So has a buffer,
+// whose first pass then leaves the copy queue for that frame. Each
+// frame's contents are read back, whatever its memory held before. A
+// transfer pass that writes a texture stays on the compute queue in
+// every frame, though the frame before left the texture to the pixel
+// shader. Under the debug layer, whose errors fail the suite. Skipped
+// where there is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is
+// set.
 
 // getenv is standard C; MSVC's runtime deprecates it for its own.
 #define _CRT_SECURE_NO_WARNINGS
@@ -344,6 +349,72 @@ static void CheckActivated(mrhiDevice* device)
           "both again, each after an aliasing barrier");
 }
 
+// Runs a frame whose transfer pass writes a buffer that a graphics pass
+// reads back, and gives the resources D3D12 placed for it.
+static uint32_t RunBuffer(mrhiDevice* device)
+{
+    static uint32_t word;
+    ++word;
+    s_placed = 0;
+    s_aliased = 0;
+    s_computeRuns = 0;
+    mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = 256;
+    mrhiResourceId buffer = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success &&
+              mrhiDeclareBuffer(device, &def, &buffer) == mrhi_success,
+          "a frame of a buffer");
+    const mrhiAccess write = Whole(buffer, mrhi_accessCopyDestination);
+    mrhiPassId upload = AddedPass(device, mrhi_passTransfer, &write, 1);
+    const mrhiAccess read = Whole(buffer, mrhi_accessCopySource);
+    mrhiPassId back = AddedPass(device, mrhi_passGraphics, &read, 1);
+    mrhiRequestId request = {0};
+    mrhiRequestId token = {0};
+    CHECK(
+        mrhiDevice_CompileFrame(device) == mrhi_success &&
+            mrhiPass_Begin(device, upload) == mrhi_success &&
+            mrhiPass_WriteBuffer(device, upload, buffer, 0, &word, sizeof(word)) == mrhi_success &&
+            mrhiPass_End(device, upload) == mrhi_success &&
+            mrhiPass_Begin(device, back) == mrhi_success &&
+            mrhiPass_ReadBuffer(device, back, buffer, 0, sizeof(word), &request) == mrhi_success &&
+            mrhiPass_End(device, back) == mrhi_success &&
+            mrhiDevice_SubmitFrame(device, &token) == mrhi_success,
+        "written and read");
+    Finish(device, token);
+    uint32_t got = 0;
+    size_t taken = 0;
+    CHECK(mrhiRequest_TakeReadback(device, request, &got, sizeof(got), &taken) == mrhi_success &&
+              taken == sizeof(got) && got == word,
+          "this frame's word");
+    return s_placed;
+}
+
+// A buffer where the slot's frame before had a texture has an aliasing
+// barrier before its first use, which no copy list takes; in a frame like
+// the last it has none and is written on the copy queue.
+static void CheckBuffer(mrhiDevice* device)
+{
+    const Shape one = {.targets = 1, .size = 64, .mips = 1};
+    CHECK(RunSome(device, &one, LONG) <= SLOTS, "one target, alone");
+    for (uint32_t i = 0; i < SLOTS; ++i)
+    {
+        CHECK(RunBuffer(device) == 1 && s_aliased == 1 && s_computeRuns == 1,
+              "a new buffer in a texture's memory, after an aliasing barrier");
+    }
+    for (uint32_t i = 0; i < SLOTS; ++i)
+    {
+        CHECK(RunBuffer(device) == 0 && s_aliased == 0 && s_computeRuns == 0,
+              "the same again, on the copy queue without one");
+    }
+    CHECK(RunSome(device, &one, SLOTS) == 0 && s_aliased == 1, "the target again, after one");
+    for (uint32_t i = 0; i < SLOTS; ++i)
+    {
+        CHECK(RunBuffer(device) == 0 && s_aliased == 1 && s_computeRuns == 1,
+              "the kept buffer again, after one");
+    }
+}
+
 // Each frame a transfer pass writes a texture and a graphics pass samples
 // it, so the frame leaves it in a state no compute list takes. In parts,
 // a graphics pass writes the first mip before, and the transfer pass the
@@ -438,6 +509,7 @@ int main(void)
         Hook(device);
         CheckKept(device);
         CheckActivated(device);
+        CheckBuffer(device);
         CheckAsyncStart(device, false);
         CheckAsyncStart(device, true);
         Unhook();
