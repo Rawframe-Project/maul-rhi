@@ -5,6 +5,18 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.39.3](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.2...v0.39.3) (2026-12-22)
+
+
+### Fixed
+
+* **shader:** rename what clashes with HLSL's and Metal's own names ([#668](https://github.com/Rawframe-Project/maul-rhi/issues/668)) ([790c672](https://github.com/Rawframe-Project/maul-rhi/commit/790c67291722f06c786bdf54a150f5f34c0109c9)), closes [#666](https://github.com/Rawframe-Project/maul-rhi/issues/666) [#667](https://github.com/Rawframe-Project/maul-rhi/issues/667)
+
+
+### Changed
+
+* **d3d12:** keep a frame's transients for the frames after it ([#671](https://github.com/Rawframe-Project/maul-rhi/issues/671)) ([3310938](https://github.com/Rawframe-Project/maul-rhi/commit/3310938072b98197c4c58eaa621757c80770e9f8)), closes [#670](https://github.com/Rawframe-Project/maul-rhi/issues/670)
+
 ## [0.39.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.1...v0.39.2) (2026-12-22)
 
 ### Added
