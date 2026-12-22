@@ -5,6 +5,34 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.39.4](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.3...v0.39.4) (2026-12-22)
+
+### Changed
+
+- On Direct3D 12, a kept transient texture has an aliasing barrier only
+  where its memory may have held another resource since its last use.
+  0.39.3 gave every texture of a frame one while any two transients
+  shared memory, and for up to 24 frames after a frame declared other
+  transients. On an RTX 5080, a frame of 158 passes with 15 transient
+  textures and 19 buffers went from 0.10 ms to 0.09 ms on the GPU. A
+  frame whose transients are placed otherwise than three frames before
+  looks for those that share memory, which takes 1.4 µs of CPU time with
+  34 transients and 0.3 ms with 600. A device takes 48 KB more CPU
+  memory at the default budgets, and more with a larger
+  `frameResources`.
+  ([#672](https://github.com/Rawframe-Project/maul-rhi/pull/672),
+  [#674](https://github.com/Rawframe-Project/maul-rhi/pull/674) and
+  [#675](https://github.com/Rawframe-Project/maul-rhi/pull/675))
+
+### Fixed
+
+- On Direct3D 12, a transient buffer placed in memory that another
+  resource used in an earlier frame has the aliasing barrier Direct3D
+  asks for. Before, only textures had one. A copy queue cannot record
+  it, so a transfer pass that first writes such a buffer runs on the
+  compute queue in that frame.
+  ([#672](https://github.com/Rawframe-Project/maul-rhi/pull/672))
+
 ## [0.39.3](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.2...v0.39.3) (2026-12-22)
 
 ### Added
