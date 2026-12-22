@@ -1006,6 +1006,85 @@ static void TestIntegerResolve(void)
     Close(s_device);
 }
 
+// The buffers the wide passes declare.
+#define WIDE 600
+
+// A pass of many uses: a conflict is found however far apart its two uses
+// are, a refused pass leaves nothing the next one meets, and recording
+// finds every use declared and no other.
+static void TestWidePasses(void)
+{
+    s_device = OpenWith(mrhiDefaultDeviceDef(), true);
+    static mrhiResourceId buffers[WIDE];
+    static mrhiAccess accesses[WIDE + 2];
+    Begin();
+    for (uint32_t i = 0; i < WIDE; ++i)
+    {
+        buffers[i] = DeclareBuffer();
+        accesses[i] = Access(buffers[i], mrhi_accessCopyDestination);
+    }
+    mrhiResourceId undeclared = DeclareBuffer();
+    mrhiResourceId layered = DeclareSized(mrhi_texture2dArray, 16, 16, 4, 1);
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.neverCull = true;
+    def.accesses = accesses;
+    def.accessCount = WIDE + 1;
+    accesses[WIDE] = Access(buffers[0], mrhi_accessCopyDestination);
+    CHECK(Add(def) == mrhi_errorInvalid, "the first buffer written again by the last use");
+    CHECK(Add(def) == mrhi_errorInvalid, "and refused the same a second time");
+    def.accessCount = WIDE;
+    CHECK(Add(def) == mrhi_success, "each written once, after the refusals");
+
+    for (uint32_t i = 0; i < WIDE; ++i)
+    {
+        accesses[i].kind = mrhi_accessVertex;
+    }
+    accesses[WIDE] = Access(buffers[0], mrhi_accessUniform);
+    accesses[WIDE + 1] = Access(buffers[0], mrhi_accessStorageWrite);
+    def.accessCount = WIDE + 2;
+    CHECK(Add(def) == mrhi_errorInvalid, "written after two reads in different states");
+    def.accessCount = WIDE + 1;
+    mrhiPassId reads = {0};
+    CHECK(mrhiAddPass(s_device, &def, &reads) == mrhi_success, "a buffer read in two states");
+
+    // Layers written apart, then one of them read: only the parts that
+    // meet conflict, whichever of the uses it is.
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        accesses[i] = Access(layered, mrhi_accessStorageWrite);
+        accesses[i].range =
+            (mrhiTextureRange){.baseMip = 0, .mipCount = 1, .baseLayer = i, .layerCount = 1};
+    }
+    def.accessCount = 4;
+    CHECK(Add(def) == mrhi_success, "four layers written, each once");
+    accesses[4] = accesses[0];
+    accesses[4].kind = mrhi_accessSampled;
+    def.accessCount = 5;
+    CHECK(Add(def) == mrhi_errorInvalid, "the first layer read as well");
+
+    CHECK(mrhiDevice_CompileFrame(s_device) == mrhi_success, "compiled");
+    CHECK(mrhiPass_Begin(s_device, reads) == mrhi_success, "recording");
+    uint32_t found = 0;
+    for (uint32_t i = 0; i < WIDE; ++i)
+    {
+        found += mrhiPass_ClearBuffer(s_device, reads, buffers[i], 0, 16) == mrhi_errorInvalid;
+    }
+    CHECK(found == WIDE, "none declared as a copy destination");
+    CHECK(mrhiPass_End(s_device, reads) == mrhi_success, "ended");
+    mrhiPassId writes = {2, reads.generation};
+    CHECK(mrhiPass_Begin(s_device, writes) == mrhi_success, "recording the first pass");
+    found = 0;
+    for (uint32_t i = 0; i < WIDE; ++i)
+    {
+        found += mrhiPass_ClearBuffer(s_device, writes, buffers[i], 0, 16) == mrhi_success;
+    }
+    CHECK(found == WIDE, "every buffer found declared");
+    CHECK(mrhiPass_ClearBuffer(s_device, writes, undeclared, 0, 16) == mrhi_errorInvalid,
+          "one that is not");
+    Drop();
+    Close(s_device);
+}
+
 int main(void)
 {
     ResetAdapter();
@@ -1030,5 +1109,6 @@ int main(void)
     CHECK(mrhiDevice_GetMisuse(s_device) > 30, "the refusals were counted");
     Close(s_device);
     TestIntegerResolve();
+    TestWidePasses();
     return s_failures == 0 ? 0 : 1;
 }
