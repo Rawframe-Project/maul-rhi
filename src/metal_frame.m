@@ -5,12 +5,12 @@
 // command buffers on the device's lanes (metal_lanes.h): its uploads are copied into the
 // slot's shared staging buffer, and its readbacks land in the slot's
 // shared mirror of the readback ring, copied into the ring once the
-// frame has finished. Declared resources are made for the frame in
-// private memory, each its own object, and released as soon as the
-// command buffers are committed, since they hold them until they finish.
+// frame has finished. Declared resources are in private memory, each its
+// own object, in a set that is kept for later frames (metal_transient.h).
 // The query sets a frame resolves are cleared to 0 before its passes, so
 // a query it never writes resolves to 0. The last command buffer's
-// completion hands the frame's shared textures over and signals a
+// completion hands the frame's shared textures over, lets the system take
+// its transients' memory back if it runs short, and signals a
 // semaphore, which waits take with their deadline; polls read the
 // command buffers' status, and report a frame only once that completion
 // has settled it, so that the core sees a hand-over by then.
@@ -399,14 +399,15 @@ mrhiResult mrhiMetalSubmitFrame(mrhiMetalFrames* frames, const mrhiDriverFrame* 
 {
     mrhiMetalSlot* slot = &frames->slots[frames->submitted % MRHI_METAL_FRAMES];
     MRHI_ASSERT(frames->submitted - frames->reported < MRHI_METAL_FRAMES && slot->tag == 0);
-    slot->transients = mrhiMetalTakeSet(frames->sets, MRHI_METAL_FRAMES, frames->submitted + 1);
+    slot->commits.transients =
+        mrhiMetalTakeSet(frames->sets, MRHI_METAL_FRAMES, frames->submitted + 1);
     bool made = false;
     @autoreleasepool
     {
         made = Reserve(frames->device, &slot->staging, frame->stagingBytes) &&
                Reserve(frames->device, &slot->readback, frame->readbackBytes) &&
                Reserve(frames->device, &slot->clamped, mrhiMetalClampedBytes(frame)) &&
-               TakeObjects(frames, slot->transients, frame);
+               TakeObjects(frames, slot->commits.transients, frame);
         if (made)
         {
             if (frame->stagingBytes > 0)
@@ -419,7 +420,7 @@ mrhiResult mrhiMetalSubmitFrame(mrhiMetalFrames* frames, const mrhiDriverFrame* 
     }
     if (!made)
     {
-        mrhiMetalDropSet(slot->transients);
+        mrhiMetalDropSet(slot->commits.transients);
         return mrhi_errorCapacity;
     }
     slot->tag = tag;
@@ -469,7 +470,7 @@ size_t mrhiMetalPollFrames(mrhiMetalFrames* frames, mrhiDriverEvent* events, siz
         }
         events[moved++] = (mrhiDriverEvent){.tag = slot->tag, .outcome = mrhi_success};
         Finish(slot);
-        mrhiMetalGiveSet(slot->transients);
+        mrhiMetalGiveSet(slot->commits.transients);
         ++frames->reported;
         mrhiMetalTrimSets(frames->sets, MRHI_METAL_FRAMES, frames->reported);
     }

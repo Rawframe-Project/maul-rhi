@@ -8,9 +8,10 @@
 // transients are kept, whole sets of them, and a frame takes a set no
 // running frame uses, the one used last first.
 //
-// Between frames a set's memory is purgeable: the system may take it back
-// when it runs short, as when the program is in the background, and gives
-// it anew at the next use. No frame needs what it held.
+// From a frame's last completion on, its set's memory is purgeable: the
+// system may take it back when it runs short, as when the program is in
+// the background, and gives it anew at the next use. No frame needs what
+// it held.
 //
 // Nothing else is noted between two uses: the frame that had a set has
 // finished, and Metal tracks each resource's uses within a queue, as the
@@ -31,6 +32,12 @@ static void SetPurgeable(id object, bool purgeable)
         (void)[resource
             setPurgeableState:purgeable ? MTLPurgeableStateVolatile : MTLPurgeableStateNonVolatile];
     }
+}
+
+static uint64_t BytesOf(id object)
+{
+    id<MTLResource> resource = object;
+    return resource.storageMode != MTLStorageModeMemoryless ? resource.allocatedSize : 0;
 }
 
 static void Release(mrhiMetalTransient* transients, uint32_t* count)
@@ -79,8 +86,9 @@ static id Make(id<MTLDevice> device, const mrhiDriverResource* resource)
 }
 
 // Takes a kept transient of a shape, looking from where the last one was
-// found on: nil when there is none.
-static id TakeKept(mrhiMetalTransients* set, const mrhiTransientShape* shape)
+// found on: whether there was one.
+static bool TakeKept(mrhiMetalTransients* set, const mrhiTransientShape* shape,
+                     mrhiMetalTransient* transientOut)
 {
     for (uint32_t step = 0; step < set->keptCount; ++step)
     {
@@ -89,14 +97,15 @@ static id TakeKept(mrhiMetalTransients* set, const mrhiTransientShape* shape)
         mrhiMetalTransient* kept = &set->kept[at];
         if (kept->object != nil && mrhiIsSameShape(&kept->shape, shape))
         {
-            id object = kept->object;
+            *transientOut = *kept;
+            transientOut->idle = 0;
             kept->object = nil;
-            SetPurgeable(object, false);
+            SetPurgeable(transientOut->object, false);
             set->next = at + 1 < set->keptCount ? at + 1 : 0;
-            return object;
+            return true;
         }
     }
-    return nil;
+    return false;
 }
 
 id mrhiMetalTakeTransient(mrhiMetalTransients* set, id<MTLDevice> device,
@@ -104,43 +113,82 @@ id mrhiMetalTakeTransient(mrhiMetalTransients* set, id<MTLDevice> device,
 {
     MRHI_ASSERT(set->taken && set->usedCount < set->limit);
     const mrhiTransientShape shape = mrhiShapeOfTransient(resource);
-    id object = TakeKept(set, &shape);
-    object = object != nil ? object : Make(device, resource);
-    if (object != nil)
+    mrhiMetalTransient transient = {0};
+    if (!TakeKept(set, &shape, &transient))
     {
-        set->used[set->usedCount++] = (mrhiMetalTransient){.object = object, .shape = shape};
+        transient.object = Make(device, resource);
+        if (transient.object == nil)
+        {
+            return nil;
+        }
+        transient.shape = shape;
+        transient.bytes = BytesOf(transient.object);
     }
-    return object;
+    set->used[set->usedCount++] = transient;
+    return transient.object;
+}
+
+void mrhiMetalRestSet(const mrhiMetalTransients* set)
+{
+    for (uint32_t i = 0; i < set->usedCount; ++i)
+    {
+        SetPurgeable(set->used[i].object, true);
+    }
+}
+
+// Notes what the set's frame used, and gives the most one of its last
+// frames did: a small frame between two large ones, as one that only
+// uploads, lets nothing of theirs go.
+static uint64_t MostBytes(mrhiMetalTransients* set)
+{
+    uint64_t bytes = 0;
+    for (uint32_t i = 0; i < set->usedCount; ++i)
+    {
+        bytes += set->used[i].bytes;
+    }
+    if (bytes >= set->mostBytes || ++set->mostIdle >= MRHI_METAL_IDLE_FRAMES)
+    {
+        set->mostBytes = bytes;
+        set->mostIdle = 0;
+    }
+    return set->mostBytes;
 }
 
 void mrhiMetalGiveSet(mrhiMetalTransients* set)
 {
-    // Those the frame left, as far as it leaves room for them, and then
-    // its own.
-    uint32_t count = 0;
-    for (uint32_t i = 0; i < set->keptCount; ++i)
+    // Those the frame left lie in the order they were last used.
+    uint64_t room = MostBytes(set);
+    uint32_t places = set->limit - set->usedCount;
+    for (uint32_t i = set->keptCount; i > 0; --i)
     {
-        mrhiMetalTransient* kept = &set->kept[i];
+        mrhiMetalTransient* kept = &set->kept[i - 1];
         if (kept->object == nil)
         {
             continue;
         }
-        if (++kept->idle >= MRHI_METAL_IDLE_FRAMES || count + set->usedCount >= set->limit)
+        if (++kept->idle >= MRHI_METAL_IDLE_FRAMES || places == 0 || kept->bytes > room)
         {
             [kept->object release];
             kept->object = nil;
             continue;
         }
-        set->kept[count++] = *kept;
+        --places;
+        room -= kept->bytes;
+    }
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < set->keptCount; ++i)
+    {
+        if (set->kept[i].object != nil)
+        {
+            set->kept[count++] = set->kept[i];
+        }
     }
     set->next = set->usedCount > 0 ? count : 0;
     for (uint32_t i = 0; i < set->usedCount; ++i)
     {
-        SetPurgeable(set->used[i].object, true);
         set->kept[count++] = set->used[i];
         set->used[i].object = nil;
     }
-    MRHI_ASSERT(count <= set->limit);
     set->keptCount = count;
     set->usedCount = 0;
     set->taken = false;

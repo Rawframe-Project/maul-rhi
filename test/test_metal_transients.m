@@ -8,7 +8,9 @@
 // of another size its own; a size that comes back is found again, one
 // unused for long is not, and neither are the sets that only overlapping
 // frames needed. Each frame's colors are read back, whatever its textures
-// held before. Skipped where there is no Metal adapter, unless
+// held before. The memory is purgeable from a frame's end on, whether or not
+// the program asks, and what is kept beside a frame's own is bounded by its
+// bytes. Skipped where there is no Metal adapter, unless
 // MAUL_RHI_REQUIRE_METAL is set.
 
 #include "test_harness.h"
@@ -23,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 // The frames that may run at once, the targets a frame declares beside a
 // buffer, and more frames than an unused transient is kept through.
@@ -38,6 +41,7 @@
 typedef id (*MakeTexture)(id, SEL, MTLTextureDescriptor*);
 typedef id (*MakeBuffer)(id, SEL, NSUInteger, MTLResourceOptions);
 
+static id<MTLDevice> s_metal;
 static MakeTexture s_makeTexture;
 static MakeBuffer s_makeBuffer;
 static uint32_t s_made;
@@ -231,6 +235,13 @@ static void CheckPurged(mrhiDevice* device)
     CHECK(InState(MTLPurgeableStateVolatile) == OWN, "purgeable between frames");
     Ran ran = Submitted(device, 64);
     CHECK(InState(MTLPurgeableStateNonVolatile) == OWN, "and not while one runs");
+    // Without a call of the library: a program in the background makes
+    // none.
+    for (uint32_t i = 0; i < 2000 && InState(MTLPurgeableStateVolatile) != OWN; ++i)
+    {
+        usleep(1000); // hygiene: Metal's completion, which the test may not wait for by a call
+    }
+    CHECK(InState(MTLPurgeableStateVolatile) == OWN, "purgeable once the frame has finished");
     Finish(device, &ran);
     for (uint32_t i = 0; i < OWN; ++i)
     {
@@ -256,6 +267,17 @@ static void CheckKept(mrhiDevice* device)
     CHECK(RunSome(device, 64, 1, 1) == 0 && RunSome(device, 96, 1, 1) == 0, "in turns, both kept");
     CHECK(RunSome(device, 96, LONG, 1) == 0 && RunSome(device, 64, 1, 1) == TARGETS,
           "targets unused for long are gone");
+    // As while a window is dragged: another size each frame.
+    CHECK(RunSome(device, 64, LONG, 1) == 0, "one size alone");
+    NSUInteger before = s_metal.currentAllocatedSize;
+    (void)RunSome(device, 512, 1, 1);
+    NSUInteger frame = s_metal.currentAllocatedSize - before;
+    for (uint32_t i = 1; i < 6; ++i)
+    {
+        CHECK(RunSome(device, 512 + i * 16, 1, 1) == TARGETS, "each size its own");
+    }
+    CHECK(s_metal.currentAllocatedSize - before < 3 * frame,
+          "but not all of them kept: as much again as one frame uses");
 }
 
 static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
@@ -274,6 +296,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
         return;
     }
     id<MTLDevice> metal = MTLCreateSystemDefaultDevice();
+    s_metal = metal;
     SEL texture = @selector(newTextureWithDescriptor:);
     SEL buffer = @selector(newBufferWithLength:options:);
     s_makeTexture = (MakeTexture)Wrap(metal, texture, (IMP)CountTexture);

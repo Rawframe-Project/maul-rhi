@@ -18,15 +18,14 @@
 // The frames a device lets run at once.
 #define MRHI_METAL_FRAMES 3
 
-// A running frame: its tag, the command buffers it committed and its
-// set of transients; its staging and readback buffers, kept for the frames that use the slot
-// after it; and the core's readback ring, with the range the frame
-// writes.
+// A running frame: its tag, and the command buffers it committed with its
+// set of transients; its staging and readback buffers, kept for the frames
+// that use the slot after it; and the core's readback ring, with the range
+// the frame writes.
 typedef struct mrhiMetalSlot
 {
     uint64_t tag;
     mrhiMetalCommits commits;
-    mrhiMetalTransients* transients;
     id<MTLBuffer> staging;
     id<MTLBuffer> readback;
     // The records counted multi-draws draw from, clamped.

@@ -21,6 +21,8 @@ typedef struct mrhiMetalTransient
 {
     id object;
     mrhiTransientShape shape;
+    // The memory it has of its own, 0 for a memoryless texture.
+    uint64_t bytes;
     // The set's frames since one used it.
     uint32_t idle;
 } mrhiMetalTransient;
@@ -38,6 +40,10 @@ typedef struct mrhiMetalTransients
     uint32_t keptCount;
     uint32_t next;
     uint32_t limit;
+    // The most bytes one of the set's last frames used, and the frames
+    // since: what the set keeps beside a frame's own takes no more.
+    uint64_t mostBytes;
+    uint32_t mostIdle;
     // Whether a frame has it, and the serial of the last that did.
     bool taken;
     uint64_t serial;
@@ -53,8 +59,15 @@ mrhiMetalTransients* mrhiMetalTakeSet(mrhiMetalTransients* sets, uint32_t count,
 id mrhiMetalTakeTransient(mrhiMetalTransients* set, id<MTLDevice> device,
                           const mrhiDriverResource* resource);
 
-// Gives a set back: its frame's transients are kept, and those unused for
-// long released.
+// Lets the system take the memory of a finished frame's transients back
+// when it runs short. Called by the frame's last completion, on whichever
+// thread Metal runs it, so that it holds for a program that stops asking,
+// as one in the background does.
+void mrhiMetalRestSet(const mrhiMetalTransients* set);
+
+// Gives a set back once its frame is reported: the frame's transients are
+// kept, and beside them those of the frames before, the newest first, as
+// far as the bytes of one frame go. Those unused for long are released.
 void mrhiMetalGiveSet(mrhiMetalTransients* set);
 
 // Gives a set back whose frame failed, with its transients released.

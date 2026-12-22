@@ -66,7 +66,8 @@ A frame's declared buffers and textures are kept for the frames after it (`metal
 The third row shows that it is the memory and not the texture. Neither the load action nor optimized contents make a difference to the first row, and buffers pay as well, in the system's time instead of the GPU's: 4.7 ms for 240 MB. The driver keeps the objects and not a heap, because Metal tracks a heap's resources as one, which would order passes that share nothing.
 
 - **Sets.** A frame takes a whole set that no running frame uses, the one used last first, so a device holds as many sets as its frames overlap, at most 3. In a set it finds each resource by what it is made from.
-- **Purgeable.** Between frames a set's memory is volatile: the system takes it back when it runs short, as on a phone with the program in the background, and the next frame's first use prepares it again. Metal puts a small buffer in memory it shares among several, which stays.
+- **Purgeable.** From a frame's last completion on, its set's memory is volatile: the system takes it back when it runs short, and the next frame's first use prepares it again. The completion handler marks it, so it holds for a program that stops asking, as one that a phone puts in the background. Metal puts a small buffer in memory it shares among several, which stays.
+- **Room.** Beside a frame's own transients a set keeps those of the frames before, the newest first, as far as the bytes of its largest frame of late go. So it holds at most twice such a frame, also while a window is dragged and each frame has a size of its own.
 - **Letting go.** A transient that 8 of its set's frames in a row did not use is released, and so are a whole set's when none of the last 8 frames took it.
 
 ## Timestamps
