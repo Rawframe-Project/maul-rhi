@@ -791,7 +791,7 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
         *budgetOut = status == mrhi_errorCapacity ? frames->recorder.budget : 0;
         return status;
     }
-    mrhiD3d12NoteTransients(&slot->transients, frame, frames->table);
+    mrhiD3d12NoteTransients(&slot->transients, frames->table);
     ++frames->submitted;
     slot->serial = frames->submitted;
     slot->tag = tag;

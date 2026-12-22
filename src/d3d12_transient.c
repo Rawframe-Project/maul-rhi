@@ -135,6 +135,7 @@ MRHI_NODISCARD static bool TakeKept(mrhiD3d12Transients* set, mrhiD3d12Transient
             wanted->resource = kept->resource;
             wanted->state = kept->state;
             wanted->idle = kept->idle;
+            wanted->shared = kept->shared;
             kept->resource = nullptr;
             set->next = at + 1 < set->keptCount ? at + 1 : 0;
             return true;
@@ -155,14 +156,66 @@ static D3D12_RESOURCE_DESC Describe(const mrhiDriverResource* resource)
     return mrhiD3d12DescribeTexture(&def);
 }
 
+// Marks the frame's placed transients that another lies over.
+static void MarkShared(mrhiD3d12Transients* set)
+{
+    for (uint32_t i = 0; i < set->usedCount; ++i)
+    {
+        mrhiD3d12Transient* one = &set->used[i];
+        one->shared = false;
+        for (uint32_t j = 0; j < i && one->bytes > 0; ++j)
+        {
+            mrhiD3d12Transient* other = &set->used[j];
+            if (one->offset < other->offset + other->bytes &&
+                other->offset < one->offset + one->bytes)
+            {
+                one->shared = true;
+                other->shared = true;
+            }
+        }
+    }
+}
+
+// Gives a needed transient its resource, a kept one or a new one: placed
+// when its bytes are not 0, else committed. One the slot's last frame
+// used, with its memory to itself, is still the last its memory held, and
+// needs no barrier but the plan's. Any other may lie where another was
+// since, unless no frame was placed in the heap before.
+MRHI_NODISCARD static bool Take(mrhiD3d12Transients* set, const mrhiD3d12Objects* objects,
+                                const mrhiDriverResource* resource, mrhiD3d12Transient* transient,
+                                mrhiD3d12Object* object)
+{
+    bool texture = resource->kind == mrhiDriverTransientTexture;
+    bool placed = transient->bytes > 0;
+    transient->desc = Describe(resource);
+    transient->keep = placed;
+    object->texture = texture ? resource->texture : nullptr;
+    object->counted = texture && placed;
+    object->discard = texture && placed && (resource->usage & mrhi_textureRenderTarget) != 0;
+    if (placed && TakeKept(set, transient, object))
+    {
+        object->activate = transient->idle != 0 || transient->shared;
+    }
+    else
+    {
+        object->activate = placed && set->heapUsed;
+        transient->resource = placed ? mrhiD3d12PlaceTransient(objects, set->heap, &transient->desc,
+                                                               transient->offset)
+                                     : mrhiD3d12CommitTransient(objects, &transient->desc);
+    }
+    object->resource = transient->resource;
+    object->initial = transient->state;
+    return object->resource != nullptr;
+}
+
 bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set, const mrhiD3d12Objects* objects,
                              const mrhiDriverFrame* frame, bool placing, mrhiD3d12Object* table)
 {
     MRHI_ASSERT(set->usedCount == 0 && frame->resourceCount <= set->limit);
     ID3D12Heap* heap =
         placing && frame->memoryBytes > 0 ? Reserve(set, objects->device, frame) : nullptr;
-    bool changed = false;
-    bool returned = false;
+    // Whether each lies where the slot's last frame had one.
+    bool same = set->placedCount == frame->resourceCount;
     bool made = true;
     MarkAsyncStarts(frame, table);
     set->usedCount = frame->resourceCount;
@@ -170,44 +223,22 @@ bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set, const mrhiD3d12Objects* o
     {
         const mrhiDriverResource* resource = &frame->resources[i];
         mrhiD3d12Transient* transient = &set->used[i];
-        bool texture = resource->kind == mrhiDriverTransientTexture;
-        transient->resource = nullptr;
-        transient->keep = false;
-        if (!resource->needed || !made || (!texture && resource->kind != mrhiDriverTransientBuffer))
-        {
-            continue;
-        }
-        bool placed = heap != nullptr && resource->memoryBytes > 0;
-        const D3D12_RESOURCE_DESC desc = Describe(resource);
-        *transient =
-            (mrhiD3d12Transient){.desc = desc, .offset = resource->memoryOffset, .keep = placed};
-        mrhiD3d12Object* object = &table[i];
-        object->texture = texture ? resource->texture : nullptr;
-        object->counted = texture && placed;
-        object->discard = texture && placed && (resource->usage & mrhi_textureRenderTarget) != 0;
-        if (!placed || !TakeKept(set, transient, object))
-        {
-            changed = changed || placed;
-            transient->resource =
-                placed ? mrhiD3d12PlaceTransient(objects, heap, &desc, resource->memoryOffset)
-                       : mrhiD3d12CommitTransient(objects, &desc);
-        }
-        returned = returned || transient->idle != 0;
-        object->resource = transient->resource;
-        object->initial = transient->state;
-        made = object->resource != nullptr;
+        bool needed = resource->needed && (resource->kind == mrhiDriverTransientTexture ||
+                                           resource->kind == mrhiDriverTransientBuffer);
+        uint64_t bytes = needed && heap != nullptr ? resource->memoryBytes : 0;
+        uint64_t offset = bytes > 0 ? resource->memoryOffset : 0;
+        same = same && transient->bytes == bytes && transient->offset == offset;
+        bool shared = transient->shared;
+        *transient = (mrhiD3d12Transient){.offset = offset, .bytes = bytes};
+        made = made && (!needed || Take(set, objects, resource, transient, &table[i]));
+        transient->shared = shared;
     }
-    // One the slot's last frame used is still the last its memory held,
-    // where that frame gave each memory of its own, and needs no barrier
-    // but the plan's. A new one, or one from an older frame, may lie where
-    // another was: a frame with such a one gives them all the barrier,
-    // unless none was placed in the heap before.
-    bool activate = set->heapUsed && (set->aliased || changed || returned);
     set->heapUsed = true;
-    for (uint32_t i = 0; activate && i < frame->resourceCount; ++i)
+    if (!same)
     {
-        table[i].activate = set->used[i].keep;
+        MarkShared(set);
     }
+    set->placedCount = frame->resourceCount;
     return made;
 }
 
@@ -236,8 +267,7 @@ MRHI_NODISCARD static bool EndsWhole(const mrhiD3d12Object* object, D3D12_RESOUR
     return true;
 }
 
-void mrhiD3d12NoteTransients(mrhiD3d12Transients* set, const mrhiDriverFrame* frame,
-                             const mrhiD3d12Object* table)
+void mrhiD3d12NoteTransients(mrhiD3d12Transients* set, const mrhiD3d12Object* table)
 {
     for (uint32_t i = 0; i < set->usedCount; ++i)
     {
@@ -247,11 +277,6 @@ void mrhiD3d12NoteTransients(mrhiD3d12Transients* set, const mrhiDriverFrame* fr
         {
             transient->keep = EndsWhole(&table[i], &transient->state);
         }
-    }
-    set->aliased = false;
-    for (size_t i = 0; i < frame->barrierCount && !set->aliased; ++i)
-    {
-        set->aliased = frame->barriers[i].aliasing;
     }
 }
 

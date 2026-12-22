@@ -17,15 +17,18 @@
 
 // A transient: what it was made from, by which a later frame knows it,
 // the state a texture was left in whole, whether a later frame may use
-// it, and the slot's frames since one did.
+// it, whether another transient of its frame lay over its bytes (none
+// where it was not placed), and the slot's frames since one used it.
 typedef struct mrhiD3d12Transient
 {
     ID3D12Resource* resource;
     D3D12_RESOURCE_DESC desc;
     uint64_t offset;
+    uint64_t bytes;
     D3D12_RESOURCE_STATES state;
     uint32_t idle;
     bool keep;
+    bool shared;
 } mrhiD3d12Transient;
 
 typedef struct mrhiD3d12Transients
@@ -37,9 +40,12 @@ typedef struct mrhiD3d12Transients
     uint64_t heapBytes;
     bool heapSamples;
     bool heapUsed;
-    // The frame's, by frame slot, null where it has none.
+    // The frame's, by frame slot, null where it has none. Where each lay
+    // stays there after the frame, for placedCount slots, so that a frame
+    // placed the same knows which of its transients share memory.
     mrhiD3d12Transient* used;
     uint32_t usedCount;
+    uint32_t placedCount;
     // Those kept, the last frame's last and in its order, from next on; a
     // frame like it finds each where it looks first. Both tables have a
     // place for each resource a frame may have.
@@ -47,8 +53,6 @@ typedef struct mrhiD3d12Transients
     uint32_t keptCount;
     uint32_t next;
     uint32_t limit;
-    // Whether the last frame placed two transients in the same memory.
-    bool aliased;
 } mrhiD3d12Transients;
 
 // Gives each of a frame's transients that a pass uses its resource, in
@@ -64,8 +68,7 @@ MRHI_NODISCARD bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set,
 
 // Notes the states a frame submitted leaves its transients in, from its
 // table, which the next frame's submit takes.
-void mrhiD3d12NoteTransients(mrhiD3d12Transients* set, const mrhiDriverFrame* frame,
-                             const mrhiD3d12Object* table);
+void mrhiD3d12NoteTransients(mrhiD3d12Transients* set, const mrhiD3d12Object* table);
 
 // Keeps a finished frame's transients for the slot's next frame, and
 // releases those that cannot be used again or went unused too long.
