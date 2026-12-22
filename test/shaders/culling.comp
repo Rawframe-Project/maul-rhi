@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sirac Ozmen
+//
+// The culling container's compute entry "cs": appends each cell marked
+// alive to a list and counts it in the instances of an indirect draw.
+
+#version 450
+
+layout(local_size_x = 4, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer Alive
+{
+    uint alive[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer Listed
+{
+    uint listed[];
+};
+
+layout(std430, set = 0, binding = 2) buffer Arguments
+{
+    uint arguments[5];
+};
+
+void main()
+{
+    uint cell = gl_GlobalInvocationID.x;
+    if (alive[cell] != 0u)
+    {
+        uint at = atomicAdd(arguments[1], 1u);
+        listed[at] = cell;
+    }
+}

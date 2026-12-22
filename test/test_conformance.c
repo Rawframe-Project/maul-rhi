@@ -29,6 +29,8 @@
 #include "shaders/bindless_container.h"
 #include "shaders/conformance_container.h"
 #include "shaders/constants_container.h"
+#include "shaders/culled_container.h"
+#include "shaders/culling_container.h"
 #include "shaders/dual_container.h"
 #include "shaders/f16_container.h"
 #include "shaders/instanced_container.h"
@@ -614,6 +616,7 @@ static Case s_cases[] = {
     {"capabilities.required", 0, 0},
     {"binding.draws", 0, 0},
     {"binding.culling", 0, 0},
+    {"binding.culled_draw", 0, 0},
     {"binding.render_state", 0, 0},
     {"binding.root_block", 0, 0},
     {"binding.compute_split", 0, 0},
@@ -3477,6 +3480,217 @@ static void CheckIndirectFirstInstance(Scene* scene)
           "destroyed");
 }
 
+// The cells of the culled draw: 4 by 4 of 2 by 2 pixels, and which of
+// them the compute pass keeps, a bit each.
+#define CELLS 16
+#define KEPT  0x9d2bu
+
+// What a frame of CheckCulledDraw works on.
+typedef struct Culled
+{
+    mrhiResourceId alive;
+    mrhiResourceId listed;
+    mrhiResourceId arguments;
+    mrhiResourceId places;
+    mrhiResourceId indices;
+    mrhiResourceId colors;
+    mrhiResourceId blues;
+} Culled;
+
+static mrhiResourceId DeclaredCells(mrhiDevice* device, mrhiFormat format)
+{
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = format;
+    def.width = 4;
+    def.height = 4;
+    mrhiResourceId texture = {0};
+    CHECK(mrhiDeclareTexture(device, &def, &texture) == mrhi_success, "a declared texture");
+    return texture;
+}
+
+// Uploads the cells: each one's mark, place, color and blue, the draw's
+// indices, and its arguments with no instances.
+static void UploadCells(mrhiDevice* device, const Culled* culled, mrhiPassId upload)
+{
+    uint32_t alive[CELLS];
+    uint32_t places[CELLS][2];
+    uint8_t colors[CELLS][4];
+    uint32_t blues[CELLS];
+    for (uint32_t i = 0; i < CELLS; ++i)
+    {
+        alive[i] = KEPT >> i & 1;
+        places[i][0] = i % 4;
+        places[i][1] = i / 4;
+        colors[i][0] = (uint8_t)(15 + 16 * i);
+        colors[i][1] = (uint8_t)(255 - 16 * i);
+        colors[i][2] = 0;
+        colors[i][3] = 255;
+        blues[i] = 100 + i;
+    }
+    static const uint16_t kIndices[6] = {0, 1, 2, 2, 1, 3};
+    static const uint32_t kArguments[5] = {6, 0, 0, 0, 0};
+    const mrhiTexelLayout layout = {.bytesPerRow = 16, .rowsPerImage = 4};
+    const mrhiExtent3d extent = {4, 4, 1};
+    CHECK(mrhiPass_Begin(device, upload) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, culled->alive, 0, alive, sizeof(alive)) ==
+                  mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, culled->places, 0, places, sizeof(places)) ==
+                  mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, culled->indices, 0, kIndices,
+                                   sizeof(kIndices)) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, culled->arguments, 0, kArguments,
+                                   sizeof(kArguments)) == mrhi_success &&
+              mrhiPass_WriteTexture(device, upload, &(mrhiTextureCopy){.resource = culled->colors},
+                                    colors, sizeof(colors), &layout, &extent) == mrhi_success &&
+              mrhiPass_WriteTexture(device, upload, &(mrhiTextureCopy){.resource = culled->blues},
+                                    blues, sizeof(blues), &layout, &extent) == mrhi_success &&
+              mrhiPass_End(device, upload) == mrhi_success,
+          "uploaded");
+}
+
+// Dispatches the culling, then draws what it kept.
+static void RecordCulledDraw(const Scene* scene, const Culled* culled, mrhiPassId cull,
+                             mrhiPassId draw, mrhiComputePipelineId compute,
+                             mrhiGraphicsPipelineId graphics)
+{
+    mrhiDevice* device = scene->device;
+    const mrhiBinding culling[3] = {
+        {.slot = 0, .resource = culled->alive, .size = MRHI_WHOLE_SIZE},
+        {.slot = 1, .resource = culled->listed, .size = MRHI_WHOLE_SIZE},
+        {.slot = 2, .resource = culled->arguments, .size = MRHI_WHOLE_SIZE},
+    };
+    CHECK(mrhiPass_Begin(device, cull) == mrhi_success &&
+              mrhiPass_SetComputePipeline(device, cull, compute) == mrhi_success &&
+              mrhiPass_SetBindings(device, cull, 0, culling, 3) == mrhi_success &&
+              mrhiPass_Dispatch(device, cull, CELLS / 4, 1, 1) == mrhi_success &&
+              mrhiPass_End(device, cull) == mrhi_success,
+          "culled");
+    const mrhiBinding drawing[5] = {
+        {.slot = 0, .resource = culled->listed, .size = MRHI_WHOLE_SIZE},
+        {.slot = 1, .resource = culled->places, .size = MRHI_WHOLE_SIZE},
+        {.slot = 2, .resource = culled->colors, .range = {.mipCount = 1, .layerCount = 1}},
+        {.slot = 3, .sampler = scene->sampler},
+        {.slot = 4, .resource = culled->blues, .range = {.mipCount = 1, .layerCount = 1}},
+    };
+    CHECK(mrhiPass_Begin(device, draw) == mrhi_success &&
+              mrhiPass_SetGraphicsPipeline(device, draw, graphics) == mrhi_success &&
+              mrhiPass_SetBindings(device, draw, 0, drawing, 5) == mrhi_success &&
+              mrhiPass_SetIndexBuffer(device, draw, culled->indices, mrhi_indexUint16, 0,
+                                      MRHI_WHOLE_SIZE) == mrhi_success &&
+              mrhiPass_DrawIndexedIndirect(device, draw, culled->arguments, 0) == mrhi_success &&
+              mrhiPass_End(device, draw) == mrhi_success,
+          "drawn");
+}
+
+// Whether each pixel shows its cell's color where the cell was kept, and
+// the clear color where it was not.
+static bool AreCellsDrawn(const uint8_t* pixels)
+{
+    static const uint8_t kClear[4] = {0, 0, 0, 255};
+    for (uint32_t at = 0; at < 64; ++at)
+    {
+        uint32_t cell = at / 16 * 4 + at % 8 / 2;
+        const uint8_t kept[4] = {(uint8_t)(15 + 16 * cell), (uint8_t)(255 - 16 * cell),
+                                 (uint8_t)(100 + cell), 255};
+        if (!IsNear(pixels + (size_t)at * 4, (KEPT >> cell & 1) != 0 ? kept : kClear))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A draw a compute pass culls, as a program draws grass or trees: the
+// pass lists the cells it keeps in a storage buffer and counts them in
+// the instances of an indirect draw's arguments. The draw's vertex stage
+// reads the list and the cells' places from storage buffers, samples
+// their colors from a texture and reads their blue from a storage
+// texture, all of which WebGPU lets a vertex stage do by default.
+static void CheckCulledDraw(Scene* scene)
+{
+    mrhiDevice* device = scene->device;
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_cullingContainer;
+    shaderDef.byteCount = sizeof(s_cullingContainer);
+    mrhiShaderId culling = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &culling) == mrhi_success, "the culling shader");
+    shaderDef.bytes = s_culledContainer;
+    shaderDef.byteCount = sizeof(s_culledContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "the culled shader");
+    mrhiComputePipelineDef computeDef = mrhiDefaultComputePipelineDef();
+    computeDef.shader = culling;
+    computeDef.entry = "cs";
+    computeDef.entryLength = 2;
+    mrhiGraphicsPipelineDef graphicsDef = GraphicsDef(shader);
+    mrhiComputePipelineId compute = {0};
+    mrhiGraphicsPipelineId graphics = {0};
+    mrhiRequestId requests[2] = {0};
+    CHECK(mrhiCreateComputePipeline(device, &computeDef, &compute, &requests[0]) == mrhi_success &&
+              mrhiCreateGraphicsPipeline(device, &graphicsDef, &graphics, &requests[1]) ==
+                  mrhi_success,
+          "a culling and a drawing pipeline");
+    AwaitPipelines(device, 2, 0);
+    BeginScene(scene);
+    const Culled culled = {
+        .alive = Declared(device, CELLS * 4),
+        .listed = Declared(device, CELLS * 4),
+        .arguments = Declared(device, 20),
+        .places = Declared(device, CELLS * 8),
+        .indices = Declared(device, 12),
+        .colors = DeclaredCells(device, mrhi_formatRgba8Unorm),
+        .blues = DeclaredCells(device, mrhi_formatR32Uint),
+    };
+    const mrhiAccess uploads[6] = {Whole(culled.alive, mrhi_accessCopyDestination),
+                                   Whole(culled.arguments, mrhi_accessCopyDestination),
+                                   Whole(culled.places, mrhi_accessCopyDestination),
+                                   Whole(culled.indices, mrhi_accessCopyDestination),
+                                   Whole(culled.colors, mrhi_accessCopyDestination),
+                                   Whole(culled.blues, mrhi_accessCopyDestination)};
+    mrhiPassId upload = CopyPass(device, uploads, 6);
+    const mrhiAccess culls[3] = {Whole(culled.alive, mrhi_accessStorageRead),
+                                 Whole(culled.listed, mrhi_accessStorageWrite),
+                                 Whole(culled.arguments, mrhi_accessStorageReadWrite)};
+    mrhiPassId cull = CopyPass(device, culls, 3);
+    const mrhiAccess draws[6] = {
+        Whole(culled.listed, mrhi_accessStorageRead), Whole(culled.places, mrhi_accessStorageRead),
+        Whole(culled.colors, mrhi_accessSampled),     Whole(culled.blues, mrhi_accessStorageRead),
+        Whole(culled.arguments, mrhi_accessIndirect), Whole(culled.indices, mrhi_accessIndex)};
+    mrhiPassDef drawDef = DrawDef(scene, draws);
+    drawDef.accessCount = 6;
+    LABEL(drawDef, "culled draw");
+    mrhiPassId draw = {0};
+    CHECK(mrhiAddPass(device, &drawDef, &draw) == mrhi_success, "a drawing pass");
+    const mrhiAccess reads[2] = {Whole(scene->t, mrhi_accessCopySource),
+                                 Whole(culled.arguments, mrhi_accessCopySource)};
+    mrhiPassId read = CopyPass(device, reads, 2);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    UploadCells(device, &culled, upload);
+    RecordCulledDraw(scene, &culled, cull, draw, compute, graphics);
+    CHECK(mrhiPass_Begin(device, read) == mrhi_success, "a reading pass");
+    mrhiRequestId target = ReadTarget(scene, read);
+    mrhiRequestId counted = {0};
+    CHECK(mrhiPass_ReadBuffer(device, read, culled.arguments, 0, 20, &counted) == mrhi_success &&
+              mrhiPass_End(device, read) == mrhi_success,
+          "read");
+    Finish(device, 2);
+    // The nine bits of KEPT.
+    static const uint32_t kCounted[5] = {6, 9, 0, 0, 0};
+    uint8_t pixels[256];
+    size_t size = 0;
+    CHECK(mrhiRequest_TakeReadback(device, target, pixels, sizeof(pixels), &size) == mrhi_success &&
+              size == sizeof(pixels),
+          "the pixels");
+    CHECK(Taken(device, counted, (const uint8_t*)kCounted, sizeof(kCounted)),
+          "the kept cells counted in the arguments");
+    CHECK(!s_runs || AreCellsDrawn(pixels), "each kept cell drawn with its colors");
+    CHECK(mrhiDestroyGraphicsPipeline(device, graphics) == mrhi_success &&
+              mrhiDestroyComputePipeline(device, compute) == mrhi_success &&
+              mrhiDestroyShader(device, culling) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
 // Dual-source blending (dualSourceBlending): over white, the first
 // source (0.25, 0.5, 0.75) plus white weighed by the second (0.5, 0.25,
 // 0.25) gives (0.75, 0.75, 1) over the target.
@@ -4118,6 +4332,7 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
         CheckViewFormat(&scene);
     });
     RUN("binding.culling", CheckCulling(&scene));
+    RUN("binding.culled_draw", CheckCulledDraw(&scene));
     RUN("api.queries", CheckQueries(&scene, timestamps));
     if (timestamps)
     {
