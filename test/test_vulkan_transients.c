@@ -423,7 +423,7 @@ static uint32_t Run(mrhiDevice* device, const Shape* shape)
         def.colorTargets[0] = (mrhiColorTarget){
             .resource = targets[i],
             .load = mrhi_loadClear,
-            .clear = {(double)(frames % 256) / 255.0, (double)(i * 80) / 255.0, 1.0, 1.0},
+            .clear = {(float)(frames % 256) / 255.0f, (float)(i * 80) / 255.0f, 1.0f, 1.0f},
         };
         def.colorTargetCount = 1;
         CHECK(mrhiAddPass(device, &def, &clears[i]) == mrhi_success, "a clearing pass");
