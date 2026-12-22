@@ -17,8 +17,9 @@
 # inputs_past.*, the vertex inputs of its vertex_state cases,
 # test/shaders/linear.*, two compute entries reading WGSL's flattened
 # indices, test/shaders/constants.*, a constant of each type,
-# test/shaders/names.*, names HLSL and Metal have too, and each
-# sample's samples/shaders/NAME.*. glslangValidator compiles each stage
+# test/shaders/names.*, names HLSL and Metal have too,
+# test/shaders/scene.*, a table of 29 bindings for the frame benchmark,
+# and each sample's samples/shaders/NAME.*. glslangValidator compiles each stage
 # under its entry name, spirv-link joins them into one module, spirv-val
 # checks it for Vulkan 1.3, tools/mrhi_msl.py crosses each entry to MSL
 # through spirv-cross, tools/mrhi_dxil.py
@@ -121,6 +122,7 @@ CONTAINERS = (
     ("test/shaders", "storage_bgra8_unorm", (("vert", "vs"), ("frag", "fs")), True),
     ("test/shaders", "storage_rw_float_uint", (("vert", "vs"), ("frag", "fs")), True),
     ("test/shaders", "storage_rw_sint", (("vert", "vs"), ("frag", "fs")), True),
+    ("test/shaders", "scene", (("vert", "vs"), ("frag", "fs")), True),
     ("samples/shaders", "triangle", (("vert", "vs"), ("frag", "fs")), True),
     ("samples/shaders", "textured", (("vert", "vs"), ("frag", "fs")), True),
     ("samples/shaders", "compute_plan", (("comp", "plan"),), True),
