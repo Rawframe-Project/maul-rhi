@@ -454,11 +454,30 @@ static void CheckBuffer(mrhiDevice* device)
     }
 }
 
+// A clearing pass on a mip of a target.
+static mrhiPassId ClearedMip(mrhiDevice* device, mrhiResourceId target, uint32_t mip)
+{
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.colorTargets[0] = (mrhiColorTarget){
+        .resource = target,
+        .mip = mip,
+        .load = mrhi_loadClear,
+        .clear = {(float)(mip * 80) / 255.0f, 1.0f, 0.0f, 1.0f},
+    };
+    def.colorTargetCount = 1;
+    def.neverCull = true;
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a pass on a mip");
+    return pass;
+}
+
 // Each frame a transfer pass writes a texture and a graphics pass samples
 // it, so the frame leaves it in a state no compute list takes. In parts,
 // a graphics pass writes the first mip before, and the transfer pass the
-// second.
-static void CheckAsyncStart(mrhiDevice* device, bool parts)
+// second. Shared, another target had the memory earlier in the frame: the
+// aliasing barrier is on the graphics queue, and the second mip's pass on
+// the compute queue.
+static void CheckAsyncStart(mrhiDevice* device, bool parts, bool shared)
 {
     mrhiTextureDef def = mrhiDefaultTextureDef();
     def.format = mrhi_formatRgba8Unorm;
@@ -473,6 +492,12 @@ static void CheckAsyncStart(mrhiDevice* device, bool parts)
         CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success &&
                   mrhiDeclareTexture(device, &def, &texture) == mrhi_success,
               "a frame of a texture");
+        const Shape other = {.targets = 1, .size = 64, .mips = 1};
+        mrhiPassId before = {0};
+        if (shared)
+        {
+            before = ClearedMip(device, DeclaredTarget(device, &other, 0), 0);
+        }
         mrhiAccess write = Whole(texture, mrhi_accessCopyDestination);
         write.range.mipCount = 1;
         mrhiPassId first = {0};
@@ -484,6 +509,8 @@ static void CheckAsyncStart(mrhiDevice* device, bool parts)
         mrhiPassId upload = AddedPass(device, mrhi_passTransfer, &write, 1);
         const mrhiAccess sample = Whole(texture, mrhi_accessSampled);
         mrhiPassId sampled = AddedPass(device, mrhi_passGraphics, &sample, 1);
+        const mrhiAccess source = Whole(texture, mrhi_accessCopySource);
+        mrhiPassId reading = AddedPass(device, mrhi_passGraphics, &source, 1);
         static const uint8_t texels[64] = {1, 2, 3, 4};
         const mrhiTextureCopy top = {.resource = texture};
         const mrhiTextureCopy destination = {.resource = texture, .mip = parts ? 1 : 0};
@@ -492,6 +519,10 @@ static void CheckAsyncStart(mrhiDevice* device, bool parts)
         const mrhiExtent3d extent = {parts ? 2 : 4, parts ? 2 : 4, 1};
         mrhiRequestId token = {0};
         CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+        s_aliased = 0;
+        CHECK(!shared || (mrhiPass_Begin(device, before) == mrhi_success &&
+                          mrhiPass_End(device, before) == mrhi_success),
+              "the other target cleared");
         CHECK(!parts || (mrhiPass_Begin(device, first) == mrhi_success &&
                          mrhiPass_WriteTexture(device, first, &top, texels, sizeof(texels), &layout,
                                                &whole) == mrhi_success &&
@@ -502,11 +533,24 @@ static void CheckAsyncStart(mrhiDevice* device, bool parts)
                                         &layout, &extent) == mrhi_success &&
                   mrhiPass_End(device, upload) == mrhi_success &&
                   mrhiPass_Begin(device, sampled) == mrhi_success &&
-                  mrhiPass_End(device, sampled) == mrhi_success &&
-                  mrhiDevice_SubmitFrame(device, &token) == mrhi_success,
+                  mrhiPass_End(device, sampled) == mrhi_success,
               "written and sampled");
+        mrhiRequestId pixel = {0};
+        const mrhiExtent3d texel = {1, 1, 1};
+        CHECK(mrhiPass_Begin(device, reading) == mrhi_success &&
+                  mrhiPass_ReadTexture(device, reading, &destination, &texel, &pixel) ==
+                      mrhi_success &&
+                  mrhiPass_End(device, reading) == mrhi_success &&
+                  mrhiDevice_SubmitFrame(device, &token) == mrhi_success,
+              "read back");
         Finish(device, token);
         CHECK(s_computeRuns == 1, "the write on the compute queue");
+        CHECK(!shared || s_aliased >= 1, "an aliasing barrier");
+        uint8_t got[4] = {0};
+        size_t taken = 0;
+        CHECK(mrhiRequest_TakeReadback(device, pixel, got, sizeof(got), &taken) == mrhi_success &&
+                  taken == sizeof(got) && memcmp(got, texels, sizeof(got)) == 0,
+              "the written texel");
     }
 }
 
@@ -522,6 +566,63 @@ static mrhiDevice* OpenDevice(mrhiInstance* instance, mrhiAdapterId adapter)
               record.outcome == mrhi_success,
           "a device");
     return device;
+}
+
+// A target whose mips are first used in a pass each, as a bloom chain's,
+// in memory that another had before: one aliasing barrier gives the whole
+// resource the memory, for the mips used later as well.
+static void CheckMips(mrhiDevice* device)
+{
+    const Shape before = {.targets = 1, .size = 128, .mips = 1};
+    const Shape chain = {.targets = 1, .size = 64, .mips = 3};
+    for (uint32_t frame = 0; frame < 2 * SLOTS; ++frame)
+    {
+        mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+        CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "a frame");
+        mrhiPassId passes[4];
+        passes[0] = ClearedMip(device, DeclaredTarget(device, &before, 0), 0);
+        mrhiResourceId target = DeclaredTarget(device, &chain, 0);
+        for (uint32_t mip = 0; mip < 3; ++mip)
+        {
+            passes[mip + 1] = ClearedMip(device, target, mip);
+        }
+        mrhiAccess access = Whole(target, mrhi_accessCopySource);
+        mrhiPassId reading = AddedPass(device, mrhi_passGraphics, &access, 1);
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+        for (uint32_t i = 0; i < 4; ++i)
+        {
+            CHECK(mrhiPass_Begin(device, passes[i]) == mrhi_success &&
+                      mrhiPass_End(device, passes[i]) == mrhi_success,
+                  "cleared");
+        }
+        CHECK(mrhiPass_Begin(device, reading) == mrhi_success, "reading");
+        mrhiRequestId requests[3] = {{0}};
+        for (uint32_t mip = 0; mip < 3; ++mip)
+        {
+            const mrhiTextureCopy source = {.resource = target, .mip = mip};
+            const mrhiExtent3d texel = {1, 1, 1};
+            CHECK(mrhiPass_ReadTexture(device, reading, &source, &texel, &requests[mip]) ==
+                      mrhi_success,
+                  "a mip read");
+        }
+        CHECK(mrhiPass_End(device, reading) == mrhi_success, "read");
+        s_aliased = 0;
+        mrhiRequestId token = {0};
+        CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success, "submitted");
+        CHECK(frame < SLOTS || s_aliased == 2,
+              "one for the first, whose memory the chain had last, and one for the whole chain");
+        Finish(device, token);
+        for (uint32_t mip = 0; mip < 3; ++mip)
+        {
+            const uint8_t wanted[4] = {(uint8_t)(mip * 80), 255, 0, 255};
+            uint8_t got[4] = {0};
+            size_t taken = 0;
+            CHECK(mrhiRequest_TakeReadback(device, requests[mip], got, sizeof(got), &taken) ==
+                          mrhi_success &&
+                      taken == sizeof(got) && memcmp(got, wanted, sizeof(got)) == 0,
+                  "each mip its own color");
+        }
+    }
 }
 
 int main(void)
@@ -548,9 +649,11 @@ int main(void)
         Hook(device);
         CheckKept(device);
         CheckActivated(device);
+        CheckMips(device);
         CheckBuffer(device);
-        CheckAsyncStart(device, false);
-        CheckAsyncStart(device, true);
+        CheckAsyncStart(device, false, false);
+        CheckAsyncStart(device, true, false);
+        CheckAsyncStart(device, true, true);
         Unhook();
         mrhiDestroyDevice(device);
     }
