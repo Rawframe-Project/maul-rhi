@@ -5,6 +5,15 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.39.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.0...v0.39.1) (2026-12-22)
+
+
+### Fixed
+
+* **d3d12:** refuse shared memory a maker never makes ([#648](https://github.com/Rawframe-Project/maul-rhi/issues/648)) ([67d9d5d](https://github.com/Rawframe-Project/maul-rhi/commit/67d9d5d641a7e3f09842c2e82393e1132579fecb)), closes [#642](https://github.com/Rawframe-Project/maul-rhi/issues/642)
+* **metal:** refuse a shared surface Metal cannot make a texture on ([#649](https://github.com/Rawframe-Project/maul-rhi/issues/649)) ([ccd157a](https://github.com/Rawframe-Project/maul-rhi/commit/ccd157a1cdb0a0cccdc6a56ae6e2f71841ba90f7)), closes [#644](https://github.com/Rawframe-Project/maul-rhi/issues/644)
+* **shader:** copy values SPIRV-Cross would read too late ([#656](https://github.com/Rawframe-Project/maul-rhi/issues/656)) ([f6fdc24](https://github.com/Rawframe-Project/maul-rhi/commit/f6fdc24922d8d98d0ef62bfe17f039bfeb5c4749)), closes [#646](https://github.com/Rawframe-Project/maul-rhi/issues/646) [#653](https://github.com/Rawframe-Project/maul-rhi/issues/653)
+
 ## [0.39.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.38.2...v0.39.0) (2026-12-05)
 
 ### Changed
