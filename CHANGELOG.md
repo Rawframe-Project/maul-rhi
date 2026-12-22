@@ -5,6 +5,19 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.39.4](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.3...v0.39.4) (2026-12-22)
+
+
+### Fixed
+
+* **d3d12:** put a buffer in reused memory after an aliasing barrier ([#672](https://github.com/Rawframe-Project/maul-rhi/issues/672)) ([976e7e2](https://github.com/Rawframe-Project/maul-rhi/commit/976e7e2dbfc4c095df6e70d21d188381760f0048)), closes [#670](https://github.com/Rawframe-Project/maul-rhi/issues/670)
+
+
+### Changed
+
+* **d3d12:** ask each transient on its own for an aliasing barrier ([#674](https://github.com/Rawframe-Project/maul-rhi/issues/674)) ([be5a141](https://github.com/Rawframe-Project/maul-rhi/commit/be5a141f006068bd3bc49d52d184a769de2d9856)), closes [#670](https://github.com/Rawframe-Project/maul-rhi/issues/670)
+* **d3d12:** compare a frame's transients, not its imports ([#675](https://github.com/Rawframe-Project/maul-rhi/issues/675)) ([b7e5658](https://github.com/Rawframe-Project/maul-rhi/commit/b7e5658e5d74fa9d2aba4c63a5835b56688a4e56)), closes [#670](https://github.com/Rawframe-Project/maul-rhi/issues/670)
+
 ## [0.39.3](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.2...v0.39.3) (2026-12-22)
 
 ### Added
