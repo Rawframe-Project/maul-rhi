@@ -8,12 +8,15 @@
 # headers, or of the DXC library, is given to a value, a constant, a type and
 # a function, and the compiler's answer sorts it:
 # - WORDS: a value cannot have the name (keywords and macros);
-# - NAMES: a value can, but nothing of the whole text, a constant, a type or a
+# - NAMES: a value can, but no constant or type of the whole text, or no
 #   function;
-# - OBJECTS: a function can too, but no constant and no type;
-# - FUNCTIONS: a function cannot with some parameters, for which Metal finds
-#   the call ambiguous. In HLSL it cannot with any, *: DXC takes its own
-#   without a word wherever a conversion lets it.
+# - FUNCTIONS: the language has a function of the name. A function of the
+#   shader's may share it and be told apart by its parameters, but whether it
+#   is depends on every type the language's takes: Metal refuses a call it
+#   finds ambiguous, and DXC takes its own without a word wherever a
+#   conversion lets it.
+# The table also records what it was measured with, which the self-test of
+# tools/shader_names.py holds against the versions the cook uses.
 #
 # usage: gen_shader_words.py metal   (on a Mac: the system's Metal compiler)
 #        gen_shader_words.py hlsl    (on Linux, with the pinned dxc on the path)
@@ -24,7 +27,6 @@
 import collections
 import concurrent.futures
 import glob
-import itertools
 import os
 import re
 import shutil
@@ -33,6 +35,10 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import shader_tools  # noqa: E402
+from mrhi_msl import HEAP_MSL_VERSION, MSL_VERSION  # noqa: E402
+
 TABLE = os.path.join(HERE, "shader_words.py")
 # What headers need not use: C++'s keywords and Metal's own. The compiler's
 # answer sorts them too, so one too many does no harm.
@@ -73,18 +79,17 @@ HEADERS = ("/System/Library/PrivateFrameworks/GPUCompiler.framework/Versions/Cur
 # DXC processes at once, and what holds each: 2 GB and 20 seconds.
 JOBS = 2
 LIMIT = ("prlimit", "--as=2000000000", "timeout", "--signal=KILL", "20")
-# The widths a parameter is tried with, for a scalar and a vector.
-WIDTHS = {"1": "", "v": "3"}
-METAL_TYPES = {"f": "float", "h": "half", "i": "int", "u": "uint", "s": "short", "t": "ushort",
-               "b": "bool", "l": "long", "m": "ulong", "c": "char", "d": "uchar"}
-# Tried only where every parameter has the one type, as no function of
-# Metal's mixes them.
-ALONE = "lmcd"
 
 # Answers for many sources at once: which Metal refuses, and why.
 ASKER = r"""
 #import <Metal/Metal.h>
 int main(int count, char** args) { @autoreleasepool {
+    NSUInteger version = (NSUInteger)atoi(args[1]);
+    if (count > 2) {
+        NSUInteger newest = [MTLCompileOptions new].languageVersion;
+        printf("%lu.%lu", (unsigned long)(newest >> 16), (unsigned long)(newest & 0xFFFF));
+        return 0;
+    }
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     NSData* data = [[NSFileHandle fileHandleWithStandardInput] readDataToEndOfFile];
     NSArray* sources = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
@@ -96,7 +101,9 @@ int main(int count, char** args) { @autoreleasepool {
         dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
         dispatch_group_async(group, dispatch_get_global_queue(0, 0), ^{ @autoreleasepool {
             MTLCompileOptions* options = [MTLCompileOptions new];
-            options.languageVersion = count > 1 ? MTLLanguageVersion3_0 : MTLLanguageVersion2_3;
+            if (version > 0) {
+                options.languageVersion = version / 10000 << 16 | version / 100 % 100;
+            }
             NSError* error = nil;
             if ([device newLibraryWithSource:sources[i] options:options error:&error] == nil) {
                 [lock lock];
@@ -124,34 +131,6 @@ FORMS = {
 }
 
 
-def signatures(types):
-    """The parameter lists a function is tried with: each parameter a
-    type's letter and its width, the last followed by & when it is an
-    out parameter."""
-    found = []
-    mixed = [base for base in types if base not in ALONE]
-    for base in types:
-        found += [((base, w),) * count for count in (1, 2, 3, 4) for w in WIDTHS]
-    for bases in itertools.product(mixed, repeat=2):
-        for widths in ("11", "vv", "v1", "1v"):
-            found.append(tuple(zip(bases, widths)))
-        if bases[0] in "fh":
-            for w in WIDTHS:
-                found.append(((bases[0], w), (bases[1] + "&", w)))
-    threes = {(a, a, x) for a in mixed for x in mixed} | {(a, x, x) for a in mixed for x in mixed}
-    for bases in sorted(threes):
-        for widths in ("111", "vvv", "vv1", "v11", "11v"):
-            found.append(tuple(zip(bases, widths)))
-    # A value and an out parameter of one type take the same argument, so
-    # the two kinds are tried in sources of their own.
-    out = {signature for signature in found if "&" in signature[-1][0]}
-    return sorted(set(found) - out), sorted(out)
-
-
-def spell(signature):
-    return "".join(b[0] + w + b[1:] for b, w in signature)
-
-
 class Metal:
     def __init__(self, folder):
         source = os.path.join(folder, "ask.m")
@@ -161,12 +140,13 @@ class Metal:
         subprocess.run(["clang", "-fobjc-arc", "-framework", "Metal", "-framework", "Foundation",
                         source, "-o", self.asker], check=True)
 
-    def refused(self, sources, versions=("", "3")):
-        """For each refused source its message, for MSL 2.3 and 3.0
-        together."""
+    def refused(self, sources):
+        """For each refused source its message, for the MSL versions the
+        cook writes and the newest, 0, together: the driver names none, so
+        Metal compiles by the newest the system has."""
         found = {}
-        for version in versions:
-            answer = subprocess.run([self.asker, *version.split()], capture_output=True,
+        for version in (MSL_VERSION, HEAP_MSL_VERSION, "0"):
+            answer = subprocess.run([self.asker, version], capture_output=True,
                                     input="\x01".join(sources).encode(),
                                     check=True).stdout.decode()
             for one in answer.split("\x01"):
@@ -198,34 +178,18 @@ class Metal:
             found[jobs[index][0]].add(jobs[index][1])
         return found
 
-    def functions(self, names):
-        """Each function's signatures that a call finds ambiguous, by MSL
-        3.0, which has every function 2.3 has. Metal lists at most 20
-        errors, so no source holds more calls."""
-        sources = [kind[start:start + 19] for kind in signatures(METAL_TYPES)
-                   for start in range(0, len(kind), 19)]
-        jobs, keys = [], []
-        for name in names:
-            for tried in sources:
-                source, lines = METAL_HEAD, {}
-                for signature in tried:
-                    types = [("thread " if "&" in b else "") + METAL_TYPES[b[0]] + WIDTHS[w] +
-                             ("&" if "&" in b else "") for b, w in signature]
-                    taken = ", ".join(f"{t} mrhiP{i}" for i, t in enumerate(types))
-                    given = ", ".join(f"mrhiP{i}" for i in range(len(types)))
-                    source += f"static float {name}({taken}) {{ return 1.0; }}\n"
-                    source += f"float mrhiF({taken}) {{ return {name}({given}); }}\n"
-                    lines[source.count("\n")] = spell(signature)
-                jobs.append(source)
-                keys.append((name, lines))
-        found = collections.defaultdict(set)
-        for index, message in self.refused(jobs, ("3",)).items():
-            name, lines = keys[index]
-            for line, why in re.findall(r"program_source:(\d+):\d+: error: (.*)", message):
-                if int(line) not in lines or "ambiguous" not in why:
-                    raise SystemExit(f"{name}: an answer that is no clash: {why}")
-                found[name].add(lines[int(line)])
-        return found
+    def functions(self, found):
+        """The names only a function can share with Metal: its functions."""
+        return {w for w, forms in found.items() if not forms & {"value", "function"}}
+
+    def measured(self):
+        built = subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True,
+                               check=True).stdout.strip()
+        compiler = os.path.realpath(HEADERS[0].split("Libraries", 1)[0])
+        newest = subprocess.run([self.asker, "0", "newest"], capture_output=True, text=True,
+                                check=True).stdout
+        return (f"MSL {MSL_VERSION} and {HEAP_MSL_VERSION}",
+                f"MSL {newest}, the newest of macOS {built}, compiler {os.path.basename(compiler)}")
 
 
 class Hlsl:
@@ -302,9 +266,10 @@ class Hlsl:
         return found
 
     def functions(self, _):
-        """DXC's functions, each for every signature: its conversions let
-        nearly any reach its own, and it says nothing."""
-        return {name: {"*"} for name in self.own}
+        return self.own
+
+    def measured(self):
+        return (shader_tools.identities(("dxc",))["dxc"],)
 
 
 def lines_of(names, indent):
@@ -317,21 +282,13 @@ def lines_of(names, indent):
     return "\n".join(out + [line.rstrip()])
 
 
-def section(title, words, names, objects, functions):
-    """A language's half of the table, the functions grouped by the
-    signatures they share."""
-    groups = collections.defaultdict(list)
-    for name, found in functions.items():
-        groups[" ".join(sorted(found))].append(name)
-    text = f"{title}_WORDS = frozenset(\"\"\"\n{lines_of(sorted(words), '')}\n\"\"\".split())\n\n"
-    text += f"{title}_NAMES = frozenset(\"\"\"\n{lines_of(sorted(names), '')}\n\"\"\".split())\n\n"
-    text += (f"{title}_OBJECTS = frozenset(\"\"\"\n{lines_of(sorted(objects), '')}\n"
-             "\"\"\".split())\n\n")
-    text += f"{title}_FUNCTIONS = (\n"
-    for found, members in sorted(groups.items(), key=lambda g: sorted(g[1])):
-        text += f"    (\"\"\"\n{lines_of(sorted(members), '')}\n\"\"\", \"\"\"\n"
-        text += f"{lines_of(found.split(), '')}\n\"\"\"),\n"
-    return text + ")\n"
+def section(title, measured, lists):
+    """A language's half of the table."""
+    text = f"{title}_MEASURED = (\n" + "".join(f'    "{one}",\n' for one in measured) + ")\n"
+    for name, words in lists.items():
+        text += f"\n{title}_{name} = frozenset(\"\"\"\n{lines_of(sorted(words), '')}\n"
+        text += "\"\"\".split())\n"
+    return text
 
 
 def main():
@@ -342,21 +299,18 @@ def main():
     if sys.platform != {"metal": "darwin", "hlsl": "linux"}[language]:
         print(f"gen_shader_words: {language} is measured on another system", file=sys.stderr)
         return 2
-    sys.path.insert(0, HERE)
     if language == "hlsl":
-        import shader_tools
         # No dxc starts on a system that cannot hold it to its limit.
         subprocess.run([*LIMIT, "true"], check=True)
         shader_tools.refuse_unpinned("gen_shader_words", ("dxc",))
     with tempfile.TemporaryDirectory() as folder:
         asked = Metal(folder) if language == "metal" else Hlsl(folder)
-        sorted_words = asked.sort(asked.words())
-        words = {w for w, forms in sorted_words.items() if "value" in forms}
-        names = {w for w, forms in sorted_words.items() if "function" in forms} - words
-        objects = set(sorted_words) - words - names
-        functions = asked.functions(sorted(objects))
+        found = asked.sort(asked.words())
+        words = {w for w, forms in found.items() if "value" in forms}
+        lists = {"WORDS": words, "NAMES": set(found) - words,
+                 "FUNCTIONS": set(asked.functions(found)) - words}
+        half = section(language.upper(), asked.measured(), lists)
     title = language.upper()
-    half = section(title, words, names, objects, functions)
     with open(TABLE, encoding="utf-8") as f:
         text = f.read()
     start, end = f"# {title} begins.\n", f"# {title} ends.\n"
@@ -364,8 +318,7 @@ def main():
     _, tail = rest.split(end)
     with open(TABLE, "w", encoding="utf-8", newline="\n") as f:
         f.write(head + start + half + end + tail)
-    print(f"{language}: {len(words)} words, {len(names)} names, {len(objects)} objects, "
-          f"{len(functions)} functions")
+    print(f"{language}: " + ", ".join(f"{len(w)} {name}" for name, w in lists.items()))
     return 0
 
 

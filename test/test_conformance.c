@@ -3504,8 +3504,9 @@ static void CheckNames(mrhiDevice* device)
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
     // The bits of 0.25 * 12, of 0.25 - 1 * 2 and of 0.25 - 2 * 3, then
-    // 9 - 2, 7 * 10 and the bits of 0.25.
-    static const uint32_t kWanted[6] = {0x40400000u, 0xBFE00000u, 0xC0B80000u, 7, 70, 0x3E800000u};
+    // 9 - 2, 7 * 10, the bits of 0.25 and four times 0.25 * 20.
+    static const uint32_t kWanted[7] = {0x40400000u, 0xBFE00000u, 0xC0B80000u, 7,
+                                        70,          0x3E800000u, 20};
     mrhiResourceId output = Declared(device, sizeof(kWanted));
     const mrhiAccess write = Whole(output, mrhi_accessStorageWrite);
     mrhiPassId dispatch = CopyPass(device, &write, 1);
@@ -3525,12 +3526,12 @@ static void CheckNames(mrhiDevice* device)
               mrhiPass_End(device, read) == mrhi_success,
           "dispatched and read");
     Finish(device, 1);
-    uint32_t got[6] = {0};
+    uint32_t got[7] = {0};
     size_t taken = 0;
     CHECK(mrhiRequest_TakeReadback(device, result, got, sizeof(got), &taken) == mrhi_success &&
               taken == sizeof(got),
           "read back");
-    for (uint32_t i = 0; s_runs && i < 6; ++i)
+    for (uint32_t i = 0; s_runs && i < 7; ++i)
     {
         if (got[i] != kWanted[i])
         {

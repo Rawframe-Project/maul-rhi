@@ -57,6 +57,12 @@ uint bits(float as_type, float asuint)
     return floatBitsToUint(as_type) + floatBitsToUint(asuint);
 }
 
+// Metal packs four floats of 0 to 1 into four bytes.
+uint pack_float_to_unorm4x8(vec4 v)
+{
+    return uint(v.x + v.y + v.z + v.w);
+}
+
 void main()
 {
     // 0 in the only workgroup, which no compiler can know.
@@ -70,4 +76,5 @@ void main()
     outputs.values[3] = uint(rotate(zero + 9, 2));
     outputs.values[4] = uint(popcount(zero + 7));
     outputs.values[5] = bits(quarter, float(zero));
+    outputs.values[6] = pack_float_to_unorm4x8(vec4(quarter * 20.0));
 }

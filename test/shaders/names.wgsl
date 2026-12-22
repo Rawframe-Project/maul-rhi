@@ -33,6 +33,10 @@ fn bits(as_type: f32, asuint: f32) -> u32 {
     return bitcast<u32>(as_type) + bitcast<u32>(asuint);
 }
 
+fn pack_float_to_unorm4x8(v: vec4f) -> u32 {
+    return u32(v.x + v.y + v.z + v.w);
+}
+
 @compute @workgroup_size(1)
 fn cs(@builtin(workgroup_id) group: vec3u) {
     let zero = i32(group.x);
@@ -45,4 +49,5 @@ fn cs(@builtin(workgroup_id) group: vec3u) {
     outputs[3] = u32(rotate(zero + 9, 2));
     outputs[4] = u32(popcount(zero + 7));
     outputs[5] = bits(quarter, f32(zero));
+    outputs[6] = pack_float_to_unorm4x8(vec4f(quarter * 20.0));
 }

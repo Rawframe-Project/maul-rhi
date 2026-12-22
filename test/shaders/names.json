@@ -2,6 +2,6 @@
   "root_block_bytes": 0,
   "entries": [{"name": "cs", "stage": "compute", "workgroup": [1, 1, 1]}],
   "bindings": [
-    {"table": 0, "slot": 0, "kind": "storage_buffer", "stages": ["compute"], "min_size": 24}
+    {"table": 0, "slot": 0, "kind": "storage_buffer", "stages": ["compute"], "min_size": 28}
   ]
 }

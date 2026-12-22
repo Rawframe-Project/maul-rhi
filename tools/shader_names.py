@@ -53,44 +53,20 @@ class NameClash(ValueError):
 
 
 class Language:
-    """A target's names (tools/shader_words.py), and the letters of its
-    types in a signature."""
+    """A target's names (tools/shader_words.py)."""
 
-    def __init__(self, title, words, names, objects, functions, types):
+    def __init__(self, title, words, names, functions):
         self.title = title
         self.words = words
         self.names = names
-        self.objects = names | objects
-        self.functions = {name: set(taken.split()) for members, taken in functions
-                          for name in members.split()}
-        self.types = types
-        self.all = words | self.objects | set(self.functions)
-
-    def takes(self, name, parameters):
-        """Whether a function of the shader's with this name and these
-        parameters, each its tokens, is one the target has."""
-        if "*" in self.functions.get(name, ()):
-            return True
-        signature = ""
-        for tokens_of_one in parameters:
-            found = [re.fullmatch(r"([a-z_]\w*?)([234]?)", t) for t in tokens_of_one]
-            found = [m for m in found if m is not None and m.group(1) in self.types]
-            if len(found) != 1 or "[" in tokens_of_one:
-                return False
-            out = "&" in tokens_of_one and "const" not in tokens_of_one
-            out = out or "out" in tokens_of_one or "inout" in tokens_of_one
-            signature += self.types[found[0].group(1)] + ("v" if found[0].group(2) else "1")
-            signature += "&" if out else ""
-        return signature in self.functions.get(name, ())
+        self.functions = functions
+        self.all = words | names | functions
 
 
 METAL = Language("Metal", shader_words.METAL_WORDS, shader_words.METAL_NAMES,
-                 shader_words.METAL_OBJECTS, shader_words.METAL_FUNCTIONS,
-                 {"float": "f", "half": "h", "int": "i", "uint": "u", "short": "s",
-                  "ushort": "t", "long": "l", "ulong": "m", "char": "c", "uchar": "d",
-                  "bool": "b"})
+                 shader_words.METAL_FUNCTIONS)
 HLSL = Language("HLSL", shader_words.HLSL_WORDS, shader_words.HLSL_NAMES,
-                shader_words.HLSL_OBJECTS, shader_words.HLSL_FUNCTIONS, {})
+                shader_words.HLSL_FUNCTIONS)
 
 
 def words_of(text):
@@ -191,8 +167,7 @@ class Walk:
             self.clash(whose, word)
         elif scope.kind == "text":
             function = self.words[at + 1:at + 2] == ["("]
-            if word in (self.language.names if function else self.language.objects) or (
-                    function and self.language.takes(word, parameters(self.words, at + 1))):
+            if word in self.language.names or (function and word in self.language.functions):
                 self.clash(whose, word)
 
     def meet_own(self, at, whose, word):
@@ -295,27 +270,6 @@ class Walk:
             at += 1
             depth += {"[": 1, "[[": 2, "]": -1}.get(self.words[at], 0)
         return at
-
-
-def parameters(words, at):
-    """The parameters' types of the function whose parenthesis is at a
-    token, each without what does not choose between overloads."""
-    types = []
-    current = []
-    depth = 0
-    for word in words[at:]:
-        depth += (word == "(") - (word == ")")
-        if word == "(" and depth == 1:
-            continue
-        if depth == 0 or (word == "," and depth == 1):
-            if current:
-                types.append(current)
-            current = []
-            if depth == 0:
-                break
-        else:
-            current.append(word)
-    return types
 
 
 def clashes(text, marks, language, entry=None):
@@ -428,7 +382,14 @@ SELF_TEST = [
     ("a function with a target function's parameters", "METAL", "cs", {1: "popcount"},
      "int @1(thread const int& v) { return v; }", {1: "popcount_"}),
     ("a function with other parameters", "METAL", "cs", {1: "rotate"},
-     "float2 @1(thread const float2& v, thread const float& a) { return v * a; }", {}),
+     "float2 @1(thread const float2& v, thread const float& a) { return v * a; }",
+     {1: "rotate_"}),
+    ("a function Metal has for float4 only", "METAL", "cs", {1: "pack_float_to_unorm4x8"},
+     "uint @1(thread const float4& v) { return 1u; }", {1: "pack_float_to_unorm4x8_"}),
+    ("a function neither language has", "HLSL", None, {1: "rotate"},
+     "float2 @1(float2 v, float a) { return v * a; }", {}),
+    ("an entry point named like a function", "METAL", "clamp", {1: "f"},
+     "kernel void clamp(uint i) {} float @1(float p) { return clamp(p, p, p); }", {}),
     ("a type named like a function", "METAL", "cs", {1: "clamp"},
      "struct @1 { float a; };", {1: "clamp_"}),
     ("a new name that is taken", "METAL", "cs", {1: "f", 2: "mix", 3: "mix_"},
@@ -468,8 +429,11 @@ def names_of(code):
 
 
 def self_test():
-    """Whether each case gives the names it wants, and a text that changes
-    with its names is still cleared."""
+    """Whether each case gives the names it wants, a text that changes
+    with its names is still cleared, and the table was measured with what
+    the cook uses."""
+    import mrhi_msl
+    import shader_tools
     wrong = 0
     for what, target, entry, names, text, wanted in SELF_TEST:
         def cross(code, text=text):
@@ -493,7 +457,17 @@ def self_test():
     if clear(module_of({1: "mix"}), uneven, METAL)[0] != uneven(module_of({1: "mix_"})):
         wrong += 1
         print("self-test: a text that changes with its names is not cleared", file=sys.stderr)
-    print(f"self-test: {len(SELF_TEST) + 1 - wrong} of {len(SELF_TEST) + 1} cases right")
+    # A newer compiler may have names the table does not.
+    versions = f"MSL {mrhi_msl.MSL_VERSION} and {mrhi_msl.HEAP_MSL_VERSION}"
+    for half, used, measured in (
+            ("hlsl", shader_tools.PINNED["dxc"], shader_words.HLSL_MEASURED[0]),
+            ("metal", versions, shader_words.METAL_MEASURED[0])):
+        if used != measured:
+            wrong += 1
+            print(f"self-test: the cook uses {used}, and tools/shader_words.py was measured with "
+                  f"{measured}: run tools/gen_shader_words.py {half}", file=sys.stderr)
+    cases = len(SELF_TEST) + 3
+    print(f"self-test: {cases - wrong} of {cases} cases right")
     return 1 if wrong else 0
 
 
