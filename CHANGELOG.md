@@ -5,6 +5,57 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.39.3](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.2...v0.39.3) (2026-12-22)
+
+### Added
+
+- For drivers built outside the tree, the mustpass list
+  `conformance/mustpass/spi-23.txt` adds `binding.names`: a shader whose
+  functions, a parameter and a member have names that HLSL or Metal
+  uses itself, and which reads back which function ran. The SPI stays at
+  version 23
+  ([#668](https://github.com/Rawframe-Project/maul-rhi/pull/668)).
+
+### Changed
+
+- On Direct3D 12, a frame's transient textures and buffers are kept for
+  the frames after it, where each submit made them anew. That costs less
+  on the CPU and on the GPU, where the first use of a new texture is
+  dear. On an RTX 5080, a frame of 158 passes with targets of 1024 by
+  1024 went from 0.44 ms to 0.33 ms in `mrhiDevice_SubmitFrame` and from
+  0.18 ms to 0.10 ms on the GPU with 15 transient textures and 19
+  buffers, and from 1.3 ms to 0.5 ms and from 1.2 ms to 0.24 ms with 200
+  textures. A frame that declares other transients than the last makes
+  only those that are new, or all of them when it needs more memory.
+  What is kept lies in the memory the frames already had, and goes once
+  it is unused for some frames. A device
+  takes 576 KB more CPU memory at the default budgets, and more with a
+  larger `frameResources`.
+  ([#671](https://github.com/Rawframe-Project/maul-rhi/pull/671))
+
+### Fixed
+
+- MSL and DXIL cooked by `tools/mrhi_msl.py` and `tools/mrhi_dxil.py`
+  keep a shader's own names apart from those of the language they are
+  written in. On Direct3D 12, a shader's own function named like one of
+  HLSL's, such as `saturate`, `lerp` or `mad`, was replaced by HLSL's
+  without a word, so the shader computed something else than on Vulkan.
+  On Metal, a value named like a function it calls, such as
+  `level(level)`, made the pipeline fail. Such names are now replaced in
+  the native code. Shader cooks see it: cook again any shader with such
+  a name, and copy two more files, `tools/shader_names.py` and
+  `tools/shader_words.py`, where the tools are copied. A function that
+  only shares its name with one of Metal's worked before; it gets
+  another name in the MSL too, and computes the same. Metal cannot take
+  every name for an entry point: one named like a keyword, or like
+  something its own text needs, is refused with a message, since a
+  program asks for it by name. Other shaders give the same native code,
+  and containers cooked before still load. Each entry is now crossed
+  twice, so a cook takes longer.
+  ([#668](https://github.com/Rawframe-Project/maul-rhi/pull/668),
+  closes [#666](https://github.com/Rawframe-Project/maul-rhi/issues/666)
+  and [#667](https://github.com/Rawframe-Project/maul-rhi/issues/667))
+
 ## [0.39.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.1...v0.39.2) (2026-12-22)
 
 ### Added
