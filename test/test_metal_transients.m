@@ -18,6 +18,7 @@
 #include "maul-rhi/encoder.h"
 #include "maul-rhi/frame.h"
 #include "maul-rhi/instance.h"
+#include "maul-rhi/metal.h"
 #include "maul-rhi/resources.h"
 
 #import <Metal/Metal.h>
@@ -105,11 +106,36 @@ typedef struct Ran
     mrhiRequestId token;
     mrhiRequestId reads[OWN];
     uint32_t number;
+    // The program's command buffer, which it keeps until the frame is done.
+    id<MTLCommandBuffer> waiting;
 } Ran;
 
+// The program's command buffer that waits for the event to reach 1, or nil
+// where the frame is to run at once.
+static id<MTLCommandBuffer> Waiting(mrhiDevice* device, id<MTLSharedEvent> event)
+{
+    void* native = nullptr;
+    void* queue = nullptr;
+    CHECK(event == nil || mrhiDevice_GetMetalDevice(device, &native, &queue) == mrhi_success,
+          "the device's queue");
+    if (queue == nullptr)
+    {
+        return nil;
+    }
+    id<MTLCommandBuffer> commands = nil;
+    @autoreleasepool
+    {
+        commands = [[(id<MTLCommandQueue>)queue commandBuffer] retain];
+        [commands encodeWaitForEvent:event value:1];
+    }
+    return commands;
+}
+
 // Submits a frame that clears targets of a size and fills a buffer, each
-// with the frame's own values, and reads them back.
-static Ran Submitted(mrhiDevice* device, uint32_t size)
+// with the frame's own values, and reads them back. Held by an event, its
+// last pass is a native one that waits for it, so the frame runs until the
+// suite signals.
+static Ran Submitted(mrhiDevice* device, uint32_t size, id<MTLSharedEvent> held)
 {
     static uint32_t frames;
     Ran ran = {.number = ++frames % 256};
@@ -143,6 +169,13 @@ static Ran Submitted(mrhiDevice* device, uint32_t size)
     reads[TARGETS] = Whole(own[TARGETS], mrhi_accessCopySource);
     mrhiPassId filling = AddedPass(device, &write, 1);
     mrhiPassId reading = AddedPass(device, reads, OWN);
+    id<MTLCommandBuffer> waiting = Waiting(device, held);
+    mrhiPassDef nativeDef = mrhiDefaultPassDef();
+    nativeDef.neverCull = true;
+    nativeDef.native = true;
+    mrhiPassId native = {0};
+    CHECK(waiting == nil || mrhiAddPass(device, &nativeDef, &native) == mrhi_success,
+          "a native pass");
     uint8_t bytes[WORDS];
     memset(bytes, (int)ran.number, sizeof(bytes));
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
@@ -167,9 +200,15 @@ static Ran Submitted(mrhiDevice* device, uint32_t size)
     }
     CHECK(mrhiPass_ReadBuffer(device, reading, own[TARGETS], 0, 4, &ran.reads[TARGETS]) ==
                   mrhi_success &&
-              mrhiPass_End(device, reading) == mrhi_success &&
-              mrhiDevice_SubmitFrame(device, &ran.token) == mrhi_success,
-          "submitted");
+              mrhiPass_End(device, reading) == mrhi_success,
+          "read");
+    CHECK(waiting == nil ||
+              (mrhiPass_Begin(device, native) == mrhi_success &&
+               mrhiPass_SetMetalCommands(device, native, (void*)waiting) == mrhi_success &&
+               mrhiPass_End(device, native) == mrhi_success),
+          "the native pass recorded");
+    CHECK(mrhiDevice_SubmitFrame(device, &ran.token) == mrhi_success, "submitted");
+    ran.waiting = waiting;
     return ran;
 }
 
@@ -182,6 +221,7 @@ static void Finish(mrhiDevice* device, const Ran* ran)
     {
         CHECK(record.outcome == mrhi_success, "an answer a success");
     }
+    [ran->waiting release];
     uint8_t number = (uint8_t)ran->number;
     for (uint32_t i = 0; i < OWN; ++i)
     {
@@ -207,7 +247,7 @@ static uint32_t RunSome(mrhiDevice* device, uint32_t size, uint32_t frames, uint
         {
             Finish(device, &running[(i - overlap) % FLIGHT]);
         }
-        running[i % FLIGHT] = Submitted(device, size);
+        running[i % FLIGHT] = Submitted(device, size, nil);
     }
     for (uint32_t i = frames < overlap ? 0 : frames - overlap; i < frames; ++i)
     {
@@ -233,8 +273,10 @@ static void CheckPurged(mrhiDevice* device)
 {
     CHECK(RunSome(device, 64, 1, 1) == OWN, "the first frame makes its own");
     CHECK(InState(MTLPurgeableStateVolatile) == OWN, "purgeable between frames");
-    Ran ran = Submitted(device, 64);
+    id<MTLSharedEvent> event = [s_metal newSharedEvent];
+    Ran ran = Submitted(device, 64, event);
     CHECK(InState(MTLPurgeableStateNonVolatile) == OWN, "and not while one runs");
+    event.signaledValue = 1;
     // Without a call of the library: a program in the background makes
     // none.
     for (uint32_t i = 0; i < 2000 && InState(MTLPurgeableStateVolatile) != OWN; ++i)
@@ -247,6 +289,7 @@ static void CheckPurged(mrhiDevice* device)
     {
         (void)[s_objects[i] setPurgeableState:MTLPurgeableStateEmpty];
     }
+    [event release];
     CHECK(RunSome(device, 64, 2, 1) == 0, "a purged set used again");
     for (uint32_t i = 0; i < OWN; ++i)
     {

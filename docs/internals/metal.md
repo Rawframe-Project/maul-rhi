@@ -67,7 +67,7 @@ The third row shows that it is the memory and not the texture. Neither the load 
 
 - **Sets.** A frame takes a whole set that no running frame uses, the one used last first, so a device holds as many sets as its frames overlap, at most 3. In a set it finds each resource by what it is made from.
 - **Purgeable.** From a frame's last completion on, its set's memory is volatile: the system takes it back when it runs short, and the next frame's first use prepares it again. The completion handler marks it, so it holds for a program that stops asking, as one that a phone puts in the background. Metal puts a small buffer in memory it shares among several, which stays.
-- **Room.** Beside a frame's own transients a set keeps those of the frames before, the newest first, as far as the bytes of its largest frame of late go. So it holds at most twice such a frame, also while a window is dragged and each frame has a size of its own.
+- **Room.** Beside a frame's own transients a set keeps those of the frames before, the newest first, as far as the bytes of its largest frame of late go. So between frames it holds at most twice such a frame, also while a window is dragged and each frame has a size of its own; while a frame runs that finds none of its own kept, that frame's come on top. A program that takes turns between three or more frames with nothing in common finds little kept ([#688](https://github.com/Rawframe-Project/maul-rhi/issues/688)).
 - **Letting go.** A transient that 8 of its set's frames in a row did not use is released, and so are a whole set's when none of the last 8 frames took it.
 
 ## Timestamps
