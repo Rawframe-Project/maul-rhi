@@ -38,14 +38,21 @@ mrhiVulkanFrameTexture mrhiVulkanFrameImage(const mrhiVulkanRecording* recording
         const mrhiVulkanTexture* object =
             &recording->frames->objects->textures[resource->handle - 1];
         texture.image = object->image;
+        texture.number = object->number;
         texture.lasting = !object->adopted || !object->ended;
+    }
+    else if (resource->kind == mrhiDriverSurfaceImage)
+    {
+        const mrhiVulkanViewed acquired = mrhiVulkanSwapchainImage(
+            recording->frames->swapchains, resource->handle, resource->image);
+        texture.image = acquired.image;
+        texture.number = acquired.number;
     }
     else
     {
-        texture.image = resource->kind == mrhiDriverSurfaceImage
-                            ? mrhiVulkanSwapchainImage(recording->frames->swapchains,
-                                                       resource->handle, resource->image)
-                            : recording->slot->transients.used[index1 - 1].image;
+        const mrhiVulkanTransient* transient = &recording->slot->transients.used[index1 - 1];
+        texture.image = transient->image;
+        texture.number = transient->number;
     }
     return texture;
 }
@@ -82,7 +89,8 @@ static VkImageView TakeView(mrhiVulkanRecording* recording, const mrhiVulkanFram
     mrhiVulkanSlot* slot = recording->slot;
     VkImageView view = VK_NULL_HANDLE;
     bool kept = texture->lasting;
-    VkResult result = mrhiVulkanTakeView(recording->frames->views, texture->image, shape,
+    const mrhiVulkanViewed viewed = {texture->image, texture->number};
+    VkResult result = mrhiVulkanTakeView(recording->frames->views, &viewed, shape,
                                          recording->frames->submitted + 1, &view, &kept);
     if (result != VK_SUCCESS)
     {

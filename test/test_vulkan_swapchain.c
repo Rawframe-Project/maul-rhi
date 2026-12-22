@@ -399,15 +399,13 @@ static void TestViews(void)
 {
     mrhiVulkanSwapchains swapchains;
     uint64_t old = Configured(&swapchains, 1);
-    const mrhiVulkanSwapchain* slot = mrhiVulkanSwapchainOf(&swapchains, old);
     const mrhiVulkanViewShape shape = {.format = mrhi_formatBgra8Unorm, .mips = 1, .layers = 1};
     for (uint32_t i = 0; i < 3; ++i)
     {
+        const mrhiVulkanViewed image = mrhiVulkanSwapchainImage(&swapchains, old, i + 1);
         VkImageView view = VK_NULL_HANDLE;
         bool kept = true;
-        CHECK(mrhiVulkanTakeView(&s_views, slot->images[i], &shape, 1, &view, &kept) ==
-                      VK_SUCCESS &&
-                  kept,
+        CHECK(mrhiVulkanTakeView(&s_views, &image, &shape, 1, &view, &kept) == VK_SUCCESS && kept,
               "a view of an image");
     }
     CHECK(s_viewsAlive == 3, "a view of each image");

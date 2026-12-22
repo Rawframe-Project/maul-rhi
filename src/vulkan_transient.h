@@ -36,13 +36,13 @@ typedef struct mrhiVulkanShape
     mrhiFormat viewFormats[MRHI_VIEW_FORMATS];
 } mrhiVulkanShape;
 
-// A transient: its image or its buffer, the memory of its own a target
-// kept on chip has, the memory types it takes, whether it has its memory
-// yet, whether another of the running frame had it before, and the slot's
-// frames since one used it.
+// A transient: its image with its number (vulkan_view.h) or its buffer, the memory of its own a
+// target kept on chip has, the memory types it takes, whether it has its memory yet, whether
+// another of the running frame had it before, and the slot's frames since one used it.
 typedef struct mrhiVulkanTransient
 {
     VkImage image;
+    uint64_t number;
     VkBuffer buffer;
     VkDeviceMemory own;
     mrhiVulkanShape shape;

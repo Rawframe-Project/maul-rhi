@@ -22,7 +22,7 @@
 
 static void Destroy(const mrhiVulkanMaker* maker, mrhiVulkanTransient* transient)
 {
-    mrhiVulkanDropViews(maker->views, transient->image, true);
+    mrhiVulkanDropViews(maker->views, transient->number, true);
     maker->api->vkDestroyImage(maker->device, transient->image, nullptr);
     maker->api->vkDestroyBuffer(maker->device, transient->buffer, nullptr);
     maker->api->vkFreeMemory(maker->device, transient->own, nullptr);
@@ -173,6 +173,7 @@ static VkResult Make(const mrhiVulkanMaker* maker, const mrhiDriverResource* res
         mrhiVulkanImage image;
         mrhiVulkanImageOf(&def, maker->depthStencil, maker->sharing, &image);
         result = maker->api->vkCreateImage(maker->device, &image.info, nullptr, &transient->image);
+        transient->number = mrhiVulkanNumberImages(maker->views, 1);
         const VkImageMemoryRequirementsInfo2 query = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, .image = transient->image};
         if (result == VK_SUCCESS)

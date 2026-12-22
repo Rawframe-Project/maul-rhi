@@ -6,15 +6,14 @@
 // same again and again, and making one costs the CPU about 0.4 us. A view
 // never changes, so one serves every frame in flight.
 //
-// A view is found by its image's handle, and a handle may come back for
-// another image. So each place that destroys an image, and the end of a
-// texture made from the program's image, forgets its views first.
+// A view is found by its image's number, never by the handle, which may
+// come back for another image. What ends an image lets its views go with
+// it, so that none waits to be unused for long.
 
 #include "vulkan_view.h"
 
 #include "invariant.h"
 #include "vulkan_adapter.h"
-#include "vulkan_label.h"
 
 #include <string.h>
 
@@ -34,15 +33,15 @@ static uint64_t Mix(uint64_t hash, uint64_t value)
     return hash ^ (hash >> 32);
 }
 
-static uint32_t* ImageBucket(const mrhiVulkanViews* views, VkImage image)
+static uint32_t* ImageBucket(const mrhiVulkanViews* views, uint64_t number)
 {
-    return &views->byImage[Mix(0, MRHI_VULKAN_HANDLE(image)) & (views->bucketCount - 1)];
+    return &views->byImage[Mix(0, number) & (views->bucketCount - 1)];
 }
 
-static uint32_t* ShapeBucket(const mrhiVulkanViews* views, VkImage image,
+static uint32_t* ShapeBucket(const mrhiVulkanViews* views, uint64_t number,
                              const mrhiVulkanViewShape* shape)
 {
-    uint64_t hash = Mix(0, MRHI_VULKAN_HANDLE(image));
+    uint64_t hash = Mix(0, number);
     hash = Mix(hash, (uint64_t)shape->type << 32 | (uint64_t)shape->format);
     hash = Mix(hash, (uint64_t)shape->aspects << 32 | shape->usage);
     hash = Mix(hash, (uint64_t)shape->mip << 32 | shape->mips);
@@ -82,7 +81,7 @@ static void Unlink(mrhiVulkanViews* views, uint32_t index1)
 {
     const mrhiVulkanView* entry = &views->entries[index1 - 1];
     Unorder(views, index1);
-    uint32_t* link = ShapeBucket(views, entry->image, &entry->shape);
+    uint32_t* link = ShapeBucket(views, entry->number, &entry->shape);
     while (*link != index1)
     {
         MRHI_ASSERT(*link != 0);
@@ -90,7 +89,7 @@ static void Unlink(mrhiVulkanViews* views, uint32_t index1)
     }
     *link = entry->next;
     *(entry->imageBefore != 0 ? &views->entries[entry->imageBefore - 1].imageAfter
-                              : ImageBucket(views, entry->image)) = entry->imageAfter;
+                              : ImageBucket(views, entry->number)) = entry->imageAfter;
     if (entry->imageAfter != 0)
     {
         views->entries[entry->imageAfter - 1].imageBefore = entry->imageBefore;
@@ -125,14 +124,23 @@ static uint32_t TakeEntry(mrhiVulkanViews* views)
     return index1;
 }
 
-VkResult mrhiVulkanTakeView(mrhiVulkanViews* views, VkImage image, const mrhiVulkanViewShape* shape,
-                            uint64_t serial, VkImageView* viewOut, bool* keep)
+uint64_t mrhiVulkanNumberImages(mrhiVulkanViews* views, uint32_t count)
 {
-    uint32_t* bucket = ShapeBucket(views, image, shape);
+    uint64_t first = views->numbers + 1;
+    views->numbers += count;
+    return first;
+}
+
+VkResult mrhiVulkanTakeView(mrhiVulkanViews* views, const mrhiVulkanViewed* image,
+                            const mrhiVulkanViewShape* shape, uint64_t serial, VkImageView* viewOut,
+                            bool* keep)
+{
+    MRHI_ASSERT(image->number != 0);
+    uint32_t* bucket = ShapeBucket(views, image->number, shape);
     for (uint32_t at = *keep ? *bucket : 0; at != 0; at = views->entries[at - 1].next)
     {
         const mrhiVulkanView* entry = &views->entries[at - 1];
-        if (entry->image == image && IsSame(&entry->shape, shape))
+        if (entry->number == image->number && IsSame(&entry->shape, shape))
         {
             Unorder(views, at);
             Order(views, at, serial);
@@ -147,7 +155,7 @@ VkResult mrhiVulkanTakeView(mrhiVulkanViews* views, VkImage image, const mrhiVul
     const VkImageViewCreateInfo info = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .pNext = &usage,
-        .image = image,
+        .image = image->image,
         .viewType = shape->type,
         .format = mrhiVulkanFormat(shape->format, views->depthStencil),
         .subresourceRange = {shape->aspects, shape->mip, shape->mips, shape->layer, shape->layers},
@@ -164,10 +172,10 @@ VkResult mrhiVulkanTakeView(mrhiVulkanViews* views, VkImage image, const mrhiVul
         return VK_SUCCESS;
     }
     // Giving an entry up may have changed the bucket's first.
-    uint32_t* siblings = ImageBucket(views, image);
+    uint32_t* siblings = ImageBucket(views, image->number);
     views->entries[index1 - 1] = (mrhiVulkanView){
         .view = *viewOut,
-        .image = image,
+        .number = image->number,
         .shape = *shape,
         .next = *bucket,
         .imageAfter = *siblings,
@@ -182,18 +190,18 @@ VkResult mrhiVulkanTakeView(mrhiVulkanViews* views, VkImage image, const mrhiVul
     return VK_SUCCESS;
 }
 
-void mrhiVulkanDropViews(mrhiVulkanViews* views, VkImage image, bool idle)
+void mrhiVulkanDropViews(mrhiVulkanViews* views, uint64_t number, bool idle)
 {
     if (views->taken == 0)
     {
         return;
     }
-    uint32_t at = *ImageBucket(views, image);
+    uint32_t at = *ImageBucket(views, number);
     while (at != 0)
     {
         mrhiVulkanView* entry = &views->entries[at - 1];
         uint32_t after = entry->imageAfter;
-        if (entry->image == image)
+        if (entry->number == number)
         {
             Unlink(views, at);
             if (idle || entry->serial <= views->finished)

@@ -73,10 +73,11 @@ A frame slot keeps the transient images and buffers of its frames (`vulkan_trans
 
 ## Views
 
-The device keeps the image views its frames take for targets and bindings (`vulkan_view.c`). A frame like the engine's takes 2,062 views of far fewer images, at 0.4 us each on an RTX 5080. A view never changes, so one serves every frame in flight, found by its image's handle and its shape: type, format, aspects, mips, layers and the one use it has.
+The device keeps the image views its frames take for targets and bindings (`vulkan_view.c`). A frame like the engine's takes 2,062 views of far fewer images, at 0.4 us each on an RTX 5080. A view never changes, so one serves every frame in flight, found by its image and its shape: type, format, aspects, mips, layers and the one use it has.
 
-- **A handle that comes back.** Vulkan may give a new image the handle of one destroyed. So whatever ends an image forgets its views first: a texture as it retires, a transient, and a swapchain's images with the swapchain. An image the program lent is the program's to destroy once its frames have finished, so its views are forgotten as the texture is destroyed. A frame open at that moment may still use it, and keeps no view it takes of it.
-- **Frames in flight.** A forgotten view that a frame may still use is destroyed as that frame finishes.
+- **A handle that comes back.** Vulkan may give a new image the handle of one destroyed, and a program may destroy an image it lent while the texture made from it still exists. So a view is found by a number that the device gives each image once, never by the handle: a new image meets no view of an old one, in whatever order the two went.
+- **An image's end** lets its views go with it: a texture as it retires, a transient, and a swapchain's images with the swapchain. An image the program lent is the program's to destroy once its frames have finished, so its views go as the texture is destroyed. A frame open at that moment may still use it, and keeps no view it takes of it.
+- **Frames in flight.** A view let go that a frame may still use is destroyed as that frame finishes.
 - **Room.** There is an entry of 80 bytes for each texture and each frame resource the budgets allow. A full table gives up the view used longest ago, and where the frames in flight use them all, the frame makes a view and destroys it as it finishes. One that 16 frames in a row did not use goes.
 - **A frame that fails** leaves its views kept; none of its commands run.
 

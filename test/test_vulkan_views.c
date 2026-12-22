@@ -45,6 +45,10 @@ static bool s_refuse;
 // Each image's life, raised as its handle names another; the last frame
 // finished, and whether nothing runs.
 static uint32_t s_lives[IMAGES];
+// The number the views of each handle's image are found by, and one more
+// than the last given.
+static uint64_t s_numbers[IMAGES] = {1, 2, 3, 4, 5};
+static uint64_t s_nextNumber = IMAGES + 1;
 // The last frame that may use a lent image whose texture has ended, 0 for
 // one that has not: once it has finished, the handle names another.
 static uint64_t s_ended[IMAGES];
@@ -98,6 +102,13 @@ static VKAPI_ATTR void VKAPI_CALL DestroyView(VkDevice device, VkImageView view,
     --s_alive;
 }
 
+// Lets a handle name another image, with a number of its own.
+static void Reborn(uint32_t image)
+{
+    ++s_lives[image];
+    s_numbers[image] = s_nextNumber++;
+}
+
 static mrhiVulkanDevice s_api = {
     .vkCreateImageView = CreateView,
     .vkDestroyImageView = DestroyView,
@@ -144,7 +155,8 @@ static int Take(mrhiVulkanViews* views, uint32_t image, uint32_t shape, uint64_t
         .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
     };
     bool kept = s_ended[image] == 0;
-    if (mrhiVulkanTakeView(views, ImageOf(image), &asked, frame, viewOut, &kept) != VK_SUCCESS)
+    const mrhiVulkanViewed of = {ImageOf(image), s_numbers[image]};
+    if (mrhiVulkanTakeView(views, &of, &asked, frame, viewOut, &kept) != VK_SUCCESS)
     {
         return -1;
     }
@@ -175,8 +187,8 @@ static void TestByHand(uint32_t buckets)
           "one view for two frames in flight");
     CHECK(Take(&views, 0, 1, 2, &again) == 1 && again != first, "another shape is another view");
     // The image goes while both frames run, and its handle comes back.
-    mrhiVulkanDropViews(&views, ImageOf(0), false);
-    ++s_lives[0];
+    mrhiVulkanDropViews(&views, s_numbers[0], false);
+    Reborn(0);
     CHECK(s_alive == 2 && Take(&views, 0, 0, 3, &again) == 1 && again != first,
           "a handle that came back gets its own view");
     Finish(&views, 1);
@@ -187,14 +199,25 @@ static void TestByHand(uint32_t buckets)
     CHECK(s_alive == 1, "one unused for less than the limit stays");
     Finish(&views, 3 + MRHI_VULKAN_IDLE_VIEWS);
     CHECK(s_alive == 0, "one unused for the limit goes");
+    // A handle that names another image while the old one's texture still
+    // exists, as a program may do with an image it lent.
+    uint64_t old = s_numbers[3];
+    CHECK(Take(&views, 3, 0, s_finished, &first) == 1, "a view of a lent image");
+    Reborn(3);
+    CHECK(Take(&views, 3, 0, s_finished, &again) == 1 && again != first,
+          "the next image of the handle gets its own view");
+    mrhiVulkanDropViews(&views, old, false);
+    CHECK(s_alive == 1 && Take(&views, 3, 0, s_finished, &first) == 1 && first == again,
+          "and keeps it as the old texture ends");
+    mrhiVulkanDropViews(&views, s_numbers[3], false);
     CHECK(Take(&views, 1, 0, s_finished, &first) == 1 &&
               Take(&views, 2, 0, s_finished, &again) == 1,
           "views of two images");
-    mrhiVulkanDropViews(&views, ImageOf(1), false);
-    ++s_lives[1];
+    mrhiVulkanDropViews(&views, s_numbers[1], false);
+    Reborn(1);
     CHECK(s_alive == 1, "an image's end takes its own views only");
-    mrhiVulkanDropViews(&views, ImageOf(2), false);
-    ++s_lives[2];
+    mrhiVulkanDropViews(&views, s_numbers[2], false);
+    Reborn(2);
     // A frame that takes more than there is room for.
     uint64_t frame = s_finished + 1;
     VkImageView loose = VK_NULL_HANDLE;
@@ -216,7 +239,7 @@ static void TestByHand(uint32_t buckets)
     // A failed frame's views are kept, and may go as nothing runs them.
     mrhiVulkanFailViews(&views, frame + 1);
     s_made[(uintptr_t)loose - 1].frame = frame;
-    mrhiVulkanDropViews(&views, ImageOf(4), false);
+    mrhiVulkanDropViews(&views, s_numbers[4], false);
     CHECK(s_alive == CAPACITY - 1, "a failed frame holds no view");
     Close(&views);
     CHECK(s_alive == 0, "none left");
@@ -273,7 +296,7 @@ static void TestAtRandom(uint32_t buckets)
             {
                 if (s_ended[i] != 0 && s_ended[i] <= s_finished)
                 {
-                    ++s_lives[i];
+                    Reborn(i);
                     s_ended[i] = 0;
                 }
             }
@@ -292,7 +315,7 @@ static void TestAtRandom(uint32_t buckets)
             // frame may still take views of it, and no later one does.
             if (Random(40) == 0 && image != 0 && s_ended[image] == 0)
             {
-                mrhiVulkanDropViews(&views, ImageOf(image), false);
+                mrhiVulkanDropViews(&views, s_numbers[image], false);
                 s_ended[image] = frame;
             }
             image = NamedBy(image, frame);
@@ -319,13 +342,24 @@ static void TestAtRandom(uint32_t buckets)
         {
             submitted = frame;
         }
+        // A lent image may be destroyed before its texture, and its handle
+        // given again: the old views go later, unused or with the texture.
         uint32_t image = Random(IMAGES);
+        if (Random(5) == 0 && s_ended[image] == 0)
+        {
+            uint64_t old = s_numbers[image];
+            Reborn(image);
+            if (Random(2) == 0)
+            {
+                mrhiVulkanDropViews(&views, old, false);
+            }
+        }
         if (Random(3) == 0 && s_ended[image] == 0)
         {
             s_idle = Random(4) == 0;
-            mrhiVulkanDropViews(&views, ImageOf(image), s_idle);
+            mrhiVulkanDropViews(&views, s_numbers[image], s_idle);
             s_idle = false;
-            ++s_lives[image];
+            Reborn(image);
         }
     }
     s_idle = true;
