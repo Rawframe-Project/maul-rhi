@@ -156,16 +156,25 @@ static D3D12_RESOURCE_DESC Describe(const mrhiDriverResource* resource)
     return mrhiD3d12DescribeTexture(&def);
 }
 
-// Marks the frame's placed transients that another lies over.
+// Marks the frame's placed transients that another lies over. Each names
+// the one placed before it, so that a frame of many imports looks at its
+// transients only.
 static void MarkShared(mrhiD3d12Transients* set)
 {
+    uint32_t last = 0;
     for (uint32_t i = 0; i < set->usedCount; ++i)
     {
         mrhiD3d12Transient* one = &set->used[i];
         one->shared = false;
-        for (uint32_t j = 0; j < i && one->bytes > 0; ++j)
+        if (one->bytes == 0)
         {
-            mrhiD3d12Transient* other = &set->used[j];
+            continue;
+        }
+        one->before = last;
+        last = i + 1;
+        for (uint32_t at = one->before; at != 0; at = set->used[at - 1].before)
+        {
+            mrhiD3d12Transient* other = &set->used[at - 1];
             if (one->offset < other->offset + other->bytes &&
                 other->offset < one->offset + one->bytes)
             {
@@ -228,7 +237,7 @@ bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set, const mrhiD3d12Objects* o
         uint64_t bytes = needed && heap != nullptr ? resource->memoryBytes : 0;
         uint64_t offset = bytes > 0 ? resource->memoryOffset : 0;
         same = same && transient->bytes == bytes && transient->offset == offset;
-        bool shared = transient->shared;
+        bool shared = same && transient->shared;
         *transient = (mrhiD3d12Transient){.offset = offset, .bytes = bytes};
         made = made && (!needed || Take(set, objects, resource, transient, &table[i]));
         transient->shared = shared;

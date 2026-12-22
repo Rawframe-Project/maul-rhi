@@ -18,7 +18,8 @@
 // A transient: what it was made from, by which a later frame knows it,
 // the state a texture was left in whole, whether a later frame may use
 // it, whether another transient of its frame lay over its bytes (none
-// where it was not placed), and the slot's frames since one used it.
+// where it was not placed), the slot's frames since one used it, and the
+// frame slot of the one placed before it, plus 1, while they are compared.
 typedef struct mrhiD3d12Transient
 {
     ID3D12Resource* resource;
@@ -27,6 +28,7 @@ typedef struct mrhiD3d12Transient
     uint64_t bytes;
     D3D12_RESOURCE_STATES state;
     uint32_t idle;
+    uint32_t before;
     bool keep;
     bool shared;
 } mrhiD3d12Transient;
