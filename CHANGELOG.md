@@ -7,6 +7,15 @@ may change the API, the ABI and every data format.
 
 ## [0.39.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.1...v0.39.2) (2026-12-22)
 
+### Added
+
+- For drivers built outside the tree, the mustpass list
+  `conformance/mustpass/spi-23.txt` adds `binding.culled_draw`: a
+  compute pass writes a list and an indirect draw's instance count, and
+  the draw's vertex stage reads storage buffers and textures. The SPI
+  stays at version 23. Programs and shader cooks see nothing
+  ([#662](https://github.com/Rawframe-Project/maul-rhi/pull/662)).
+
 ### Changed
 
 - A frame whose passes declare many resources costs much less CPU time.
