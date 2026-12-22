@@ -20,8 +20,11 @@
 //
 // and two passes more here, which read the GPU's times. When the engine's
 // frame has changed, count it again and change this one with it.
+// The step "finish" is what the library does once a frame has finished.
 // Every triangle is empty, so the GPU's time is that of the passes, their
-// targets and their barriers. Skipped where there is no adapter.
+// targets and their barriers; it runs from the first drawing pass to the
+// last, so it leaves out the upload, and with it what a copy or a compute
+// queue costs. Skipped where there is no adapter.
 
 #include "bench_clock.h"
 #include "harness.h"
@@ -60,6 +63,8 @@
 #define WARM   60
 #define FRAMES 240
 #define RATE   60.0
+// The longest wait for a frame, in nanoseconds.
+#define WAIT UINT64_C(10000000000)
 
 // What a frame's steps are timed by.
 typedef enum Step
@@ -68,12 +73,13 @@ typedef enum Step
     stepCompile,
     stepRecord,
     stepSubmit,
+    stepFinish,
     stepGpu,
     stepCount,
 } Step;
 
-static const char* const kSteps[stepCount] = {"declare", "compile", "record", "submit",
-                                              "on the GPU"};
+static const char* const kSteps[stepCount] = {"declare", "compile", "record",
+                                              "submit",  "finish",  "on the GPU"};
 
 typedef struct Bench
 {
@@ -513,11 +519,16 @@ static void Run(Bench* bench, Frame* frame, double period, double* steps)
     mrhiRequestId token = {0};
     Check(bench, mrhiDevice_SubmitFrame(device, &token), "a frame submitted");
     const double submitted = BenchSeconds();
+    Check(bench, mrhiRequest_WaitFrame(device, token, WAIT), "a frame waited for");
+    const double waited = BenchSeconds();
+    // The library lets go of the frame's objects as it answers it.
     SampleWait(&bench->sample, token);
+    const double finished = BenchSeconds();
     steps[stepDeclare] = (declared - start) * 1e6;
     steps[stepCompile] = (compiled - declared) * 1e6;
     steps[stepRecord] = (recorded - compiled) * 1e6;
     steps[stepSubmit] = (submitted - recorded) * 1e6;
+    steps[stepFinish] = (finished - waited) * 1e6;
     uint64_t ticks[4] = {0};
     if (SampleTake(&bench->sample, times, ticks, sizeof(ticks)))
     {
