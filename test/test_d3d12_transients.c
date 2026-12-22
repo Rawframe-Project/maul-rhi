@@ -472,7 +472,7 @@ static mrhiPassId ClearedMip(mrhiDevice* device, mrhiResourceId target, uint32_t
 }
 
 // Each frame a transfer pass writes a texture and a graphics pass samples
-// it, so the frame leaves it in a state no compute list takes. In parts,
+// it last, so the frame leaves it in a state no compute list takes. In parts,
 // a graphics pass writes the first mip before, and the transfer pass the
 // second. Shared, another target had the memory earlier in the frame: the
 // aliasing barrier is on the graphics queue, and the second mip's pass on
@@ -507,10 +507,10 @@ static void CheckAsyncStart(mrhiDevice* device, bool parts, bool shared)
             write.range.baseMip = 1;
         }
         mrhiPassId upload = AddedPass(device, mrhi_passTransfer, &write, 1);
-        const mrhiAccess sample = Whole(texture, mrhi_accessSampled);
-        mrhiPassId sampled = AddedPass(device, mrhi_passGraphics, &sample, 1);
         const mrhiAccess source = Whole(texture, mrhi_accessCopySource);
         mrhiPassId reading = AddedPass(device, mrhi_passGraphics, &source, 1);
+        const mrhiAccess sample = Whole(texture, mrhi_accessSampled);
+        mrhiPassId sampled = AddedPass(device, mrhi_passGraphics, &sample, 1);
         static const uint8_t texels[64] = {1, 2, 3, 4};
         const mrhiTextureCopy top = {.resource = texture};
         const mrhiTextureCopy destination = {.resource = texture, .mip = parts ? 1 : 0};
@@ -528,21 +528,20 @@ static void CheckAsyncStart(mrhiDevice* device, bool parts, bool shared)
                                                &whole) == mrhi_success &&
                          mrhiPass_End(device, first) == mrhi_success),
               "the first mip written");
+        mrhiRequestId pixel = {0};
+        const mrhiExtent3d texel = {1, 1, 1};
         CHECK(mrhiPass_Begin(device, upload) == mrhi_success &&
                   mrhiPass_WriteTexture(device, upload, &destination, texels, sizeof(texels),
                                         &layout, &extent) == mrhi_success &&
                   mrhiPass_End(device, upload) == mrhi_success &&
-                  mrhiPass_Begin(device, sampled) == mrhi_success &&
-                  mrhiPass_End(device, sampled) == mrhi_success,
-              "written and sampled");
-        mrhiRequestId pixel = {0};
-        const mrhiExtent3d texel = {1, 1, 1};
-        CHECK(mrhiPass_Begin(device, reading) == mrhi_success &&
+                  mrhiPass_Begin(device, reading) == mrhi_success &&
                   mrhiPass_ReadTexture(device, reading, &destination, &texel, &pixel) ==
                       mrhi_success &&
                   mrhiPass_End(device, reading) == mrhi_success &&
+                  mrhiPass_Begin(device, sampled) == mrhi_success &&
+                  mrhiPass_End(device, sampled) == mrhi_success &&
                   mrhiDevice_SubmitFrame(device, &token) == mrhi_success,
-              "read back");
+              "written, read back and sampled");
         Finish(device, token);
         CHECK(s_computeRuns == 1, "the write on the compute queue");
         CHECK(!shared || s_aliased >= 1, "an aliasing barrier");
