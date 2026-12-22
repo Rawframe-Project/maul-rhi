@@ -349,10 +349,27 @@ static void CheckActivated(mrhiDevice* device)
           "both again, each after an aliasing barrier");
 }
 
-// Runs a frame whose transfer pass writes a buffer that a graphics pass
-// reads back, and gives the resources D3D12 placed for it.
-static uint32_t RunBuffer(mrhiDevice* device)
+// Adds a pass that clears a target of its own, and gives the pass.
+static mrhiPassId ClearedPass(mrhiDevice* device, const Shape* shape)
 {
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.colorTargets[0] = (mrhiColorTarget){
+        .resource = DeclaredTarget(device, shape, 0),
+        .load = mrhi_loadClear,
+    };
+    def.colorTargetCount = 1;
+    def.neverCull = true;
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a clearing pass");
+    return pass;
+}
+
+// Runs a frame whose transfer pass writes a buffer that a graphics pass
+// reads back, and gives the resources D3D12 placed for it. Beside others,
+// two targets that share memory are cleared while the buffer is in use.
+static uint32_t RunBuffer(mrhiDevice* device, bool besideOthers)
+{
+    const Shape one = {.targets = 1, .size = 64, .mips = 1};
     static uint32_t word;
     ++word;
     s_placed = 0;
@@ -367,20 +384,33 @@ static uint32_t RunBuffer(mrhiDevice* device)
           "a frame of a buffer");
     const mrhiAccess write = Whole(buffer, mrhi_accessCopyDestination);
     mrhiPassId upload = AddedPass(device, mrhi_passTransfer, &write, 1);
+    mrhiPassId others[2] = {{0}};
+    for (uint32_t i = 0; i < 2 && besideOthers; ++i)
+    {
+        others[i] = ClearedPass(device, &one);
+    }
     const mrhiAccess read = Whole(buffer, mrhi_accessCopySource);
     mrhiPassId back = AddedPass(device, mrhi_passGraphics, &read, 1);
     mrhiRequestId request = {0};
     mrhiRequestId token = {0};
-    CHECK(
-        mrhiDevice_CompileFrame(device) == mrhi_success &&
-            mrhiPass_Begin(device, upload) == mrhi_success &&
-            mrhiPass_WriteBuffer(device, upload, buffer, 0, &word, sizeof(word)) == mrhi_success &&
-            mrhiPass_End(device, upload) == mrhi_success &&
-            mrhiPass_Begin(device, back) == mrhi_success &&
-            mrhiPass_ReadBuffer(device, back, buffer, 0, sizeof(word), &request) == mrhi_success &&
-            mrhiPass_End(device, back) == mrhi_success &&
-            mrhiDevice_SubmitFrame(device, &token) == mrhi_success,
-        "written and read");
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, upload) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, buffer, 0, &word, sizeof(word)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, upload) == mrhi_success,
+          "written");
+    for (uint32_t i = 0; i < 2 && besideOthers; ++i)
+    {
+        CHECK(mrhiPass_Begin(device, others[i]) == mrhi_success &&
+                  mrhiPass_End(device, others[i]) == mrhi_success,
+              "cleared");
+    }
+    CHECK(mrhiPass_Begin(device, back) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, back, buffer, 0, sizeof(word), &request) ==
+                  mrhi_success &&
+              mrhiPass_End(device, back) == mrhi_success &&
+              mrhiDevice_SubmitFrame(device, &token) == mrhi_success,
+          "read");
     Finish(device, token);
     uint32_t got = 0;
     size_t taken = 0;
@@ -399,19 +429,28 @@ static void CheckBuffer(mrhiDevice* device)
     CHECK(RunSome(device, &one, LONG) <= SLOTS, "one target, alone");
     for (uint32_t i = 0; i < SLOTS; ++i)
     {
-        CHECK(RunBuffer(device) == 1 && s_aliased == 1 && s_computeRuns == 1,
+        CHECK(RunBuffer(device, false) == 1 && s_aliased == 1 && s_computeRuns == 1,
               "a new buffer in a texture's memory, after an aliasing barrier");
     }
     for (uint32_t i = 0; i < SLOTS; ++i)
     {
-        CHECK(RunBuffer(device) == 0 && s_aliased == 0 && s_computeRuns == 0,
+        CHECK(RunBuffer(device, false) == 0 && s_aliased == 0 && s_computeRuns == 0,
               "the same again, on the copy queue without one");
     }
     CHECK(RunSome(device, &one, SLOTS) == 0 && s_aliased == 1, "the target again, after one");
     for (uint32_t i = 0; i < SLOTS; ++i)
     {
-        CHECK(RunBuffer(device) == 0 && s_aliased == 1 && s_computeRuns == 1,
+        CHECK(RunBuffer(device, false) == 0 && s_aliased == 1 && s_computeRuns == 1,
               "the kept buffer again, after one");
+    }
+    for (uint32_t i = 0; i < SLOTS; ++i)
+    {
+        CHECK(RunBuffer(device, true) > 0, "a buffer beside targets");
+    }
+    for (uint32_t i = 0; i < SLOTS; ++i)
+    {
+        CHECK(RunBuffer(device, true) == 0 && s_aliased == 2 && s_computeRuns == 0,
+              "a buffer with its memory to itself, on the copy queue beside two that share");
     }
 }
 
