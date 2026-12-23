@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sirac Ozmen
+//
+// The late_loads container's compute entry "cs": private and shared
+// variables read before a call that changes them, whose value from before
+// the call is used after it. A cook that writes the read where its value is
+// used gives the changed one.
+
+#version 450
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) buffer Outputs
+{
+    uint values[];
+} outputs;
+
+uint own;
+shared uint held;
+shared uint many[4];
+
+uint change(uint by)
+{
+    own += by;
+    held += by;
+    many[by & 3u] += by;
+    return 1u;
+}
+
+uint privateBefore(uint by)
+{
+    return own * 100u + change(by);
+}
+
+uint sharedBefore(uint by)
+{
+    return held * 100u + change(by);
+}
+
+uint elementBefore(uint by)
+{
+    return many[by & 3u] * 100u + change(by);
+}
+
+uint branchBefore(uint by)
+{
+    return own * 100u + (by > 4u ? change(by) : 0u);
+}
+
+void main()
+{
+    // 0 in the only workgroup, which no compiler can know.
+    uint zero = gl_WorkGroupID.x;
+    own = zero + 3u;
+    held = zero + 4u;
+    many[1] = zero + 5u;
+    outputs.values[0] = privateBefore(zero + 5u);
+    outputs.values[1] = sharedBefore(zero + 5u);
+    outputs.values[2] = elementBefore(zero + 5u);
+    outputs.values[3] = branchBefore(zero + 5u);
+    outputs.values[4] = own * 100u + change(zero + 5u);
+    outputs.values[5] = held * 100u + change(zero + 5u);
+}

@@ -30,6 +30,7 @@ binding.root_block
 binding.compute_split
 binding.constants
 binding.names
+binding.late_loads
 binding.many_tables
 binding.kept_tables
 binding.heaps
