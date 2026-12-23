@@ -3892,8 +3892,8 @@ static void CheckLateLoads(mrhiDevice* device)
 {
     // The private variable is 3 at first, the workgroup's 4 and 5, and each
     // word's call adds 5 to all three.
-    static const uint32_t kWanted[6] = {301, 901, 1501, 1801, 2301, 2901};
-    CheckWords(device, s_late_loadsContainer, sizeof(s_late_loadsContainer), kWanted, 6,
+    static const uint32_t kWanted[8] = {301, 901, 1501, 1801, 2301, 2901, 3301, 4001};
+    CheckWords(device, s_late_loadsContainer, sizeof(s_late_loadsContainer), kWanted, 8,
                "a value from before the call");
 }
 

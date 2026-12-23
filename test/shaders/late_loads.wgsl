@@ -37,6 +37,18 @@ fn branchBefore(by: u32) -> u32 {
     return before + changed;
 }
 
+fn readOwn() -> u32 {
+    return own;
+}
+
+fn readMany() -> u32 {
+    return many[1];
+}
+
+fn calledBefore(by: u32) -> u32 {
+    return readOwn() * 100u + change(by);
+}
+
 @compute @workgroup_size(1)
 fn cs(@builtin(workgroup_id) group: vec3u) {
     let zero = group.x;
@@ -49,4 +61,6 @@ fn cs(@builtin(workgroup_id) group: vec3u) {
     outputs[3] = branchBefore(zero + 5u);
     outputs[4] = own * 100u + change(zero + 5u);
     outputs[5] = held * 100u + change(zero + 5u);
+    outputs[6] = calledBefore(zero + 5u);
+    outputs[7] = readMany() * 100u + change(zero + 5u);
 }

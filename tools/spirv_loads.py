@@ -28,7 +28,9 @@
 # to the same texel, loop or not. Its HLSL does not. Which texture is written
 # does not matter, since two variables can name one: a heap's arrays share a
 # binding, and a pass may bind one texture to a read-only and a write-only
-# slot.
+# slot. So is the value of each call of a function that reads one, itself or by
+# a further call: SPIRV-Cross writes a call where its value is used when the
+# function stores nothing, and forgets the textures it reads in both languages.
 #
 # A load is copied as well when a barrier or a function call lies between it
 # and a use of its value, where SPIRV-Cross does not drop its expression there.
@@ -37,7 +39,9 @@
 # barrier in every other function. So a call that stores such a variable, or
 # another invocation's store behind the barrier, shows in a value read before.
 # Restrict decorates a storage buffer as nothing else's, which SPIRV-Cross
-# takes for changed by neither, in HLSL too. A call is taken to change every
+# takes for changed by neither, in HLSL too. The value of a call of a function
+# that loads one of these moves like a load, and is copied like one. A call is
+# taken to change every
 # variable, whatever it does: a copy too many costs nothing.
 #
 # The container keeps the module as given: only the HLSL and MSL change.
@@ -260,7 +264,12 @@ def copy_late_loads(code, metal):
     classes = {instruction[2]: storages[instruction[1]] for instruction in instructions
                if len(instruction) > 2 and result_of(instruction) is not None and
                instruction[1] in storages}
+    kept_pointers = {pointer for pointer, c in classes.items() if c in kept}
     writes = any(opcode(instruction) == OP_IMAGE_WRITE for instruction in instructions)
+    readers = functions_that(instructions, lambda x: opcode(x) == OP_LOAD and
+                             x[3] in kept_pointers)
+    texel_readers = functions_that(instructions, lambda x: writes and
+                                   opcode(x) == OP_IMAGE_READ)
     bound = header[3]
     copied = []  # (instruction index, load)
     at = first_function if first_function is not None else len(instructions)
@@ -271,11 +280,13 @@ def copy_late_loads(code, metal):
         end = at
         while opcode(instructions[end]) != OP_FUNCTION_END:
             end += 1
-        copied += loads_to_copy(instructions, at, end, values,
-                                {pointer for pointer, c in classes.items() if c in kept})
+        copied += loads_to_copy(instructions, at, end, values, kept_pointers, readers)
         copied += [(at, read) for read in range(at, end)
-                   if writes and opcode(instructions[read]) == OP_IMAGE_READ and
-                   instructions[read][1] in values]
+                   if instructions[read][1:2] and instructions[read][1] in values and
+                   (at, read) not in copied and
+                   (writes and opcode(instructions[read]) == OP_IMAGE_READ or
+                    opcode(instructions[read]) == OP_FUNCTION_CALL and
+                    instructions[read][3] in texel_readers)]
         at = end + 1
     if not copied:
         return code, 0
@@ -320,6 +331,29 @@ def copy_late_loads(code, metal):
     return struct.pack(f"<{len(words)}I", *words), len(copied)
 
 
+def functions_that(instructions, test):
+    """The functions with an instruction that passes the test, and those that
+    call one, however deep."""
+    found, callers, pending = set(), {}, []
+    function = None
+    for instruction in instructions:
+        op = opcode(instruction)
+        if op == OP_FUNCTION:
+            function = instruction[2]
+        elif function is None:
+            continue
+        elif op == OP_FUNCTION_CALL:
+            callers.setdefault(instruction[3], set()).add(function)
+        elif test(instruction):
+            pending.append(function)
+    while pending:
+        function = pending.pop()
+        if function not in found:
+            found.add(function)
+            pending += callers.get(function, ())
+    return found
+
+
 def reach(edges, starts, wall):
     """The blocks that control reaches from any of starts, starts among them,
     without entering the block wall."""
@@ -345,9 +379,10 @@ def late_uses(edges, separators, places, block, at):
                for b, i in places)
 
 
-def loads_to_copy(instructions, start, end, values, kept):
-    """(function start, load index) of each load in a function to copy; kept
-    are the pointers whose loads SPIRV-Cross keeps past a barrier or a call."""
+def loads_to_copy(instructions, start, end, values, kept, readers):
+    """(function start, index) of each load or call in a function to copy;
+    kept are the pointers whose loads SPIRV-Cross keeps past a barrier or a
+    call, and readers the functions that load one."""
     block_of, edges, merges = {}, {}, {}
     entry = current = None
     for at in range(start, end):
@@ -384,17 +419,19 @@ def loads_to_copy(instructions, start, end, values, kept):
     found = []
     for at, current in block_of.items():
         load = instructions[at]
-        if opcode(load) != OP_LOAD or load[1] not in values:
+        op = opcode(load)
+        moves = op == OP_LOAD and load[3] in kept or op == OP_FUNCTION_CALL and load[3] in readers
+        if not (op == OP_LOAD or moves) or load[1] not in values:
             continue
         reached, pending = {load[2]}, [load[2]]
         while pending:
             fresh = made_from.get(pending.pop(), set()) - reached
             reached |= fresh
             pending += fresh
-        looped = any(used_in.get(value, set()) - loops[current] for value in reached)
+        looped = op == OP_LOAD and any(used_in.get(value, set()) - loops[current]
+                                       for value in reached)
         places = {place for value in reached for place in used_at.get(value, ())}
-        if looped or (separators and load[3] in kept and
-                      late_uses(edges, separators, places, current, at)):
+        if looped or moves and late_uses(edges, separators, places, current, at):
             found.append((start, at))
     return found
 
@@ -419,7 +456,7 @@ def undone(copied, count):
     out, copies, at = [], {}, 0
     while at < len(now):
         after = now[at + 1:at + 3]
-        if (opcode(now[at]) in (OP_LOAD, OP_IMAGE_READ) and len(after) == 2 and
+        if (opcode(now[at]) in (OP_LOAD, OP_IMAGE_READ, OP_FUNCTION_CALL) and len(after) == 2 and
                 opcode(after[0]) == OP_STORE and after[0][2] == now[at][2] and
                 after[1] == [4 << 16 | OP_LOAD, now[at][1], after[1][2], after[0][1]]):
             copies[after[0][1]] = now[at][1]
@@ -489,6 +526,7 @@ SELF_TEST = """
 # A function that loads variable 10, of a storage class, into 11 and may take
 # a branch before its last block. Ids as above, with 20 the entry, 21 the
 # branch and 22 the last block, and 30 a function to call.
+# Function 30 is what function 7 calls, and function 50 what that may call.
 LATE_TEST = """
     {decoration}
     22 1 32
@@ -499,8 +537,14 @@ LATE_TEST = """
     43 1 6 0
     41 5 8
     59 2 10 {storage}
+    54 3 50 0 4
+    248 51
+    {deeper}
+    253
+    56
     54 3 30 0 4
     248 31
+    {called}
     253
     56
     54 3 7 0 4
@@ -551,7 +595,11 @@ def late_cases():
     """What each case is, the loads its MSL and its HLSL copy, and its
     module."""
     use, barrier, call = "129 1 12 11 6", "224 6 6 6", "57 3 13 30"
-    blank = {"decoration": "", "storage": 4, "before": "", "after": "", "branch": "", "last": ""}
+    # A call with a value, and a use of that.
+    asked, used = "57 1 15 30", "129 1 16 15 6"
+    load, texel, write = "61 1 17 10", "61 60 17 61\n98 1 18 17 6", "99 17 6 6"
+    blank = {"decoration": "", "storage": 4, "deeper": "", "called": "", "before": "",
+             "after": "", "branch": "", "last": ""}
     parts = [
         ("a use behind a barrier", 1, 0, {"after": f"{barrier}\n{use}"}),
         ("a use behind a memory barrier", 1, 0, {"after": f"225 6 6\n{use}"}),
@@ -578,6 +626,26 @@ def late_cases():
          {"branch": barrier, "last": "245 1 13 11 21 6 20"}),
         ("a phi's value from a block without", 0, 0,
          {"branch": barrier, "last": "245 1 13 11 20 6 21"}),
+        ("a call that loads, used behind a barrier", 1, 0,
+         {"called": load, "after": f"{asked}\n{barrier}\n{used}"}),
+        ("a call that loads, used behind another", 1, 0,
+         {"called": load, "after": f"{asked}\n{call}\n{used}"}),
+        ("a call that calls one that loads", 1, 0,
+         {"deeper": load, "called": "57 1 19 50", "after": f"{asked}\n{call}\n{used}"}),
+        ("a call that loads a restricted buffer", 1, 1,
+         {"decoration": "71 10 19", "storage": 12, "called": load,
+          "after": f"{asked}\n{call}\n{used}"}),
+        ("a call that loads, used at once", 0, 0,
+         {"called": load, "after": f"{asked}\n{used}\n{barrier}"}),
+        ("a call that loads nothing", 0, 0, {"after": f"{asked}\n{barrier}\n{used}"}),
+        ("a call that loads, without a value", 0, 0,
+         {"called": load, "after": f"{call}\n{barrier}\n62 13 6"}),
+        ("a call that reads a texture, and a write", 2, 2,
+         {"called": texel, "after": f"{asked}\n{write}\n{used}"}),
+        ("a call that calls one that reads a texture, and a write", 3, 3,
+         {"deeper": texel, "called": "57 1 19 50", "after": f"{asked}\n{write}\n{used}"}),
+        ("a call that reads a texture, and no write", 0, 0,
+         {"called": texel, "after": f"{asked}\n{barrier}\n{used}"}),
     ]
     cases = [(name, msl, hlsl, LATE_TEST.format(**{**blank, **part}))
              for name, msl, hlsl, part in parts]

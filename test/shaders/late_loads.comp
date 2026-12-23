@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // The late_loads container's compute entry "cs": private and shared
-// variables read before a call that changes them, whose value from before
-// the call is used after it. A cook that writes the read where its value is
-// used gives the changed one.
+// variables read, some by a function, before a call that changes them. The
+// value from before the call is used after it. A cook that writes the read
+// where its value is used gives the changed one.
 
 #version 450
 
@@ -47,6 +47,21 @@ uint branchBefore(uint by)
     return own * 100u + (by > 4u ? change(by) : 0u);
 }
 
+uint readOwn()
+{
+    return own;
+}
+
+uint readMany()
+{
+    return many[1];
+}
+
+uint calledBefore(uint by)
+{
+    return readOwn() * 100u + change(by);
+}
+
 void main()
 {
     // 0 in the only workgroup, which no compiler can know.
@@ -60,4 +75,6 @@ void main()
     outputs.values[3] = branchBefore(zero + 5u);
     outputs.values[4] = own * 100u + change(zero + 5u);
     outputs.values[5] = held * 100u + change(zero + 5u);
+    outputs.values[6] = calledBefore(zero + 5u);
+    outputs.values[7] = readMany() * 100u + change(zero + 5u);
 }
