@@ -162,8 +162,9 @@ void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
     frames->depthLimit = limits->framePasses;
     // Each binding of a table is a record of the frame's commands, and
     // takes one descriptor at most, as each clear does, the library's of
-    // new buffers among them; a slot's rings take what its shader-visible
-    // heaps hold past the program's heaps at most.
+    // new buffers among them, and the first draw of the frame whose
+    // arguments a kernel reads from a buffer; a slot's rings take what its
+    // shader-visible heaps hold past the program's heaps at most.
     uint32_t records = limits->frameCommandBytes / (uint32_t)sizeof(mrhiCommand);
     records = records > 0 ? records : 1;
     frames->clearLimit = room->clearLimit;

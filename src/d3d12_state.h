@@ -84,6 +84,10 @@ typedef struct mrhiD3d12Object
     // A shared texture's state so far, which begins and ends each frame
     // common (d3d12_barrier.c).
     D3D12_RESOURCE_STATES shared;
+    // The view the frame's passes read a buffer's indirect arguments
+    // through where a kernel writes them again (d3d12_expand.c): null
+    // until the first does.
+    D3D12_GPU_DESCRIPTOR_HANDLE records;
 } mrhiD3d12Object;
 
 // A range of the readback ring a frame fills.
