@@ -244,7 +244,20 @@ static mrhiInstance* Create(const mrhiChain* driver)
     return mrhiCreateInstance(&def, &instance) == mrhi_success ? instance : nullptr;
 }
 
-// Searches for adapters, software ones included, and lists them.
+// Whether the suite runs on an adapter: on every one, or with
+// MAUL_RHI_ADAPTER set on those whose name holds it, so that a run can
+// leave a card alone. The test driver's always run.
+static bool IsChosen(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    const char* asked = getenv("MAUL_RHI_ADAPTER");
+    mrhiAdapterInfo info;
+    CHECK(mrhiAdapter_GetInfo(instance, adapter, &info) == mrhi_success, "its info");
+    return asked == nullptr || asked[0] == '\0' || info.driver == mrhi_driverTest ||
+           strstr(info.name, asked) != nullptr;
+}
+
+// Searches for adapters, software ones included, and lists those the
+// suite runs on.
 static size_t Search(mrhiInstance* instance, mrhiAdapterId* ids, size_t capacity)
 {
     mrhiAdapterRequestDef request = mrhiDefaultAdapterRequestDef();
@@ -259,7 +272,15 @@ static size_t Search(mrhiInstance* instance, mrhiAdapterId* ids, size_t capacity
     CHECK(mrhiInstance_GetAdapters(instance, ids, capacity, &count) == mrhi_success &&
               count <= capacity,
           "listed");
-    return count;
+    size_t chosen = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (IsChosen(instance, ids[i]))
+        {
+            ids[chosen++] = ids[i];
+        }
+    }
+    return chosen;
 }
 
 static void CheckLimits(mrhiInstance* instance, mrhiAdapterId adapter)
@@ -6276,6 +6297,12 @@ static size_t CheckDriver(mrhiInstance* instance, mrhiDriverKind driver)
     s_runs = driver != mrhi_driverTest;
     for (size_t i = 0; i < count; ++i)
     {
+        if (s_runs)
+        {
+            mrhiAdapterInfo info;
+            CHECK(mrhiAdapter_GetInfo(instance, ids[i], &info) == mrhi_success, "its name");
+            printf("on %s\n", info.name);
+        }
         RUN("api.adapters", CheckInfo(instance, ids[i], driver));
         RUN("capabilities.limits", CheckLimits(instance, ids[i]));
         RUN("capabilities.formats", CheckFormats(instance, ids[i]));
@@ -7433,7 +7460,8 @@ static void TestNativeDriver(void)
 #endif
     if (count == 0)
     {
-        CHECK(required == nullptr || required[0] == '\0', "a native adapter where required");
+        CHECK((required == nullptr || required[0] == '\0') && !IsSet("MAUL_RHI_ADAPTER"),
+              "a native adapter where required");
         printf("skip: no native adapter on this host\n");
     }
     else
