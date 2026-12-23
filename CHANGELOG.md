@@ -5,6 +5,18 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.41.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.41.0...v0.41.1) (2026-12-23)
+
+
+### Fixed
+
+* **tools:** copy the loads SPIRV-Cross keeps past a barrier or a call ([#733](https://github.com/Rawframe-Project/maul-rhi/issues/733)) ([abb6388](https://github.com/Rawframe-Project/maul-rhi/commit/abb63888c83dd3470446df5fb687a4c666cfeb97))
+
+
+### Changed
+
+* **d3d12:** write a pass's indirect arguments before its first draw ([#730](https://github.com/Rawframe-Project/maul-rhi/issues/730)) ([01e0399](https://github.com/Rawframe-Project/maul-rhi/commit/01e039949a692f0efef7faf8d2feb38c12bfb366))
+
 ## [0.41.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.40.1...v0.41.0) (2026-12-23)
 
 This release adds an option that shows a program where it reads parts of a
