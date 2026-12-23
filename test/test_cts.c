@@ -53,6 +53,7 @@
 #include "shaders/linear_container.h"
 #include "shaders/noop_container.h"
 #include "shaders/outputs_container.h"
+#include "shaders/split_tables_container.h"
 #include "shaders/storage_bgra8_unorm_container.h"
 #include "shaders/storage_r16_float_container.h"
 #include "shaders/storage_r32_float_container.h"
@@ -1197,6 +1198,75 @@ static mrhiResult DrawIndirect(uint64_t size, mrhiBufferUsage usage, bool indexe
     }
     EndCase(buffer);
     return status;
+}
+
+// api,validation,encoding,programmable,pipeline_bind_group_compat:
+// bind_groups_and_pipeline_layout_mismatch, whose pipeline reads two
+// groups, and empty_bind_group_layouts_never_requires_empty_bind_groups,
+// whose layout has empty groups between and after those it reads; in a
+// compute pass. The shader reads tables 0 and 2. A table's slots are the
+// shader's here, so one it lacks, past the last as the CTS's unused group
+// or between, is set empty, and whether it is set changes nothing.
+static void TestUnusedTables(void)
+{
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_split_tablesContainer;
+    shaderDef.byteCount = sizeof(s_split_tablesContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(s_device, &shaderDef, &shader) == mrhi_success, "the split shader");
+    mrhiComputePipelineDef pipelineDef = mrhiDefaultComputePipelineDef();
+    pipelineDef.shader = shader;
+    pipelineDef.entry = "cs";
+    pipelineDef.entryLength = 2;
+    mrhiComputePipelineId pipeline = {0};
+    mrhiRequestId request;
+    CHECK(mrhiCreateComputePipeline(s_device, &pipelineDef, &pipeline, &request) == mrhi_success,
+          "its pipeline");
+    Answered(request);
+    mrhiBufferId input = MakeBuffer(16, mrhi_bufferStorage);
+    mrhiBufferId output = MakeBuffer(16, mrhi_bufferStorage);
+    for (uint32_t set = 0; set < 16; ++set)
+    {
+        mrhiFrameDef frame = mrhiDefaultFrameDef();
+        mrhiResourceId buffers[2] = {{0}};
+        CHECK(mrhiDevice_BeginFrame(s_device, &frame) == mrhi_success &&
+                  mrhiImportBuffer(s_device, input, &buffers[0]) == mrhi_success &&
+                  mrhiImportBuffer(s_device, output, &buffers[1]) == mrhi_success,
+              "a frame of the case");
+        const mrhiAccess accesses[2] = {{.resource = buffers[0], .kind = mrhi_accessStorageRead},
+                                        {.resource = buffers[1], .kind = mrhi_accessStorageWrite}};
+        mrhiPassDef def = mrhiDefaultPassDef();
+        def.neverCull = true;
+        def.accesses = accesses;
+        def.accessCount = 2;
+        mrhiPassId pass = {0};
+        CHECK(mrhiAddPass(s_device, &def, &pass) == mrhi_success &&
+                  mrhiDevice_CompileFrame(s_device) == mrhi_success &&
+                  mrhiPass_Begin(s_device, pass) == mrhi_success &&
+                  mrhiPass_SetComputePipeline(s_device, pass, pipeline) == mrhi_success,
+              "the pass begun");
+        for (uint32_t table = 0; table < 4; ++table)
+        {
+            const mrhiBinding binding = {.resource = buffers[table / 2], .size = MRHI_WHOLE_SIZE};
+            bool read = table % 2 == 0;
+            CHECK((set & (1u << table)) == 0 ||
+                      mrhiPass_SetBindings(s_device, pass, table, read ? &binding : nullptr,
+                                           read ? 1 : 0) == mrhi_success,
+                  "a table set");
+        }
+        mrhiResult status = mrhiPass_Dispatch(s_device, pass, 1, 1, 1);
+        if (status != ((set & 5) == 5 ? mrhi_success : mrhi_errorState))
+        {
+            printf("FAIL: pipeline_bind_group_compat, tables %#x set: %d\n", set, (int)status);
+            ++s_failures;
+        }
+        CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+    }
+    CHECK(mrhiDestroyComputePipeline(s_device, pipeline) == mrhi_success &&
+              mrhiDestroyShader(s_device, shader) == mrhi_success &&
+              mrhiDestroyBuffer(s_device, input) == mrhi_success &&
+              mrhiDestroyBuffer(s_device, output) == mrhi_success,
+          "the split pipeline, its shader and buffers destroyed");
 }
 
 // limits,maxBindGroupsPlusVertexBuffers:draw,at_over, preferring
@@ -9988,6 +10058,7 @@ int main(void)
     CHECK(s_differs == 876 && s_inexpressible == 0, "the indirect draw cases set aside");
     TestDispatches();
     TestLinearIndexing();
+    TestUnusedTables();
     TestVertexIndexBuffers();
     CHECK(s_differs == 878 && s_inexpressible == 0, "the draw cases set aside");
     TestRenderPasses();

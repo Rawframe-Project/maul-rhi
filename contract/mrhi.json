@@ -20480,7 +20480,7 @@
             {
               "name": "table",
               "type": "uint32",
-              "doc": "The table, one the pipeline's shader declares."
+              "doc": "The table. One the pipeline's shader lacks takes no bindings, and setting it does nothing."
             },
             {
               "name": "bindings",
@@ -23686,5 +23686,5 @@
       ]
     }
   ],
-  "contract_version": 54
+  "contract_version": 55
 }

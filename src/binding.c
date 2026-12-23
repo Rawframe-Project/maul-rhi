@@ -336,18 +336,24 @@ mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId id, uint32_t tabl
                        : status;
         }
     }
-    mrhiCommand* records = mrhiTakeCommands(device, pass, 1 + count);
-    if (records == nullptr)
+    // A table the shader lacks counts as set, for the limit it shares with
+    // the vertex buffers, but no driver hears of it: its pipeline may have
+    // no place for one.
+    if (count > 0)
     {
-        return mrhi_errorCapacity;
-    }
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        mrhiPutBinding(&records[1 + i], &recorded[i]);
+        mrhiCommand* records = mrhiTakeCommands(device, pass, 1 + count);
+        if (records == nullptr)
+        {
+            return mrhi_errorCapacity;
+        }
+        records[0] = (mrhiCommand){
+            .type = mrhiCommandBindings, .payload = (uint16_t)count, .a = table, .b = count};
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            mrhiPutBinding(&records[1 + i], &recorded[i]);
+        }
     }
     pass->tablesSet |= (uint8_t)(1u << table);
     memcpy(pass->tableDigests[table], reflection->digest, MRHI_DIGEST_BYTES);
-    records[0] = (mrhiCommand){
-        .type = mrhiCommandBindings, .payload = (uint16_t)count, .a = table, .b = count};
     return mrhi_success;
 }
