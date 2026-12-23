@@ -24,12 +24,16 @@ change; shader cooks need none.
   as NaN in a floating point texture, magenta in a normalized one, set bits
   in an integer or compressed one and in a buffer, and a depth of 0.8.
   Without it such a part holds what an earlier frame left there, which can
-  look right for a long time. Never time a frame with it. A buffer with
-  indirect arguments gets zeros, but a shader that takes a loop's bound from
-  an unwritten part of another buffer may hang the GPU. On WebGPU a
-  multisampled floating point texture holds 65504, as no clear takes NaN
-  there. `mrhiResource_GetPlan` says in its new `fill` what each resource
-  was filled with, and `troubleshooting.md` tells how to use it all.
+  look right for a long time. Never time a frame with it. A normalized
+  texture is also made as a render target for its fill, so the driver may
+  give it another size or alignment. A buffer with indirect arguments gets
+  zeros, but a shader that takes a loop's bound from an unwritten part of
+  another buffer may hang the GPU. On WebGPU a multisampled floating point
+  texture holds 65504, as no clear takes NaN there. `mrhiResource_GetPlan`
+  says in its new `fill` what each resource was filled with, if at all: a
+  texture that its first pass clears whole and keeps is left alone, as is
+  one that lives only inside its render passes. `troubleshooting.md` tells
+  how to use it all.
   For drivers built outside the tree: `mrhiCommandClearBuffer` and
   `mrhiCommandClearTexture` say in `b` what they write (`mrhiClearKind`), a
   texture's clear may name a declared texture, and
