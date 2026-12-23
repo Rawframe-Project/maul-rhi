@@ -32,7 +32,7 @@ const mrhiChain* mrhiConformanceSurface(bool* fixedSizeOut);
 
 with `-DMAUL_RHI_CONFORMANCE_DRIVER=<target>`. The build then adds `test_conformance_external`, which runs the suite on that driver. `mrhiConformanceSurface` returns the source of a window the driver's harness made, for the presentation case, or NULL for the build platform's own window system; `fixedSizeOut` says whether that window fixes its images' size.
 
-- `test_conformance_external --list` prints the cases, `--case <name>` runs one, and every run ends with each case's outcome.
+- `test_conformance_external --list` prints the cases, `--case <name>` runs one, and every run ends with each case's outcome. It runs on every adapter the driver lists; `MAUL_RHI_ADAPTER=<part of a name>` keeps it to the one whose name holds that text, case and all, and fails the run where none does, or several do.
 - Build the library with `MAUL_RHI_VALIDATION=ON` for the run. The validation layer then checks every answer the driver gives the core, and the `validation.clean` case requires that it counted no fault ([troubleshooting](troubleshooting.md#the-validation-layer)).
 
 `test/external/` in the repository builds a minimal driver against an install alone, which shows the shape of such a project.
