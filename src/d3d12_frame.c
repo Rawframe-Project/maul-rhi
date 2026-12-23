@@ -570,11 +570,13 @@ MRHI_NODISCARD static bool TakeObjects(const mrhiD3d12Frames* frames, mrhiD3d12S
         {
             const mrhiD3d12Texture* texture = &frames->objects->textures[resource->handle - 1];
             object->resource = texture->resource;
+            object->number = texture->number;
             object->texture = &texture->def;
             break;
         }
         case mrhiDriverDeviceBuffer:
             object->resource = frames->objects->buffers[resource->handle - 1].resource;
+            object->number = frames->objects->buffers[resource->handle - 1].number;
             break;
         default:
             MRHI_ASSERT(resource->kind == mrhiDriverSurfaceImage);

@@ -623,6 +623,7 @@ static Case s_cases[] = {
     {"binding.compute_split", 0, 0},
     {"binding.constants", 0, 0},
     {"binding.names", 0, 0},
+    {"binding.many_tables", 0, 0},
     {"binding.heaps", 0, 0},
     {"binding.dispatch_past_limit", 0, 0},
     {"hazards.aliasing", 0, 0},
@@ -2287,6 +2288,167 @@ static void CheckStorageBindings(mrhiDevice* device, bool readBack)
           "destroyed");
 }
 
+// The split_tables container's pipeline, which writes the word its first
+// table reads, plus one, to its third's.
+static mrhiComputePipelineId MakeSplitTables(mrhiDevice* device, mrhiShaderId* shaderOut)
+{
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_split_tablesContainer;
+    shaderDef.byteCount = sizeof(s_split_tablesContainer);
+    CHECK(mrhiCreateShader(device, &shaderDef, shaderOut) == mrhi_success, "the shader");
+    mrhiComputePipelineDef pipelineDef = mrhiDefaultComputePipelineDef();
+    pipelineDef.shader = *shaderOut;
+    pipelineDef.entry = "cs";
+    pipelineDef.entryLength = 2;
+    mrhiComputePipelineId pipeline = {0};
+    mrhiRequestId request = {0};
+    CHECK(mrhiCreateComputePipeline(device, &pipelineDef, &pipeline, &request) == mrhi_success,
+          "its pipeline");
+    AwaitPipelines(device, 1, 0);
+    return pipeline;
+}
+
+// The ranges of a buffer that CheckManyTables binds, more in both of its
+// buffers together than a driver is likely to keep views of.
+#define RANGES 2200u
+#define RANGE  256u
+
+// Dispatches from a range of one buffer to a range of another, setting
+// both tables.
+static bool DispatchRange(mrhiDevice* device, mrhiPassId pass, mrhiResourceId from, uint32_t read,
+                          mrhiResourceId to, uint32_t written)
+{
+    const mrhiBinding input = {.resource = from, .offset = (uint64_t)read * RANGE, .size = 4};
+    const mrhiBinding output = {.resource = to, .offset = (uint64_t)written * RANGE, .size = 4};
+    return mrhiPass_SetBindings(device, pass, 0, &input, 1) == mrhi_success &&
+           mrhiPass_SetBindings(device, pass, 2, &output, 1) == mrhi_success &&
+           mrhiPass_Dispatch(device, pass, 1, 1, 1) == mrhi_success;
+}
+
+// Tables of thousands of ranges in one pass, each reading and writing its
+// own; a table set again right after itself and after another; and a buffer
+// made, read and destroyed in each of a few frames, which a driver keeping
+// views must not take for the one before it, though it may lie where that
+// one did.
+static void CheckManyTables(mrhiDevice* device)
+{
+    static uint32_t words[RANGES * RANGE / 4];
+    mrhiShaderId shader = {0};
+    mrhiComputePipelineId pipeline = MakeSplitTables(device, &shader);
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = sizeof(words);
+    mrhiResourceId input = {0};
+    mrhiResourceId output = {0};
+    mrhiResourceId again = {0};
+    CHECK(mrhiDeclareBuffer(device, &def, &input) == mrhi_success &&
+              mrhiDeclareBuffer(device, &def, &output) == mrhi_success,
+          "the buffers");
+    def.size = UINT64_C(4) * RANGE;
+    CHECK(mrhiDeclareBuffer(device, &def, &again) == mrhi_success, "a third");
+    const mrhiAccess filled = Whole(input, mrhi_accessCopyDestination);
+    mrhiPassId fill = CopyPass(device, &filled, 1);
+    const mrhiAccess uses[3] = {Whole(input, mrhi_accessStorageRead),
+                                Whole(output, mrhi_accessStorageWrite),
+                                Whole(again, mrhi_accessStorageWrite)};
+    mrhiPassId dispatch = CopyPass(device, uses, 3);
+    const mrhiAccess reads[2] = {Whole(output, mrhi_accessCopySource),
+                                 Whole(again, mrhi_accessCopySource)};
+    mrhiPassId read = CopyPass(device, reads, 2);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    for (uint32_t i = 0; i < RANGES; ++i)
+    {
+        words[i * (RANGE / 4)] = i * 3 + 7;
+    }
+    CHECK(mrhiPass_Begin(device, fill) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, fill, input, 0, words, sizeof(words)) == mrhi_success &&
+              mrhiPass_End(device, fill) == mrhi_success &&
+              mrhiPass_Begin(device, dispatch) == mrhi_success &&
+              mrhiPass_SetComputePipeline(device, dispatch, pipeline) == mrhi_success,
+          "the input filled");
+    bool dispatched = true;
+    for (uint32_t i = 0; i < RANGES; ++i)
+    {
+        // Seven shares no factor with the count, so each range is written once.
+        dispatched =
+            dispatched && DispatchRange(device, dispatch, input, i, output, i * 7 % RANGES);
+    }
+    static const uint32_t order[4] = {5, 5, 9, 5};
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        dispatched = dispatched && DispatchRange(device, dispatch, input, order[i], again, i);
+    }
+    mrhiRequestId results[2] = {{0}};
+    CHECK(dispatched && mrhiPass_End(device, dispatch) == mrhi_success &&
+              mrhiPass_Begin(device, read) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, output, 0, sizeof(words), &results[0]) ==
+                  mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, again, 0, UINT64_C(4) * RANGE, &results[1]) ==
+                  mrhi_success &&
+              mrhiPass_End(device, read) == mrhi_success,
+          "a table of each range");
+    Finish(device, 2);
+    size_t taken = 0;
+    CHECK(mrhiRequest_TakeReadback(device, results[0], words, sizeof(words), &taken) ==
+                  mrhi_success &&
+              taken == sizeof(words),
+          "the ranges read back");
+    uint32_t wrong = 0;
+    for (uint32_t i = 0; i < RANGES; ++i)
+    {
+        wrong += words[i * 7 % RANGES * (RANGE / 4)] != i * 3 + 8 ? 1 : 0;
+    }
+    CHECK(!s_runs || wrong == 0, "each range read and written by its own table");
+    CHECK(mrhiRequest_TakeReadback(device, results[1], words, sizeof(words), &taken) ==
+                  mrhi_success &&
+              taken == (size_t)4 * RANGE,
+          "the others read back");
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        CHECK(!s_runs || words[i * (RANGE / 4)] == order[i] * 3 + 8, "a table set again");
+    }
+    for (uint32_t f = 0; f < 8; ++f)
+    {
+        mrhiBufferId made = MakeBuffer(device, 256);
+        CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+                  mrhiImportBuffer(device, made, &input) == mrhi_success,
+              "a frame with a new buffer");
+        def.size = 256;
+        CHECK(mrhiDeclareBuffer(device, &def, &output) == mrhi_success, "its output");
+        const mrhiAccess write = Whole(input, mrhi_accessCopyDestination);
+        fill = CopyPass(device, &write, 1);
+        const mrhiAccess both[2] = {Whole(input, mrhi_accessStorageRead),
+                                    Whole(output, mrhi_accessStorageWrite)};
+        dispatch = CopyPass(device, both, 2);
+        const mrhiAccess copied = Whole(output, mrhi_accessCopySource);
+        read = CopyPass(device, &copied, 1);
+        const uint32_t value = 100 + f;
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+                  mrhiPass_Begin(device, fill) == mrhi_success &&
+                  mrhiPass_WriteBuffer(device, fill, input, 0, &value, 4) == mrhi_success &&
+                  mrhiPass_End(device, fill) == mrhi_success &&
+                  mrhiPass_Begin(device, dispatch) == mrhi_success &&
+                  mrhiPass_SetComputePipeline(device, dispatch, pipeline) == mrhi_success &&
+                  DispatchRange(device, dispatch, input, 0, output, 0) &&
+                  mrhiPass_End(device, dispatch) == mrhi_success &&
+                  mrhiPass_Begin(device, read) == mrhi_success &&
+                  mrhiPass_ReadBuffer(device, read, output, 0, 4, &results[0]) == mrhi_success &&
+                  mrhiPass_End(device, read) == mrhi_success,
+              "read by a table");
+        Finish(device, 1);
+        uint32_t got = 0;
+        CHECK(mrhiRequest_TakeReadback(device, results[0], &got, sizeof(got), &taken) ==
+                      mrhi_success &&
+                  (!s_runs || got == value + 1),
+              "the new buffer's own word");
+        CHECK(mrhiDestroyBuffer(device, made) == mrhi_success, "destroyed");
+    }
+    CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "the pipeline and shader ended");
+}
+
 // Indirect dispatches past workgroupsPerDimension, as WebGPU's
 // dispatchWorkgroupsIndirect: the split_tables container's entry, which
 // writes its input plus one, dispatched over one count past the limit
@@ -2297,20 +2459,8 @@ static void CheckDispatchPastLimit(mrhiDevice* device)
 {
     mrhiLimits limits;
     CHECK(mrhiDevice_GetLimits(device, &limits) == mrhi_success, "the device's limits");
-    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
-    shaderDef.bytes = s_split_tablesContainer;
-    shaderDef.byteCount = sizeof(s_split_tablesContainer);
     mrhiShaderId shader = {0};
-    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "the shader");
-    mrhiComputePipelineDef pipelineDef = mrhiDefaultComputePipelineDef();
-    pipelineDef.shader = shader;
-    pipelineDef.entry = "cs";
-    pipelineDef.entryLength = 2;
-    mrhiComputePipelineId pipeline = {0};
-    mrhiRequestId request = {0};
-    CHECK(mrhiCreateComputePipeline(device, &pipelineDef, &pipeline, &request) == mrhi_success,
-          "its pipeline");
-    AwaitPipelines(device, 1, 0);
+    mrhiComputePipelineId pipeline = MakeSplitTables(device, &shader);
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
     mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
@@ -4438,6 +4588,7 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     });
     RUN("binding.constants", CheckConstants(device));
     RUN("binding.names", CheckNames(device));
+    RUN("binding.many_tables", CheckManyTables(device));
     RUN("hazards.pass_classes", CheckPassClasses(&scene));
     if (features.pipelineStatisticsQuery)
     {

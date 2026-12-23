@@ -52,6 +52,9 @@ typedef enum mrhiD3d12Lane
 typedef struct mrhiD3d12Object
 {
     ID3D12Resource* resource;
+    // The resource's number (d3d12_resource.h), 0 for a surface's image,
+    // whose views are not kept.
+    uint64_t number;
     const mrhiTextureDef* texture;
     D3D12_RESOURCE_STATES state[mrhiD3d12LaneCount];
     // Whether D3D12 itself took a buffer from the common state to its
@@ -114,6 +117,19 @@ typedef struct mrhiD3d12Bound
     uint32_t object;
     D3D12_RESOURCE_STATES state;
 } mrhiD3d12Bound;
+
+// The table a place was given last in the frame: its command, the root
+// signature it was written for, its descriptors and how many buffers it
+// uses. The same command again under the same root signature takes the
+// descriptors again, as those the frame's rings gave stay as they are.
+typedef struct mrhiD3d12Table
+{
+    const mrhiCommand* command;
+    const ID3D12RootSignature* root;
+    D3D12_GPU_DESCRIPTOR_HANDLE views;
+    D3D12_GPU_DESCRIPTOR_HANDLE samplers;
+    uint32_t boundCount;
+} mrhiD3d12Table;
 
 // A vertex buffer set, by frame slot plus one (0 for none), with its
 // offset and bytes.
@@ -192,6 +208,8 @@ typedef struct mrhiD3d12Recorder
     // The buffers each table bound for graphics (0) and compute (1) uses.
     mrhiD3d12Bound bound[2][MRHI_D3D12_TABLES][MRHI_MAX_TABLE_BINDINGS];
     uint32_t boundCounts[2][MRHI_D3D12_TABLES];
+    // The last table of each place, which outlives its pass.
+    mrhiD3d12Table lastTables[2][MRHI_D3D12_TABLES];
     // The last sampler table written, which a table of the same samplers
     // takes again, since a slot has few sampler descriptors.
     D3D12_GPU_DESCRIPTOR_HANDLE samplerRun;

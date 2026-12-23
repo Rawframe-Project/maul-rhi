@@ -10,7 +10,8 @@
 // frame reading as zeros in it, whichever clear D3D12 takes; indirect
 // dispatches past the workgroup limit doing nothing, as in WebGPU; a native
 // pass finding a shared texture it samples first in its access's states;
-// shared memory in a layout or with a flag no maker gives refused; the
+// shared memory in a layout or with a flag no maker gives refused; a
+// device opened in the memory of one that ended binding its own views; the
 // device's native objects, and the refusals. Under the
 // debug layer, whose errors fail the suite. Skipped where there is no
 // D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
@@ -33,6 +34,7 @@
 #include "maul-rhi/resources.h"
 #include "maul-rhi/vulkan.h"
 #include "shaders/noop_container.h"
+#include "shaders/split_tables_container.h"
 
 #include <directx/d3d12.h>
 #include <stdio.h>
@@ -699,6 +701,144 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     mrhiDestroyDevice(device);
 }
 
+// Blocks an allocator was given back, handed out again as they are to who
+// asks for as many bytes.
+typedef struct Lent
+{
+    void* blocks[32];
+    size_t sizes[32];
+    uint32_t count;
+    uint32_t again;
+} Lent;
+
+static void* Lend(size_t size, size_t alignment, void* context)
+{
+    (void)alignment;
+    Lent* lent = context;
+    for (uint32_t i = 0; i < lent->count; ++i)
+    {
+        if (lent->sizes[i] == size)
+        {
+            void* block = lent->blocks[i];
+            --lent->count;
+            lent->blocks[i] = lent->blocks[lent->count];
+            lent->sizes[i] = lent->sizes[lent->count];
+            ++lent->again;
+            return block;
+        }
+    }
+    return malloc(size);
+}
+
+static void TakeBack(void* block, size_t size, size_t alignment, void* context)
+{
+    (void)alignment;
+    Lent* lent = context;
+    if (block == nullptr || lent->count == 32)
+    {
+        free(block);
+        return;
+    }
+    lent->blocks[lent->count] = block;
+    lent->sizes[lent->count++] = size;
+}
+
+// The word a dispatch of the split_tables container writes, its input's
+// plus one, from buffers and tables of a device of its own.
+static uint32_t DispatchOnce(mrhiInstance* instance, const mrhiDeviceDef* def, uint32_t value)
+{
+    mrhiDevice* device = nullptr;
+    mrhiRequestId request = {0};
+    mrhiInstanceNotification opened;
+    CHECK(mrhiCreateDevice(instance, def, &device, &request) == mrhi_success &&
+              mrhiInstance_TakeNotification(instance, &opened) == mrhi_success &&
+              opened.outcome == mrhi_success,
+          "a device of lent memory");
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_split_tablesContainer;
+    shaderDef.byteCount = sizeof(s_split_tablesContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "a shader");
+    mrhiComputePipelineDef pipelineDef = mrhiDefaultComputePipelineDef();
+    pipelineDef.shader = shader;
+    pipelineDef.entry = "cs";
+    pipelineDef.entryLength = 2;
+    mrhiComputePipelineId pipeline = {0};
+    mrhiDeviceNotification record;
+    CHECK(mrhiCreateComputePipeline(device, &pipelineDef, &pipeline, &request) == mrhi_success &&
+              mrhiDevice_TakeNotification(device, &record) == mrhi_success &&
+              record.outcome == mrhi_success,
+          "a pipeline");
+    mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+    bufferDef.size = 256;
+    bufferDef.usage = mrhi_bufferStorage | mrhi_bufferCopySource | mrhi_bufferCopyDestination;
+    mrhiBufferId buffers[2] = {{0}};
+    mrhiResourceId in = {0};
+    mrhiResourceId out = {0};
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    CHECK(mrhiCreateBuffer(device, &bufferDef, &buffers[0]) == mrhi_success &&
+              mrhiCreateBuffer(device, &bufferDef, &buffers[1]) == mrhi_success &&
+              mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiImportBuffer(device, buffers[0], &in) == mrhi_success &&
+              mrhiImportBuffer(device, buffers[1], &out) == mrhi_success,
+          "a frame of two buffers");
+    const mrhiAccess uses[4] = {
+        Whole(in, mrhi_accessCopyDestination), Whole(in, mrhi_accessStorageRead),
+        Whole(out, mrhi_accessStorageWrite), Whole(out, mrhi_accessCopySource)};
+    static const uint32_t first[4] = {0, 1, 3, 4};
+    mrhiPassId passes[3] = {{0}};
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        mrhiPassDef passDef = mrhiDefaultPassDef();
+        passDef.accesses = &uses[first[i]];
+        passDef.accessCount = first[i + 1] - first[i];
+        passDef.neverCull = true;
+        CHECK(mrhiAddPass(device, &passDef, &passes[i]) == mrhi_success, "a pass");
+    }
+    const mrhiBinding input = {.resource = in, .size = 4};
+    const mrhiBinding output = {.resource = out, .size = 4};
+    mrhiRequestId result = {0};
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, passes[0]) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, passes[0], in, 0, &value, 4) == mrhi_success &&
+              mrhiPass_End(device, passes[0]) == mrhi_success &&
+              mrhiPass_Begin(device, passes[1]) == mrhi_success &&
+              mrhiPass_SetComputePipeline(device, passes[1], pipeline) == mrhi_success &&
+              mrhiPass_SetBindings(device, passes[1], 0, &input, 1) == mrhi_success &&
+              mrhiPass_SetBindings(device, passes[1], 2, &output, 1) == mrhi_success &&
+              mrhiPass_Dispatch(device, passes[1], 1, 1, 1) == mrhi_success &&
+              mrhiPass_End(device, passes[1]) == mrhi_success &&
+              mrhiPass_Begin(device, passes[2]) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, passes[2], out, 0, 4, &result) == mrhi_success &&
+              mrhiPass_End(device, passes[2]) == mrhi_success,
+          "recorded");
+    Finish(device);
+    uint32_t got = 0;
+    size_t taken = 0;
+    CHECK(mrhiRequest_TakeReadback(device, result, &got, sizeof(got), &taken) == mrhi_success,
+          "the word read back");
+    mrhiDestroyDevice(device);
+    return got;
+}
+
+// Two devices one after the other in the same memory, which the second
+// finds as the first left it: its first resources have the numbers the
+// first's had, and its tables bind its own.
+static void CheckLentMemory(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    Lent lent = {0};
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    def.allocator = (mrhiAllocator){.alloc = Lend, .free = TakeBack, .context = &lent};
+    CHECK(DispatchOnce(instance, &def, 10) == 11, "the first device's word");
+    lent.again = 0;
+    CHECK(DispatchOnce(instance, &def, 20) == 21 && lent.again > 0, "the second device's");
+    for (uint32_t i = 0; i < lent.count; ++i)
+    {
+        free(lent.blocks[i]);
+    }
+}
+
 int main(void)
 {
     // Before the library opens a device, as the debug layer needs.
@@ -720,6 +860,7 @@ int main(void)
     if (found)
     {
         CheckDevice(instance, adapter);
+        CheckLentMemory(instance, adapter);
     }
     else
     {
