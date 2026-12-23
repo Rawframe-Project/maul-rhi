@@ -592,6 +592,7 @@ mrhiResult mrhiPlan(mrhiDevice* device)
         {
             return mrhiDeviceFull(device, full);
         }
+        mrhiFollowHeapReaders(device, &device->frameResources[slot - 1]);
     }
     Sort(device);
     MRHI_ASSERT(IsHazardFree(device));

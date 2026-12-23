@@ -279,9 +279,41 @@ mrhiResult mrhiResource_Unseal(mrhiDevice* device, mrhiResourceId resource)
     {
         return status;
     }
+    if (found->sealed)
+    {
+        found->unsealedAt = device->framePassCount;
+    }
     found->sealed = false;
     found->seal = false;
     return mrhi_success;
+}
+
+void mrhiFollowHeapReaders(mrhiDevice* device, const mrhiFrameResource* resource)
+{
+    // The latest of each class stands for the class. A transfer pass takes
+    // no pipeline, so it reads no heap.
+    uint32_t readers[MRHI_PASS_CLASSES] = {0};
+    for (uint32_t p = MRHI_LIBRARY_PASSES; p < resource->unsealedAt; ++p)
+    {
+        const mrhiFramePass* pass = &device->framePasses[p];
+        if (pass->kept && pass->passClass != mrhi_passTransfer)
+        {
+            readers[pass->passClass] = p + 1;
+        }
+    }
+    for (uint32_t at = resource->unsealedAt == 0 ? 0 : resource->firstUse; at != 0;)
+    {
+        const mrhiFrameUse* use = &device->frameUses[at - 1];
+        mrhiFramePass* pass = &device->framePasses[use->pass];
+        at = use->next;
+        for (uint32_t c = 0; use->pass >= resource->unsealedAt && c < MRHI_PASS_CLASSES; ++c)
+        {
+            if (c != (uint32_t)pass->passClass && readers[c] > pass->waitFor[c])
+            {
+                pass->waitFor[c] = readers[c];
+            }
+        }
+    }
 }
 
 // The texture a surface's images are: its configured format, size,
