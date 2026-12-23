@@ -151,7 +151,7 @@ mrhiResult mrhiImportTexture(mrhiDevice* device, mrhiTextureId texture, mrhiReso
         .index1 = texture.index1,
         .generation = texture.generation,
         .initialState = slot->state,
-        .sealed = slot->state == mrhi_stateSealed,
+        .sealed = slot->state == mrhi_stateSealed && !slot->unsealed,
         .resting = slot->resting,
         .shared = slot->share != mrhiShareNone,
         .turn = slot->turn,
@@ -198,7 +198,7 @@ mrhiResult mrhiImportBuffer(mrhiDevice* device, mrhiBufferId buffer, mrhiResourc
         .index1 = buffer.index1,
         .generation = buffer.generation,
         .initialState = slot->state,
-        .sealed = slot->state == mrhi_stateSealed,
+        .sealed = slot->state == mrhi_stateSealed && !slot->unsealed,
         .zeroState = zero || slot->zeroState,
     };
     mrhiResult status =
