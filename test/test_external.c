@@ -178,20 +178,20 @@ static mrhiResult RefuseSearch(void* self, uint64_t tag)
     return mrhi_errorCapacity;
 }
 
-// A cache export that grows by a byte between the call that sizes it and
-// the one that writes it.
+// A cache export of eight bytes for the call that sizes it, and of another
+// size for the one that writes it.
 static size_t s_exports;
+static size_t s_grown = 8;
 
 static size_t GrowingExport(void* self, void* bytes, size_t capacity)
 {
     (void)self;
-    (void)capacity;
-    ++s_exports;
+    size_t size = ++s_exports > 1 ? s_grown : 8;
     if (bytes != nullptr)
     {
-        memset(bytes, 0xA5, 8);
+        memset(bytes, 0xA5, size < capacity ? size : capacity);
     }
-    return 8 + (s_exports > 1 ? 1u : 0u);
+    return size;
 }
 
 static mrhiResult CreateGrowingDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def,
@@ -207,9 +207,21 @@ static mrhiResult CreateGrowingDevice(void* self, uint64_t adapter, const mrhiDe
     return status;
 }
 
+static bool Zeros(const uint8_t* bytes, size_t count)
+{
+    bool zeros = true;
+    for (size_t i = 0; i < count; ++i)
+    {
+        zeros = zeros && bytes[i] == 0;
+    }
+    return zeros;
+}
+
 // A driver that refuses a search answers the program's call with its
-// status and owes no answer; one whose cache changes size while the
-// library exports it fails the export, which clears what it wrote.
+// status and owes no answer. One whose cache grows while the library
+// exports it, as a build on another thread may have it, is taken as it
+// stands where it fits, and else its new size is told; one whose cache
+// shrinks fails the export. Both clear what was written.
 static void TestDriverFailures(void)
 {
     mrhiExternalDriverDef external = MakeDriver();
@@ -233,17 +245,26 @@ static void TestDriverFailures(void)
               mrhiInstance_TakeNotification(instance, &record) == mrhi_success,
           "a device");
     uint8_t bytes[256];
-    memset(bytes, 0x5A, sizeof(bytes));
-    size_t size = 1;
+    size_t whole = 0;
+    size_t size = 0;
     s_exports = 0;
-    bool cleared = true;
-    mrhiResult status = mrhiDevice_GetPipelineCache(device, bytes, sizeof(bytes), &size);
-    for (size_t i = 0; i < sizeof(bytes); ++i)
-    {
-        cleared = cleared && bytes[i] == 0;
-    }
-    CHECK(status == mrhi_errorPlatform && s_exports == 2 && size == 0 && cleared,
-          "a cache that changed size fails, its bytes and size cleared");
+    CHECK(mrhiDevice_GetPipelineCache(device, nullptr, 0, &whole) == mrhi_success, "its size");
+    s_exports = 0;
+    s_grown = 9;
+    CHECK(mrhiDevice_GetPipelineCache(device, bytes, sizeof(bytes), &size) == mrhi_success &&
+              s_exports == 2 && size == whole + 1 && bytes[whole] == 0xA5,
+          "a cache that grew within the room is taken whole");
+    s_exports = 0;
+    memset(bytes, 0x5A, sizeof(bytes));
+    CHECK(mrhiDevice_GetPipelineCache(device, bytes, whole, &size) == mrhi_errorCapacity &&
+              size == whole + 1 && Zeros(bytes, whole),
+          "one that grew past it tells its size, its bytes cleared");
+    s_exports = 0;
+    s_grown = 7;
+    memset(bytes, 0x5A, sizeof(bytes));
+    CHECK(mrhiDevice_GetPipelineCache(device, bytes, sizeof(bytes), &size) == mrhi_errorPlatform &&
+              size == 0 && Zeros(bytes, sizeof(bytes)),
+          "one that shrank fails, its bytes and size cleared");
     mrhiDestroyDevice(device);
     mrhiDestroyInstance(instance);
 }

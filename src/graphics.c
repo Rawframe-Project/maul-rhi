@@ -574,6 +574,11 @@ static mrhiShaderSlot* CheckGraphicsDef(mrhiDevice* device, const mrhiGraphicsPi
         *statusOut = mrhiDeviceOverLimit(device, mrhi_diagnosticGraphicsTargets);
         return nullptr;
     }
+    if (!mrhiCheckPipelineBuild(device, def->build))
+    {
+        *statusOut = mrhi_errorInvalid;
+        return nullptr;
+    }
     mrhiResult found = FindStages(shader, def, stagesOut);
     if (found != mrhi_success)
     {

@@ -267,6 +267,9 @@ void mrhiTakeBuilt(mrhiDevice* device)
         {
             Over(device, i + 1, PHASE_NONE);
             mrhiFreePipelineSlot(device, i + 1);
+            // Its request was answered as it was destroyed, but a loss is
+            // the device's.
+            (void)mrhiDriverStatus(device, OutcomeOf(word));
         }
         else if (PhaseOf(word) == PHASE_BUILT && (OutcomeOf(word) != mrhi_empty || slot->arrived))
         {
@@ -326,7 +329,8 @@ mrhiResult mrhiBuildPipeline(mrhiDevice* device, mrhiPipelineKind kind, uint32_t
                                                  memory_order_release, memory_order_relaxed))
     {
         MRHI_ASSERT(PhaseOf(word) == PHASE_LEFT);
-        atomic_store_explicit(at, WithPhase(word, PHASE_ENDED), memory_order_release);
+        atomic_store_explicit(at, WordOf(generation, kind, PHASE_ENDED, outcome),
+                              memory_order_release);
     }
     return mrhi_success;
 }

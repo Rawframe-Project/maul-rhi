@@ -41,6 +41,7 @@
 #include "shaders/storage_container.h"
 #include "shaders/subgroups_container.h"
 
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1413,8 +1414,8 @@ static uint8_t s_cache[1u << 20];
 static size_t s_cacheBytes;
 
 // While set, the scene's and the constants' pipelines are made for the
-// program to build, and noted; those noted are built, half of them on a
-// thread of their own, before their answers are awaited.
+// program to build, and noted; those noted are built, on two threads,
+// before their answers are awaited.
 static bool s_builds;
 
 typedef struct Unbuilt
@@ -1424,8 +1425,10 @@ typedef struct Unbuilt
     mrhiGraphicsPipelineId graphics[16];
     uint32_t computeCount;
     uint32_t graphicsCount;
-    // Whether this thread's builds, every second of them, all held.
+    // Whether each thread's builds, every second of them, all held, and how
+    // many threads are through.
     bool held[2];
+    atomic_uint ended;
 } Unbuilt;
 
 static Unbuilt s_unbuilt;
@@ -1475,51 +1478,95 @@ static void BuildHalf(uint32_t from)
             held;
     }
     s_unbuilt.held[from] = held;
+    atomic_fetch_add(&s_unbuilt.ended, 1);
 }
 
 #ifdef _WIN32
-static DWORD WINAPI BuildSecond(void* unused)
+static DWORD WINAPI BuildThread(void* from)
 {
-    (void)unused;
-    BuildHalf(1);
+    BuildHalf(*(const uint32_t*)from);
     return 0;
 }
 #elif !defined(MRHI_TEST_WEB)
-static void* BuildSecond(void* unused)
+static void* BuildThread(void* from)
 {
-    (void)unused;
-    BuildHalf(1);
+    BuildHalf(*(const uint32_t*)from);
     return nullptr;
 }
 #endif
 
-// Builds the pipelines noted, beside each other where there are threads.
+// Writes the device's pipeline cache until the threads that build are
+// through: into
+// room to spare it always succeeds, and into the size asked for just before
+// it does or tells the greater one the cache has grown to.
+static void ReadCacheBeside(void)
+{
+    static uint8_t bytes[4u << 20];
+    bool held = true;
+    do
+    {
+        size_t size = 0;
+        size_t written = 0;
+        held = mrhiDevice_GetPipelineCache(s_unbuilt.device, nullptr, 0, &size) == mrhi_success &&
+               size <= sizeof(bytes) && held;
+        mrhiResult exact = mrhiDevice_GetPipelineCache(s_unbuilt.device, bytes,
+                                                       size <= sizeof(bytes) ? size : 0, &written);
+        held = (exact == mrhi_success ? written == size
+                                      : exact == mrhi_errorCapacity && written > size) &&
+               held;
+        held = mrhiDevice_GetPipelineCache(s_unbuilt.device, bytes, sizeof(bytes), &written) ==
+                   mrhi_success &&
+               written >= size && held;
+    } while (atomic_load(&s_unbuilt.ended) < 2);
+    CHECK(held, "the pipeline cache written while pipelines are built");
+}
+
+// Builds the pipelines noted, on two threads beside each other and beside
+// this one where there are threads.
 static void BuildNoted(void)
 {
+    static const uint32_t from[2] = {0, 1};
 #ifdef _WIN32
-    HANDLE thread = CreateThread(nullptr, 0, BuildSecond, nullptr, 0, nullptr);
-    CHECK(thread != nullptr, "a thread");
-    BuildHalf(0);
-    if (thread != nullptr)
+    HANDLE threads[2];
+    for (int i = 0; i < 2; ++i)
     {
-        WaitForSingleObject(thread, INFINITE);
-        CloseHandle(thread);
+        threads[i] = CreateThread(nullptr, 0, BuildThread, (void*)&from[i], 0, nullptr);
+        CHECK(threads[i] != nullptr, "a thread");
+        atomic_fetch_add(&s_unbuilt.ended, threads[i] == nullptr ? 1 : 0);
+    }
+    ReadCacheBeside();
+    for (int i = 0; i < 2; ++i)
+    {
+        if (threads[i] != nullptr)
+        {
+            WaitForSingleObject(threads[i], INFINITE);
+            CloseHandle(threads[i]);
+        }
     }
 #elif defined(MRHI_TEST_WEB)
-    BuildHalf(0);
-    BuildHalf(1);
+    BuildHalf(from[0]);
+    BuildHalf(from[1]);
+    ReadCacheBeside();
 #else
-    pthread_t thread;
-    bool started = pthread_create(&thread, nullptr, BuildSecond, nullptr) == 0;
-    CHECK(started, "a thread");
-    BuildHalf(0);
-    if (started)
+    pthread_t threads[2];
+    bool started[2];
+    for (int i = 0; i < 2; ++i)
     {
-        pthread_join(thread, nullptr);
+        started[i] = pthread_create(&threads[i], nullptr, BuildThread, (void*)&from[i]) == 0;
+        CHECK(started[i], "a thread");
+        atomic_fetch_add(&s_unbuilt.ended, started[i] ? 0 : 1);
+    }
+    ReadCacheBeside();
+    for (int i = 0; i < 2; ++i)
+    {
+        if (started[i])
+        {
+            pthread_join(threads[i], nullptr);
+        }
     }
 #endif
     CHECK(s_unbuilt.held[0] && s_unbuilt.held[1], "every pipeline built");
-    s_unbuilt = (Unbuilt){0};
+    memset(&s_unbuilt, 0, sizeof(s_unbuilt));
 }
 
 // Takes the device's pipeline answers: ready ones, and stale ones for
@@ -4631,7 +4678,7 @@ static void CheckStatistics(Scene* scene)
           "destroyed");
 }
 
-// Pipelines the program builds, on this thread and another at once, draw
+// Pipelines the program builds, on two threads beside this one, draw
 // and compute as those their creation builds: the scene's, whose shader is
 // destroyed after, and the constants'. One whose shader went before its
 // build is built all the same, one destroyed unbuilt answers stale, and

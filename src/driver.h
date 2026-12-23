@@ -351,7 +351,9 @@ typedef struct mrhiDeviceDriverVtable
     // only read during the call.
     bool (*importPipelineCache)(void* self, const void* bytes, size_t size);
     // Writes its pipeline cache blob when capacity allows and returns its
-    // size either way.
+    // size either way: of what it wrote, or a size past capacity when it
+    // did not fit. The blob may grow from one call to the next while
+    // buildPipeline runs on another thread.
     size_t (*exportPipelineCache)(void* self, void* bytes, size_t capacity);
     // The bytes a declared texture with its derived usages takes, and
     // their alignment, a power of two; 0 bytes when the GPU keeps it on

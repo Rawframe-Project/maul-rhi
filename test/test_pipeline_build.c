@@ -256,6 +256,13 @@ static void TestBuild(void)
     CHECK(mrhiCreateComputePipeline(device, &def, &other, &request) == mrhi_errorInvalid &&
               mrhiDevice_GetMisuse(device) == 1,
           "a build no one knows");
+    mrhiGraphicsPipelineDef drawn = mrhiDefaultGraphicsPipelineDef();
+    drawn.shader = shader;
+    drawn.build = 2;
+    mrhiGraphicsPipelineId third = {0};
+    CHECK(mrhiCreateGraphicsPipeline(device, &drawn, &third, &request) == mrhi_errorInvalid &&
+              mrhiDevice_GetMisuse(device) == 2,
+          "nor in a graphics pipeline");
     Close(device);
 }
 
@@ -369,6 +376,42 @@ static void TestLost(void)
     Close(device);
 }
 
+// A build that finds the device lost loses it, as a call of the device's
+// own would: the notice first, then the pipelines. So does one whose
+// pipeline was destroyed meanwhile.
+static void TestLostByBuild(void)
+{
+    for (int destroyed = 0; destroyed < 2; ++destroyed)
+    {
+        s_adapter.pipelineOutcome = mrhi_errorDeviceLost;
+        mrhiDevice* device = Open(2);
+        mrhiShaderId shader = Shader(device);
+        mrhiRequestId requests[2] = {{0}};
+        mrhiComputePipelineId pipeline = Create(device, shader, &requests[0]);
+        (void)Create(device, shader, &requests[1]);
+        Builder builder;
+        StartHeld(&builder, device, pipeline);
+        if (destroyed != 0)
+        {
+            CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
+                      Answered(device, requests[0], mrhi_errorStale),
+                  "destroyed while it is built");
+        }
+        EndHeld(&builder);
+        mrhiDeviceNotification record = {0};
+        CHECK(mrhiDevice_TakeNotification(device, &record) == mrhi_success &&
+                  record.kind == mrhi_deviceLostNotice,
+              "the loss first");
+        CHECK(destroyed != 0 || Answered(device, requests[0], mrhi_errorDeviceLost),
+              "then the pipeline built");
+        CHECK(Answered(device, requests[1], mrhi_errorDeviceLost) && Quiet(device),
+              "and the one that waits, once each");
+        mrhiFrameDef frame = mrhiDefaultFrameDef();
+        CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_errorDeviceLost, "the device is lost");
+        Close(device);
+    }
+}
+
 // A driver that compiles by itself: its answer waits for the build, which
 // may come before it or after.
 static void TestDriversOwn(void)
@@ -448,6 +491,7 @@ int main(void)
     TestDestroyed();
     TestWhileBuilding();
     TestLost();
+    TestLostByBuild();
     TestDriversOwn();
     TestManyThreads();
     return s_failures == 0 ? 0 : 1;

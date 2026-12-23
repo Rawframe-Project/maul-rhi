@@ -472,17 +472,20 @@ bool mrhiVulkanImportCache(mrhiVulkanPipelines* pipelines, const void* bytes, si
 
 size_t mrhiVulkanExportCache(mrhiVulkanPipelines* pipelines, void* bytes, size_t capacity)
 {
+    size_t written = capacity;
+    VkResult result = bytes == nullptr ? VK_INCOMPLETE
+                                       : pipelines->api->vkGetPipelineCacheData(
+                                             pipelines->device, pipelines->cache, &written, bytes);
+    if (result != VK_INCOMPLETE)
+    {
+        return result == VK_SUCCESS ? written : 0;
+    }
+    // Too large for the room, by a build on another thread perhaps.
     size_t size = 0;
     if (pipelines->api->vkGetPipelineCacheData(pipelines->device, pipelines->cache, &size,
                                                nullptr) != VK_SUCCESS)
     {
         return 0;
     }
-    if (bytes != nullptr && capacity >= size)
-    {
-        VkResult result = pipelines->api->vkGetPipelineCacheData(pipelines->device,
-                                                                 pipelines->cache, &size, bytes);
-        return result == VK_SUCCESS ? size : 0;
-    }
-    return size;
+    return bytes != nullptr && size <= capacity ? capacity + 1 : size;
 }

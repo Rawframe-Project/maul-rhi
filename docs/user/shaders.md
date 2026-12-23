@@ -42,6 +42,7 @@ Compiling a pipeline takes from a millisecond to seconds, and on the native driv
 
 - **You give the order.** Start with what the picture needs next. Each worker builds one pipeline at a time, and as many build at once as you start.
 - **You keep the threads.** A build cannot be stopped, also not by destroying its pipeline, and the device refuses to be destroyed until it has returned. A program that ends lets its workers finish first.
+- **Storing the cache meanwhile.** `mrhiDevice_GetPipelineCache` may run while your workers build. The cache can grow between the call that asks its size and the one that writes it, which then answers `mrhi_errorCapacity` with the new size: ask again, or give it room to spare.
 - **Room for the answers.** Each pipeline that waits for its build holds one of the device's `pipelines` and one of its `notifications`.
 - **No threads, as on the web?** Make the same calls in a frame. In a browser they return at once, as the browser compiles by itself.
 

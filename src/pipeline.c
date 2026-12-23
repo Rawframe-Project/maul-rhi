@@ -344,6 +344,12 @@ void mrhiAnswerPipeline(mrhiDevice* device, uint32_t index1, mrhiResult outcome)
     {
         return;
     }
+    if (outcome == mrhi_errorDeviceLost)
+    {
+        // The loss answers this one with the rest, after its notice.
+        mrhiLoseDevice(device);
+        return;
+    }
     slot->state = outcome == mrhi_success ? mrhiPipelineReady : mrhiPipelineFailed;
     --device->pendingCount;
     mrhiQueueAnswer(device, mrhi_devicePipelineReady, slot->request, outcome);
