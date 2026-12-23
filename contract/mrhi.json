@@ -7298,7 +7298,7 @@
               "mapping": {
                 "vulkan": {
                   "class": "direct",
-                  "note": "VK_ERROR_DEVICE_LOST without VK_EXT_device_fault"
+                  "note": "VK_ERROR_DEVICE_LOST, whatever its cause"
                 },
                 "d3d12": {
                   "class": "direct",
@@ -7320,8 +7320,8 @@
               "doc": "The GPU stopped making progress, often a shader that never ends.",
               "mapping": {
                 "vulkan": {
-                  "class": "direct",
-                  "note": "VK_EXT_device_fault's fault"
+                  "class": "restricted",
+                  "note": "mrhi_lossUnknown: Vulkan names no cause"
                 },
                 "d3d12": {
                   "class": "direct",
@@ -7329,7 +7329,7 @@
                 },
                 "metal": {
                   "class": "direct",
-                  "note": "MTLCommandBufferErrorTimeout"
+                  "note": "MTLCommandBufferErrorTimeout, and MTLCommandBufferErrorAccessRevoked, which follows too many of them"
                 },
                 "web_gpu": {
                   "class": "restricted",
@@ -7344,15 +7344,15 @@
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
-                  "note": "VK_ERROR_DEVICE_LOST after a reset"
+                  "note": "mrhi_lossUnknown: Vulkan names no cause"
                 },
                 "d3d12": {
                   "class": "direct",
                   "note": "DXGI_ERROR_DEVICE_RESET"
                 },
                 "metal": {
-                  "class": "direct",
-                  "note": "MTLCommandBufferErrorBlacklisted or a reset"
+                  "class": "restricted",
+                  "note": "mrhi_lossUnknown: Metal names no reset"
                 },
                 "web_gpu": {
                   "class": "restricted",
@@ -7367,19 +7367,19 @@
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
-                  "note": "VK_ERROR_DEVICE_LOST with the adapter gone"
+                  "note": "mrhi_lossUnknown: Vulkan names no cause"
                 },
                 "d3d12": {
                   "class": "direct",
                   "note": "DXGI_ERROR_DEVICE_REMOVED"
                 },
                 "metal": {
-                  "class": "direct",
-                  "note": "MTLCommandBufferErrorDeviceRemoved"
+                  "class": "restricted",
+                  "note": "mrhi_lossUnknown: only a Mac without Apple silicon can tell it"
                 },
                 "web_gpu": {
-                  "class": "direct",
-                  "note": "\"destroyed\" by the browser"
+                  "class": "restricted",
+                  "note": "\"unknown\" with its message"
                 }
               }
             },
@@ -7390,15 +7390,15 @@
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
-                  "note": "VK_EXT_device_fault's vendor data"
+                  "note": "mrhi_lossUnknown: Vulkan names no cause"
                 },
                 "d3d12": {
                   "class": "direct",
                   "note": "DXGI_ERROR_DRIVER_INTERNAL_ERROR"
                 },
                 "metal": {
-                  "class": "direct",
-                  "note": "MTLCommandBufferErrorInternal"
+                  "class": "restricted",
+                  "note": "mrhi_lossUnknown: MTLCommandBufferErrorInternal is Metal's word for any error that fits no other"
                 },
                 "web_gpu": {
                   "class": "restricted",
@@ -7486,15 +7486,15 @@
           "mapping": {
             "vulkan": {
               "class": "restricted",
-              "note": "VK_EXT_device_fault's fault info, where present"
+              "note": "VK_ERROR_DEVICE_LOST, with no cause"
             },
             "d3d12": {
               "class": "direct",
-              "note": "the DRED breadcrumbs and page fault data"
+              "note": "GetDeviceRemovedReason, as the reason and in the message"
             },
             "metal": {
               "class": "direct",
-              "note": "the command buffer's error and its encoders' information"
+              "note": "the failed command buffer's error, as the reason and the message"
             },
             "web_gpu": {
               "class": "direct",
@@ -12428,7 +12428,7 @@
           "mapping": {
             "vulkan": {
               "class": "direct",
-              "note": "a command buffer and a fence for each frame in flight"
+              "note": "command buffers for each frame in flight, and a value of the frames' timeline semaphore"
             },
             "d3d12": {
               "class": "direct",
@@ -12543,11 +12543,11 @@
           "mapping": {
             "vulkan": {
               "class": "direct",
-              "note": "the frame slot's fence checked, never waited on, and its command pool reset"
+              "note": "the frame slot's timeline value checked, never waited on; its command pools are reset at the submission"
             },
             "d3d12": {
               "class": "direct",
-              "note": "the frame slot's fence value checked and its allocator reset"
+              "note": "the frame slot's fence value checked; its allocators are reset at the submission"
             },
             "metal": {
               "class": "direct",
@@ -12662,7 +12662,7 @@
           "mapping": {
             "vulkan": {
               "class": "direct",
-              "note": "vkWaitForFences with the deadline"
+              "note": "vkWaitSemaphores on the frames' timeline with the deadline"
             },
             "d3d12": {
               "class": "direct",
@@ -12737,7 +12737,7 @@
           "mapping": {
             "vulkan": {
               "class": "direct",
-              "note": "vkWaitForFences on the oldest running frame's fence with the deadline"
+              "note": "vkWaitSemaphores on the frames' timeline, for the oldest running frame, with the deadline"
             },
             "d3d12": {
               "class": "direct",
@@ -13622,7 +13622,7 @@
                 },
                 "d3d12": {
                   "class": "direct",
-                  "note": "PRESERVE"
+                  "note": "nothing: the contents stay"
                 },
                 "metal": {
                   "class": "direct",
@@ -13645,7 +13645,7 @@
                 },
                 "d3d12": {
                   "class": "direct",
-                  "note": "CLEAR"
+                  "note": "ClearRenderTargetView, or ClearDepthStencilView"
                 },
                 "metal": {
                   "class": "direct",
@@ -13668,7 +13668,7 @@
                 },
                 "d3d12": {
                   "class": "direct",
-                  "note": "DISCARD"
+                  "note": "nothing: the contents stay"
                 },
                 "metal": {
                   "class": "direct",
@@ -13700,7 +13700,7 @@
                 },
                 "d3d12": {
                   "class": "direct",
-                  "note": "PRESERVE"
+                  "note": "nothing: the contents stay"
                 },
                 "metal": {
                   "class": "direct",
@@ -13723,7 +13723,7 @@
                 },
                 "d3d12": {
                   "class": "direct",
-                  "note": "DISCARD"
+                  "note": "nothing: the contents stay"
                 },
                 "metal": {
                   "class": "direct",
@@ -13995,7 +13995,7 @@
             },
             "d3d12": {
               "class": "direct",
-              "note": "D3D12_RENDER_PASS_DEPTH_STENCIL_DESC"
+              "note": "a depth stencil view of its mip and layer, set with OMSetRenderTargets"
             },
             "metal": {
               "class": "direct",
@@ -14109,7 +14109,7 @@
             },
             "d3d12": {
               "class": "direct",
-              "note": "BeginRenderPass for a pass with targets; none otherwise"
+              "note": "OMSetRenderTargets for a pass with targets; none otherwise"
             },
             "metal": {
               "class": "direct",
@@ -19887,12 +19887,12 @@
               "note": "vkGetPipelineCacheData in the library's envelope"
             },
             "d3d12": {
-              "class": "direct",
-              "note": "ID3D12PipelineLibrary::Serialize in the library's envelope"
+              "class": "restricted",
+              "note": "an empty cache: the GPU's driver keeps its own"
             },
             "metal": {
-              "class": "direct",
-              "note": "an MTLBinaryArchive serialized, in the library's envelope"
+              "class": "restricted",
+              "note": "an empty cache: Metal keeps its own"
             },
             "web_gpu": {
               "class": "restricted",
@@ -20299,7 +20299,7 @@
             },
             "d3d12": {
               "class": "direct",
-              "note": "BeginRenderPass for a pass with targets, after the pass's barriers"
+              "note": "OMSetRenderTargets for a pass with targets, after the pass's barriers"
             },
             "metal": {
               "class": "direct",
@@ -20344,7 +20344,7 @@
             },
             "d3d12": {
               "class": "direct",
-              "note": "EndRenderPass for a pass with targets"
+              "note": "ResolveSubresource for each target the pass resolves"
             },
             "metal": {
               "class": "direct",
@@ -23686,5 +23686,5 @@
       ]
     }
   ],
-  "contract_version": 55
+  "contract_version": 56
 }

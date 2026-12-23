@@ -63,6 +63,7 @@ typedef struct mrhiMetalFrames
     uint32_t objectLimit;
     mrhiMetalEncoder* encoder;
     bool lost;
+    mrhiDeviceLossReason reason;
     char message[MRHI_LOSS_MESSAGE_BYTES];
     uint32_t messageLength;
 } mrhiMetalFrames;
