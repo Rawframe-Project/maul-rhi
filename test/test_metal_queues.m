@@ -13,8 +13,8 @@
 // command buffer comes after one that only waits for what it follows,
 // and signals an event that the graphics work after it waits for. A pass
 // that writes an unsealed buffer is in a command buffer of its own that
-// waits for its lane's before, whose passes may have read the buffer
-// through a heap Metal does not see.
+// waits for its lane's before, where one of its passes names a heap and
+// so may have read the buffer unseen by Metal.
 // Every check reads its words back. Skipped where there is no Metal
 // adapter, unless MAUL_RHI_REQUIRE_METAL is set.
 
@@ -22,6 +22,7 @@
 
 #include "maul-rhi/encoder.h"
 #include "maul-rhi/frame.h"
+#include "maul-rhi/heap.h"
 #include "maul-rhi/instance.h"
 #include "maul-rhi/metal.h"
 #include "maul-rhi/pipeline.h"
@@ -658,15 +659,24 @@ static mrhiComputePipelineId NoopPipeline(mrhiDevice* device, mrhiShaderId* shad
 }
 
 // Two async compute passes, one that declares nothing and, once the frame
-// has unsealed the buffer, one that writes it.
-static void CheckUnsealed(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipelineId pipeline)
+// has unsealed the buffer, one that writes it. Where the first names a
+// heap, the write waits for it in a command buffer of its own.
+static void CheckUnsealed(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipelineId pipeline,
+                          mrhiHeapId heap)
 {
+    bool heaped = heap.index1 != 0;
     mrhiResourceId b = Begin(device, buffer);
     CHECK(mrhiResource_Seal(device, b) == mrhi_success, "sealed");
     Finish(device);
     b = Begin(device, buffer);
-    mrhiPassId reader = AddPass(device, mrhi_passAsyncCompute, nullptr, false);
-    CHECK(mrhiResource_Unseal(device, b) == mrhi_success, "unsealed");
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.passClass = mrhi_passAsyncCompute;
+    def.heap = heap;
+    def.neverCull = true;
+    mrhiPassId reader = {0};
+    CHECK(mrhiAddPass(device, &def, &reader) == mrhi_success &&
+              mrhiResource_Unseal(device, b) == mrhi_success,
+          "unsealed after a pass");
     mrhiAccess write = Whole(b, mrhi_accessStorageReadWrite);
     mrhiPassId writer = AddPass(device, mrhi_passAsyncCompute, &write, false);
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the frame compiled");
@@ -678,9 +688,11 @@ static void CheckUnsealed(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePi
     const Seen* second = nullptr;
     (void)Committed(LANE_COMPUTE, 0, &first);
     (void)Committed(LANE_COMPUTE, 1, &second);
-    CHECK(Committed(LANE_COMPUTE, UINT32_MAX, nullptr) == 2 && Encoded(first) > 0 &&
-              Encoded(second) > 0 && LaneWaitsFor(second, first),
-          "the write in a second command buffer that waits for the first");
+    CHECK(Committed(LANE_COMPUTE, UINT32_MAX, nullptr) == (heaped ? 2 : 1),
+          "a second command buffer only after a pass with a heap");
+    CHECK(!heaped || (second != nullptr && Encoded(first) > 0 && Encoded(second) > 0 &&
+                      LaneWaitsFor(second, first)),
+          "the write in the second, which waits for the first");
     Unhook();
 }
 
@@ -691,6 +703,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     mrhiFeatures features;
     CHECK(mrhiAdapter_GetFeatures(instance, adapter, &features) == mrhi_success, "the features");
     def.features.bindlessSampling = features.bindlessSampling;
+    def.limits.heapSize = features.bindlessSampling ? 16 : 0;
     def.label = LABEL;
     def.labelLength = strlen(LABEL);
     mrhiDevice* device = nullptr;
@@ -716,7 +729,14 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     CheckNative(device, buffer);
     if (features.bindlessSampling)
     {
-        CheckUnsealed(device, buffer, pipeline);
+        mrhiHeapDef heapDef = mrhiDefaultHeapDef();
+        heapDef.entries = 16;
+        heapDef.samplers = 0;
+        mrhiHeapId heap = {0};
+        CHECK(mrhiCreateHeap(device, &heapDef, &heap) == mrhi_success, "a heap");
+        CheckUnsealed(device, buffer, pipeline, heap);
+        CheckUnsealed(device, buffer, pipeline, (mrhiHeapId){0});
+        CHECK(mrhiDestroyHeap(device, heap) == mrhi_success, "the heap ended");
     }
     CHECK(mrhiDestroyBuffer(device, buffer) == mrhi_success &&
               mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&

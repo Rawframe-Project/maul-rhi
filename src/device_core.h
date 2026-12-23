@@ -866,8 +866,8 @@ MRHI_NODISCARD bool mrhiIsImported(const mrhiFrameResource* resource);
 MRHI_NODISCARD bool mrhiOutlivesFrame(const mrhiFrameResource* resource);
 
 // Orders each kept pass that uses a resource after the frame unsealed it
-// after the passes of other classes before the unseal, as a heap may read
-// a sealed object without its pass declaring it. For the planning, which
+// after the passes of other classes before the unseal that name a heap, as
+// a heap may read a sealed object without its pass declaring it. For the planning, which
 // has cleared what each pass follows.
 void mrhiFollowHeapReaders(mrhiDevice* device, const mrhiFrameResource* resource);
 

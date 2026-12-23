@@ -290,13 +290,13 @@ mrhiResult mrhiResource_Unseal(mrhiDevice* device, mrhiResourceId resource)
 
 void mrhiFollowHeapReaders(mrhiDevice* device, const mrhiFrameResource* resource)
 {
-    // The latest of each class stands for the class. A transfer pass takes
-    // no pipeline, so it reads no heap.
+    // The latest of each class stands for the class. A pass that names no
+    // heap reads none, nor does a transfer pass, which takes no pipeline.
     uint32_t readers[MRHI_PASS_CLASSES] = {0};
     for (uint32_t p = MRHI_LIBRARY_PASSES; p < resource->unsealedAt; ++p)
     {
         const mrhiFramePass* pass = &device->framePasses[p];
-        if (pass->kept && pass->passClass != mrhi_passTransfer)
+        if (pass->kept && pass->heap != 0 && pass->passClass != mrhi_passTransfer)
         {
             readers[pass->passClass] = p + 1;
         }

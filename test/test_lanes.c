@@ -123,11 +123,12 @@ static mrhiPassId Pass(mrhiPassClass passClass, mrhiAccess access, bool neverCul
     return pass;
 }
 
-// A pass that declares nothing.
-static mrhiPassId Undeclared(mrhiPassClass passClass)
+// A pass that declares nothing, with a heap or a null id for none.
+static mrhiPassId Undeclared(mrhiPassClass passClass, mrhiHeapId heap)
 {
     mrhiPassDef def = mrhiDefaultPassDef();
     def.passClass = passClass;
+    def.heap = heap;
     def.neverCull = true;
     mrhiPassId pass = {0};
     CHECK(mrhiAddPass(s_device, &def, &pass) == mrhi_success, "a pass that declares nothing");
@@ -180,11 +181,11 @@ static void TestCarriedRead(void)
     Close(s_device);
 }
 
-// A heap may read a sealed object in any pass that takes a pipeline, and
-// none declares it. So a write once the frame has unsealed it follows the
-// other classes' passes added before the unseal, but no transfer pass and
-// none added after; and a pass that declared its read before the last of
-// them does not hide it.
+// A heap may read a sealed object in any pass that names one and takes a
+// pipeline, and none declares it. So a write once the frame has unsealed
+// it follows the other classes' passes added before the unseal, but no
+// transfer pass, none without a heap and none added after; and a pass that declared its read before
+// the last of them does not hide it.
 static void TestUnsealed(void)
 {
     s_adapter.features.bindlessSampling = true;
@@ -200,7 +201,12 @@ static void TestUnsealed(void)
     def.usage = mrhi_bufferStorage | mrhi_bufferCopyDestination;
     mrhiBufferId object = {0};
     mrhiResourceId buffer = {0};
-    CHECK(mrhiCreateBuffer(s_device, &def, &object) == mrhi_success, "a buffer");
+    mrhiHeapDef heapDef = mrhiDefaultHeapDef();
+    heapDef.entries = 16;
+    mrhiHeapId heap = {0};
+    CHECK(mrhiCreateBuffer(s_device, &def, &object) == mrhi_success &&
+              mrhiCreateHeap(s_device, &heapDef, &heap) == mrhi_success,
+          "a buffer and a heap");
     Begin();
     CHECK(mrhiImportBuffer(s_device, object, &buffer) == mrhi_success &&
               mrhiResource_Seal(s_device, buffer) == mrhi_success,
@@ -209,10 +215,11 @@ static void TestUnsealed(void)
     Begin();
     CHECK(mrhiImportBuffer(s_device, object, &buffer) == mrhi_success, "imported");
     Pass(mrhi_passAsyncCompute, Access(buffer, mrhi_accessStorageRead, 0), true);
-    mrhiPassId reader = Undeclared(mrhi_passAsyncCompute);
-    Undeclared(mrhi_passTransfer);
+    mrhiPassId reader = Undeclared(mrhi_passAsyncCompute, heap);
+    Undeclared(mrhi_passAsyncCompute, (mrhiHeapId){0});
+    Undeclared(mrhi_passTransfer, (mrhiHeapId){0});
     CHECK(mrhiResource_Unseal(s_device, buffer) == mrhi_success, "unsealed");
-    Undeclared(mrhi_passAsyncCompute);
+    Undeclared(mrhi_passAsyncCompute, heap);
     mrhiPassId write = Pass(mrhi_passGraphics, Access(buffer, mrhi_accessStorageWrite, 0), true);
     mrhiPassId copy = Pass(mrhi_passTransfer, Access(buffer, mrhi_accessCopyDestination, 0), true);
     Submit();

@@ -187,6 +187,7 @@ static void Open(mrhiMetalLanes* lanes, mrhiMetalLane lane, const uint64_t* wait
         Raise(&batch->waits[MRHI_METAL_NATIVE], lanes->values[MRHI_METAL_NATIVE]);
     }
     lanes->started[lane] = true;
+    lanes->heaped[lane] = false;
     lanes->open[lane] = lanes->batchCount;
     lanes->commands[lane] = [lanes->queues[lane] commandBuffer];
     Wait(lanes, lanes->commands[lane], batch->waits);
@@ -324,8 +325,9 @@ id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverP
     mrhiMetalLane lane = lanes->passLanes[pass->id.index1];
     uint64_t waits[MRHI_METAL_EVENTS] = {0};
     bool follows = Follow(lanes, pass, lane, waits);
-    // A new batch waits for all of the lane's work before it.
-    if (Unseals(lanes, pass) || follows)
+    // A new batch waits for all of the lane's work before it. A pass that
+    // names no heap reads none.
+    if (follows || (lanes->heaped[lane] && Unseals(lanes, pass)))
     {
         Close(lanes, lane);
     }
@@ -349,6 +351,7 @@ id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverP
         }
     }
     lanes->stamping[lane] = lanes->stamping[lane] || pass->timestampSet != 0;
+    lanes->heaped[lane] = lanes->heaped[lane] || pass->heap != 0;
     lanes->passBatches[pass->id.index1] = lanes->open[lane];
     return lanes->commands[lane];
 }
