@@ -14,9 +14,9 @@
 // again from the common state. Each frame's words are read back. A pass of
 // indirect draws that read the vertex's number has no barrier, copy or
 // dispatch between two draws, seen through the lists' other methods, and
-// one of indirect dispatches has the one barrier that orders them. All
-// under the debug layer, whose errors fail the suite. Skipped where there
-// is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
+// neither has one of indirect dispatches that share nothing written, while
+// one whose dispatches do has a barrier before each. All under the debug layer, whose errors fail
+// the suite. Skipped where there is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
 
 // getenv is standard C; MSVC's runtime deprecates it for its own.
 #define _CRT_SECURE_NO_WARNINGS
@@ -57,12 +57,13 @@ static CopyFn s_copy;
 static DispatchFn s_dispatch;
 static IndirectFn s_indirect;
 // The indirect draws or dispatches a frame recorded, how many a pass has,
-// the barriers, copies and dispatches since the last of them, and those
-// that lay between two of one pass.
+// the barriers, copies and dispatches since the last of them, those that
+// lay between two of one pass, and those before each of the first ones.
 static uint32_t s_draws;
 static uint32_t s_perPass;
 static uint32_t s_since;
 static uint32_t s_between;
+static uint32_t s_before[RUN_ALL];
 
 // The single draws of a pass, half from each of two buffers, and with the
 // multi-draws after them all of its draws.
@@ -108,6 +109,10 @@ static void STDMETHODCALLTYPE Indirect(ID3D12GraphicsCommandList* list,
                                        UINT64 countAt)
 {
     s_between += s_draws % s_perPass != 0 ? s_since : 0;
+    if (s_draws < RUN_ALL)
+    {
+        s_before[s_draws] = s_since;
+    }
     s_since = 0;
     ++s_draws;
     s_indirect(list, signature, most, arguments, at, counts, countAt);
@@ -451,18 +456,15 @@ static void ClearCounts(void)
     s_between = 0;
 }
 
-// Two passes of indirect dispatches: each waits for the one before it by
-// one call, and the driver's own work comes before the first.
+// Two passes of indirect dispatches: those of the first share nothing and
+// take no barrier, those of the second each wait for the one before by one,
+// and the driver's own work comes before a pass's first.
 static void CheckDispatches(mrhiDevice* device)
 {
     s_perPass = RUN_DISPATCHES;
     CheckGuardedRun(device, ClearCounts);
-    CHECK(s_draws == RUN_PASSES * RUN_DISPATCHES, "every dispatch recorded");
-    if (s_between != RUN_PASSES * (RUN_DISPATCHES - 1))
-    {
-        printf("%u barriers, copies and dispatches between dispatches\n", s_between);
-        CHECK(false, "one barrier between two dispatches");
-    }
+    CHECK(s_draws == RUN_ALL, "every dispatch recorded");
+    CheckRunWaits(s_before);
 }
 
 // Two passes of indirect draws and multi-draws from two buffers, whose

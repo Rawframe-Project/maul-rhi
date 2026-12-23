@@ -210,8 +210,8 @@ typedef struct mrhiD3d12Recorder
     uint8_t root[MRHI_MAX_CONTAINER_ROOT_BLOCK_BYTES];
     ID3D12RootSignature* graphicsRoot;
     ID3D12RootSignature* computeRoot;
-    // Whether the pass has dispatched, so that its next dispatch waits for
-    // what that one wrote.
+    // Whether the pass has dispatched, so that a later dispatch may have to
+    // wait for what that one wrote.
     bool dispatched;
     // The buffers each table bound for graphics (0) and compute (1) uses.
     mrhiD3d12Bound bound[2][MRHI_D3D12_TABLES][MRHI_MAX_TABLE_BINDINGS];

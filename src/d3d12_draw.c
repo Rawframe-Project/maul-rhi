@@ -156,7 +156,7 @@ void mrhiD3d12Draw(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         break;
     }
     case mrhiCommandDispatch:
-        mrhiD3d12OrderDispatch(recorder);
+        mrhiD3d12OrderDispatch(recorder, command);
         mrhiD3d12Ready(recorder);
         ID3D12GraphicsCommandList_Dispatch(list, command->a, (UINT)command->b, (UINT)command->c);
         break;
@@ -173,7 +173,7 @@ void mrhiD3d12Draw(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         break;
     default:
         MRHI_ASSERT(command->type == mrhiCommandDispatchIndirect);
-        mrhiD3d12OrderDispatch(recorder);
+        mrhiD3d12OrderDispatch(recorder, command);
         mrhiD3d12Ready(recorder);
         // Its counts as the guard left them before the pass.
         ID3D12GraphicsCommandList_ExecuteIndirect(

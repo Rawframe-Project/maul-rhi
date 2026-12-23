@@ -55,8 +55,8 @@ typedef struct mrhiVulkanRecording
     // other: a texture sampled beside such a target is in another layout.
     mrhiVulkanTable lastTables[MRHI_VULKAN_TABLES];
     uint32_t depthRead;
-    // Whether the pass has dispatched, so that its next dispatch waits for
-    // what that one wrote.
+    // Whether the pass has dispatched, so that a later dispatch may have to
+    // wait for what that one wrote.
     bool dispatched;
     // Where in the slot's guard buffer the counts of the pass's next
     // indirect dispatch lie (vulkan_guard.c).

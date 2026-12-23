@@ -47,11 +47,8 @@ MRHI_NODISCARD static bool IsSlot(const mrhiShaderBinding* binding, uint32_t tab
     return binding->table == table && binding->slot == slot;
 }
 
-// The index of a table's slot in a reflection: or its bindingCount for a
-// slot the table lacks. The one expected is tried first, since a program
-// most often gives a table's bindings in their order.
-static uint32_t FindSlot(const mrhiReflection* reflection, uint32_t table, uint32_t slot,
-                         uint32_t expected)
+uint32_t mrhiFindSlot(const mrhiReflection* reflection, uint32_t table, uint32_t slot,
+                      uint32_t expected)
 {
     uint32_t count = reflection->bindingCount;
     if (expected < count && IsSlot(&reflection->bindings[expected], table, slot))
@@ -321,7 +318,7 @@ mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId id, uint32_t tabl
     uint32_t at = 0;
     for (uint32_t i = 0; i < count; ++i)
     {
-        at = FindSlot(reflection, table, bindings[i].slot, at);
+        at = mrhiFindSlot(reflection, table, bindings[i].slot, at);
         if (at == reflection->bindingCount || (seen[at / 64] >> (at % 64) & 1) != 0)
         {
             return mrhiDeviceMisuse(device, mrhi_diagnosticBindingsSlot);
@@ -352,6 +349,7 @@ mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId id, uint32_t tabl
         {
             mrhiPutBinding(&records[1 + i], &recorded[i]);
         }
+        pass->tables[table] = records;
     }
     pass->tablesSet |= (uint8_t)(1u << table);
     memcpy(pass->tableDigests[table], reflection->digest, MRHI_DIGEST_BYTES);

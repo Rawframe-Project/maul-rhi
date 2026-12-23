@@ -90,6 +90,12 @@ static bool DrawAndRead(mrhiDevice* device, mrhiGraphicsPipelineId pipeline, con
 
 **Recording.** Between `mrhiPass_Begin` and `mrhiPass_End`, the encoder calls record a kept pass: pipelines, bindings, the root block, dynamic state, draws, dispatches, copies, debug groups and queries. Passes may record on several threads at once, each pass on one. Every call is checked against WebGPU's rules and against the pass's declarations, on every driver: a binding, copy or draw that touches a resource the pass did not declare is refused. A kept pass that is never begun records nothing, but still loads and stores its targets.
 
+**Dispatches of one pass.** Each sees what those before it wrote, and those that share nothing written run at the same time. The library finds them by what they bind, so three habits make a pass of many dispatches faster:
+
+- Bind the range of a buffer a dispatch uses, not all of it: two that write different ranges of one buffer overlap, and two that bind it whole do not. A texture counts whole.
+- Record what is independent side by side. A dispatch that must wait waits for all before it, so for two chains A and B the order A1, B1, A2, B2 waits once, and A1, A2, B1, B2 twice.
+- Bind storage through tables where the order matters for time. A shader that uses storage through a heap waits, and the dispatch after it does too.
+
 **Submitting.** `mrhiDevice_SubmitFrame` returns a token that `mrhi_deviceFrameDone` answers in the device's queue. `mrhiRequest_WaitFrame` waits for it with a timeout where the platform allows blocking; on the web it never blocks. `mrhiDevice_WaitNotification` waits instead for the device's next record, whatever it answers: it takes in what the driver finished, then waits for the oldest running frame, and returns `mrhi_success` with the record left in the queue, `mrhi_timeout`, or `mrhi_empty` at once when nothing is owed. A readback is owed only once its frame is submitted: one recorded in the frame still open counts as nothing to wait for. A present time is owed from its frame's submission until the display reports it, which no wait covers ([surfaces.md](surfaces.md#present-times)). A pending pipeline needs no wait on a native driver, which makes it at its creation and answers at the next poll. `mrhiDevice_DropFrame` abandons an open frame: nothing of it runs.
 
 ## Moving bytes

@@ -40,6 +40,7 @@
 #include "shaders/multiview_container.h"
 #include "shaders/names_container.h"
 #include "shaders/noop_container.h"
+#include "shaders/relay_container.h"
 #include "shaders/split_tables_container.h"
 #include "shaders/storage_container.h"
 #include "shaders/subgroups_container.h"
@@ -680,6 +681,7 @@ static Case s_cases[] = {
     {"hazards.transient_twin", 0, 0},
     {"hazards.frame_memory", 0, 0},
     {"hazards.read_states", 0, 0},
+    {"hazards.dispatches", 0, 0},
     {"transfers.round_trip", 0, 0},
     {"transfers.clear", 0, 0},
     {"transfers.zeroed_buffers", 0, 0},
@@ -3940,6 +3942,113 @@ static void CheckLateLoads(mrhiDevice* device)
                "a value from before the call");
 }
 
+// The relay's lanes and steps, the words of a lane, and the workgroups that
+// write them.
+#define RELAY_LANES  4
+#define RELAY_STEPS  12
+#define RELAY_WORDS  4096
+#define RELAY_GROUPS (RELAY_WORDS / 64)
+
+// Dispatches of one pass that hand words on: each lane has a range of two
+// buffers, and each step reads a lane's words from one and writes them plus
+// one to the other, or every other step adds one in place, where no change
+// of a buffer's state orders it. So a step's dispatches may overlap one
+// another, all reading one buffer more, but none may start before the
+// lane's last step has ended. Every other dispatch takes its counts from a
+// buffer.
+static void CheckRelay(mrhiDevice* device)
+{
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_relayContainer;
+    shaderDef.byteCount = sizeof(s_relayContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "a shader");
+    mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
+    def.shader = shader;
+    def.entry = "cs";
+    def.entryLength = 2;
+    mrhiComputePipelineId pipelines[2] = {{0}};
+    mrhiRequestId request = {0};
+    CHECK(MakeCompute(device, &def, &pipelines[0], &request) == mrhi_success, "a pipeline");
+    def.entry = "in_place";
+    def.entryLength = 8;
+    CHECK(MakeCompute(device, &def, &pipelines[1], &request) == mrhi_success, "one in place");
+    AwaitPipelines(device, 2, 0);
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
+    const uint64_t laneBytes = RELAY_WORDS * sizeof(uint32_t);
+    const uint64_t bytes = RELAY_LANES * laneBytes;
+    mrhiResourceId words[2] = {Declared(device, bytes), Declared(device, bytes)};
+    mrhiResourceId steps = Declared(device, 16);
+    mrhiResourceId counts = Declared(device, 12);
+    const mrhiAccess uploads[4] = {
+        Whole(words[0], mrhi_accessCopyDestination), Whole(words[1], mrhi_accessCopyDestination),
+        Whole(steps, mrhi_accessCopyDestination), Whole(counts, mrhi_accessCopyDestination)};
+    mrhiPassId upload = CopyPass(device, uploads, 4);
+    const mrhiAccess uses[4] = {
+        Whole(words[0], mrhi_accessStorageReadWrite), Whole(words[1], mrhi_accessStorageReadWrite),
+        Whole(steps, mrhi_accessStorageRead), Whole(counts, mrhi_accessIndirect)};
+    mrhiPassId relay = CopyPass(device, uses, 4);
+    mrhiResourceId last = words[RELAY_STEPS / 2 % 2];
+    const mrhiAccess source = Whole(last, mrhi_accessCopySource);
+    mrhiPassId read = CopyPass(device, &source, 1);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    const uint32_t work[4] = {400, 0, 0, 0};
+    const uint32_t groups[3] = {RELAY_GROUPS, 1, 1};
+    CHECK(mrhiPass_Begin(device, upload) == mrhi_success &&
+              mrhiPass_ClearBuffer(device, upload, words[0], 0, bytes) == mrhi_success &&
+              mrhiPass_ClearBuffer(device, upload, words[1], 0, bytes) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, steps, 0, work, sizeof(work)) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, counts, 0, groups, sizeof(groups)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, upload) == mrhi_success,
+          "both buffers cleared, the counts written");
+    bool dispatched = mrhiPass_Begin(device, relay) == mrhi_success;
+    for (uint32_t i = 0; i < RELAY_STEPS * RELAY_LANES; ++i)
+    {
+        uint32_t step = i / RELAY_LANES;
+        // The lanes in another order each step.
+        uint64_t at = (i * 3 + step) % RELAY_LANES * laneBytes;
+        const mrhiBinding bindings[3] = {
+            {.slot = 0, .resource = words[step / 2 % 2], .offset = at, .size = laneBytes},
+            {.slot = 1, .resource = words[(step / 2 + 1) % 2], .offset = at, .size = laneBytes},
+            {.slot = 2, .resource = steps, .size = MRHI_WHOLE_SIZE},
+        };
+        dispatched =
+            dispatched &&
+            mrhiPass_SetComputePipeline(device, relay, pipelines[step % 2]) == mrhi_success &&
+            mrhiPass_SetBindings(device, relay, 0, bindings, 3) == mrhi_success &&
+            (i % 2 == 0 ? mrhiPass_Dispatch(device, relay, RELAY_GROUPS, 1, 1)
+                        : mrhiPass_DispatchIndirect(device, relay, counts, 0)) == mrhi_success;
+    }
+    CHECK(dispatched && mrhiPass_End(device, relay) == mrhi_success, "handed on");
+    mrhiRequestId result = {0};
+    CHECK(mrhiPass_Begin(device, read) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, last, 0, bytes, &result) == mrhi_success &&
+              mrhiPass_End(device, read) == mrhi_success,
+          "read");
+    Finish(device, 1);
+    static uint32_t s_got[RELAY_LANES * RELAY_WORDS];
+    size_t taken = 0;
+    CHECK(mrhiRequest_TakeReadback(device, result, s_got, sizeof(s_got), &taken) == mrhi_success &&
+              taken == sizeof(s_got),
+          "read back");
+    uint32_t wrong = 0;
+    for (uint32_t i = 0; s_runs && i < RELAY_LANES * RELAY_WORDS; ++i)
+    {
+        wrong += s_got[i] != RELAY_STEPS ? 1 : 0;
+    }
+    if (wrong != 0)
+    {
+        printf("%u of %u words read before they were written\n", wrong, RELAY_LANES * RELAY_WORDS);
+    }
+    CHECK(wrong == 0, "every step after the one it reads");
+    CHECK(mrhiDestroyComputePipeline(device, pipelines[0]) == mrhi_success &&
+              mrhiDestroyComputePipeline(device, pipelines[1]) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
 // The cells of the culled draw: 4 by 4 of 2 by 2 pixels, and which of
 // them the compute pass keeps, a bit each.
 #define CELLS 16
@@ -6232,6 +6341,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, const mrh
     });
     RUN("hazards.transient_twin", CheckTransientTwin(device));
     RUN("hazards.read_states", CheckStorageBindings(device, true));
+    RUN("hazards.dispatches", CheckRelay(device));
     RUN("binding.dispatch_past_limit", CheckDispatchPastLimit(device));
     RUN("api.pipelines", CheckPipelines(device));
     RUN("transfers.round_trip", CheckRoundTrip(device));
