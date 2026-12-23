@@ -7,18 +7,78 @@ may change the API, the ABI and every data format.
 
 ## [0.39.7](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.6...v0.39.7) (2026-12-23)
 
-
-### Fixed
-
-* **graph:** let an unseal last though no pass uses the object after it ([#698](https://github.com/Rawframe-Project/maul-rhi/issues/698)) ([2103cd0](https://github.com/Rawframe-Project/maul-rhi/commit/2103cd07b338f60deba53c3e69c3ebac98a02019)), closes [#697](https://github.com/Rawframe-Project/maul-rhi/issues/697)
-
+Programs, shader cooks and drivers built outside the tree need no change
+for this release: the contract, the container format and the SPI stay as
+they were. Such drivers have one more conformance case to pass, and see
+one thing they did not see before; both are below.
 
 ### Changed
 
-* **d3d12:** copy a table's views in place of writing them ([#702](https://github.com/Rawframe-Project/maul-rhi/issues/702)) ([cb8bdd3](https://github.com/Rawframe-Project/maul-rhi/commit/cb8bdd392e70dba263a5861ed308fa9385fafc86)), closes [#701](https://github.com/Rawframe-Project/maul-rhi/issues/701)
-* **d3d12:** give a pass's barriers in one call ([#707](https://github.com/Rawframe-Project/maul-rhi/issues/707)) ([1983183](https://github.com/Rawframe-Project/maul-rhi/commit/19831837764fdf5a6aab32b9d8b35ab3862564cc)), closes [#704](https://github.com/Rawframe-Project/maul-rhi/issues/704)
-* **d3d12:** open no list for a wait already met, on Vulkan too ([#705](https://github.com/Rawframe-Project/maul-rhi/issues/705)) ([1c0570c](https://github.com/Rawframe-Project/maul-rhi/commit/1c0570ceb9b89d0ca1678967261f1bb001e5f7d0)), closes [#704](https://github.com/Rawframe-Project/maul-rhi/issues/704)
-* **graph:** let an unseal wait only for passes that name a heap ([#699](https://github.com/Rawframe-Project/maul-rhi/issues/699)) ([7df26c1](https://github.com/Rawframe-Project/maul-rhi/commit/7df26c17d0767c16dc8bc2db3f4eb1b5334b31c6)), closes [#695](https://github.com/Rawframe-Project/maul-rhi/issues/695)
+- On Direct3D 12, setting a table of textures and storage buffers costs
+  the CPU far less. The device now keeps their views and copies them into
+  a table, where it wrote each of them anew. A uniform buffer's view is
+  still written each time, so a table of uniform buffers alone costs what
+  it did. A table equal to the last one set at its place, with pipelines
+  of the same shader, is not written at all. Measured
+  on a GeForce RTX 5080 with driver 617.14, the lowest of 200 rounds in
+  each of two runs, on a PC busy with other work, so read the ratio and
+  not the figures. A draw that sets a table of 29 bindings went from 2.23
+  and 2.28 us in `mrhiDevice_SubmitFrame` down to 0.35 and 0.42 us. A
+  frame made after a game's counts, of 1,512 draws and 378 such tables
+  with 4 bindings changed in each, went from 1.55 and 1.65 ms down to 0.81
+  and 0.96 ms. Recording takes as long as before, and so do Vulkan and
+  Metal.
+  ([#702](https://github.com/Rawframe-Project/maul-rhi/pull/702))
+- What a device holds more of for it, on Direct3D 12: up to 160 KiB of
+  memory from the program's allocator, and a descriptor heap of up to
+  4,096 views that only the CPU reads. A view used for the first time
+  costs one copy more than before.
+  ([#702](https://github.com/Rawframe-Project/maul-rhi/pull/702))
+- On Direct3D 12 and Vulkan, a frame whose passes run on several queues
+  takes far fewer command lists. A pass that follows one on another queue
+  opened a list of its own each time, with a signal, a wait and a call to
+  run it. It now does so only when its queue has not waited for that pass,
+  or for a later one, in the frame. The frame's end joins the last list in
+  the same way. Metal works as before. Measured in a game's frame on a
+  GeForce RTX 5080 with driver 617.14 on Direct3D 12, where the lists went
+  from 33 to 6. With this change, the tables' and the barriers' together,
+  submitting that frame took a median of 1.16 ms, where 0.39.6 took 2.16
+  ms and the tables' change alone 1.87 ms. At the 99th percentile it took
+  2.8 ms, where 0.39.6 took 6.6 ms. The PC was busy with other work, so
+  read the ratio and not the figures. Vulkan was not measured.
+  ([#705](https://github.com/Rawframe-Project/maul-rhi/pull/705))
+- On Direct3D 12, the barriers before a pass go out in one call. The
+  plan's, the buffers' transitions and each new target's move before its
+  discard were calls of their own. In the same game's frame the calls went
+  from 54 to 47 with as many barriers, and the time they took stayed about
+  the same.
+  ([#707](https://github.com/Rawframe-Project/maul-rhi/pull/707))
+- After a frame unseals a texture or buffer, the passes that use it wait
+  only for earlier passes that name a heap, as no other pass can have
+  read it undeclared. Since 0.39.6 they waited for every earlier graphics
+  and async compute pass. A frame whose earlier passes name no heap no
+  longer pays for an unseal, on Metal with a command buffer less.
+  ([#699](https://github.com/Rawframe-Project/maul-rhi/pull/699))
+- The conformance suite has a new case, `binding.many_tables`, which a
+  driver built outside the tree has to pass too: thousands of buffer
+  ranges bound in one pass, a table set again, and a buffer made and
+  destroyed in each of a few frames.
+  ([#702](https://github.com/Rawframe-Project/maul-rhi/pull/702))
+- The time that 0.39.6 saves on Direct3D 12 by leaving out buffer
+  barriers, which its notes did not give: in `bench_frame` on the same
+  card and busy PC, `ResourceBarrier` took 109 us of a frame before and 31
+  us after with 400 more buffers that are only read, and 37 us before and
+  23 us after without them, the lowest of 12 means each.
+  ([#690](https://github.com/Rawframe-Project/maul-rhi/pull/690))
+
+### Fixed
+
+- A texture or buffer that a frame unseals stays unsealed, also when no
+  pass the frame keeps uses it after that. Before, it was sealed again in
+  the next frame, and a pass writing it there was refused as invalid.
+  A driver built outside the tree may now be given a barrier out of the
+  sealed state for an object whose `sealed` is false in the frame.
+  ([#698](https://github.com/Rawframe-Project/maul-rhi/pull/698))
 
 ## [0.39.6](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.5...v0.39.6) (2026-12-23)
 
