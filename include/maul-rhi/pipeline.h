@@ -354,6 +354,20 @@ extern "C"
         mrhiColorWrites writeMask;
     } mrhiColorTargetState;
 
+    // Who has a pipeline compiled, and when.
+    typedef int32_t mrhiPipelineBuild;
+
+    enum
+    {
+        // The creation compiles it, inside the call on the native drivers.
+        mrhi_buildAtCreation = 0,
+        // The program does, on a thread it chooses, with
+        // mrhiComputePipeline_Build or mrhiGraphicsPipeline_Build. The creation
+        // checks the def, copies what the build needs and returns without
+        // compiling. The pipeline is pending until it was built.
+        mrhi_buildByProgram = 1,
+    };
+
     // A graphics pipeline of a device.
     typedef struct mrhiGraphicsPipelineId
     {
@@ -459,6 +473,9 @@ extern "C"
         // viewCount: 0 and 1 mean one view. More needs the multiview feature
         // and at most the device's multiviewViews limit.
         uint32_t viewCount;
+        // Who has the pipeline compiled: its creation, the default, or the
+        // program.
+        mrhiPipelineBuild build;
     } mrhiGraphicsPipelineDef;
 
     /// Returns the default graphics pipeline def: triangle lists, no culling,
@@ -474,7 +491,8 @@ extern "C"
     /// shader's reflection and the device as WebGPU checks it. It returns at
     /// once with the pipeline pending, and the device's queue answers the
     /// request with mrhi_devicePipelineReady; a pipeline is usable once that
-    /// answer is mrhi_success.
+    /// answer is mrhi_success. One made with mrhi_buildByProgram is not
+    /// compiled here, and is answered only after the program had it built.
     ///
     /// @param device       The device.
     /// @param def          The pipeline to make.
@@ -527,6 +545,28 @@ extern "C"
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDestroyGraphicsPipeline(mrhiDevice* device,
                                                                    mrhiGraphicsPipelineId pipeline);
 
+    /// Compiles a graphics pipeline made with mrhi_buildByProgram, on the
+    /// calling thread, and returns when that is done or has failed. It may run
+    /// while another thread uses the device in any way but destroying it, and
+    /// beside other builds, each of its own pipeline. The outcome comes in the
+    /// device's queue, as mrhi_devicePipelineReady for the creation's request;
+    /// the call itself says only whether it built. A build cannot be stopped:
+    /// destroying its pipeline or its shader meanwhile is allowed and does not
+    /// shorten it, and destroying the device is refused until it has returned.
+    /// It calls no function of the program's allocator.
+    ///
+    /// @param device    The device.
+    /// @param pipeline  The pipeline.
+    /// @return `mrhi_success` when it built the pipeline, whatever came of it;
+    /// `mrhi_errorInvalid` for a NULL device; `mrhi_errorStale` for a pipeline
+    /// the device no longer has; `mrhi_errorState` for one that does not wait
+    /// for a build: made with mrhi_buildAtCreation, built already or being
+    /// built, or of a lost device.
+    /// @par Thread safety
+    /// Safe from any thread.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiGraphicsPipeline_Build(mrhiDevice* device,
+                                                                  mrhiGraphicsPipelineId pipeline);
+
     // A compute pipeline of a device.
     typedef struct mrhiComputePipelineId
     {
@@ -560,6 +600,9 @@ extern "C"
         const mrhiConstantValue* constants;
         // The values.
         uint32_t constantCount;
+        // Who has the pipeline compiled: its creation, the default, or the
+        // program.
+        mrhiPipelineBuild build;
     } mrhiComputePipelineDef;
 
     /// Returns the default compute pipeline def, with no shader or entry, which
@@ -573,7 +616,8 @@ extern "C"
     /// Makes a compute pipeline on a ready device. It returns at once with the
     /// pipeline pending, and the device's queue answers the request with
     /// mrhi_devicePipelineReady; a pipeline is usable once that answer is
-    /// mrhi_success.
+    /// mrhi_success. One made with mrhi_buildByProgram is not compiled here,
+    /// and is answered only after the program had it built.
     ///
     /// @param device       The device.
     /// @param def          The pipeline to make.
@@ -612,6 +656,28 @@ extern "C"
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDestroyComputePipeline(mrhiDevice* device,
                                                                   mrhiComputePipelineId pipeline);
+
+    /// Compiles a compute pipeline made with mrhi_buildByProgram, on the
+    /// calling thread, and returns when that is done or has failed. It may run
+    /// while another thread uses the device in any way but destroying it, and
+    /// beside other builds, each of its own pipeline. The outcome comes in the
+    /// device's queue, as mrhi_devicePipelineReady for the creation's request;
+    /// the call itself says only whether it built. A build cannot be stopped:
+    /// destroying its pipeline or its shader meanwhile is allowed and does not
+    /// shorten it, and destroying the device is refused until it has returned.
+    /// It calls no function of the program's allocator.
+    ///
+    /// @param device    The device.
+    /// @param pipeline  The pipeline.
+    /// @return `mrhi_success` when it built the pipeline, whatever came of it;
+    /// `mrhi_errorInvalid` for a NULL device; `mrhi_errorStale` for a pipeline
+    /// the device no longer has; `mrhi_errorState` for one that does not wait
+    /// for a build: made with mrhi_buildAtCreation, built already or being
+    /// built, or of a lost device.
+    /// @par Thread safety
+    /// Safe from any thread.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiComputePipeline_Build(mrhiDevice* device,
+                                                                 mrhiComputePipelineId pipeline);
 
     /// Writes the device's pipeline cache, for a later device's def: the
     /// driver's compiled pipelines in a checked envelope.

@@ -85,6 +85,14 @@ mrhiResult mrhiMetalCreateCompute(mrhiMetalPipelines* pipelines,
 mrhiResult mrhiMetalCreateGraphics(mrhiMetalPipelines* pipelines,
                                    const mrhiDriverGraphicsPipeline* pipeline, uint64_t tag,
                                    uint64_t* handleOut);
+
+// Compiles a pipeline whose creation left that to the program, on any
+// thread: success, mrhi_errorUnsupported for a workgroup past the
+// pipeline's threads, or mrhi_errorPlatform when Metal refuses.
+mrhiResult mrhiMetalBuild(const mrhiMetalPipelines* pipelines, uint64_t handle,
+                          const mrhiDriverComputePipeline* compute,
+                          const mrhiDriverGraphicsPipeline* graphics);
+
 // Drops a destroyed pipeline's answer, if it has not been polled yet, so
 // that it is never given.
 void mrhiMetalForgetPipeline(mrhiMetalPipelines* pipelines, uint64_t handle);

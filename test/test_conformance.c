@@ -93,8 +93,8 @@ static void ResizeCanvas(int width)
 #ifdef MAUL_RHI_D3D12_DRIVER
 #include "d3d12_debug.h"
 #endif
-// Threads for threads.recording: Windows's or POSIX's; the web builds
-// have none. POSIX's close for a shared texture's file descriptors.
+// Threads for threads.recording and api.built_pipelines: Windows's or
+// POSIX's; the web builds have none. POSIX's close for a shared texture's file descriptors.
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -598,6 +598,7 @@ static Case s_cases[] = {
     {"api.devices", 0, 0},
     {"api.objects", 0, 0},
     {"api.pipelines", 0, 0},
+    {"api.built_pipelines", 0, 0},
     {"api.cache_import", 0, 0},
     {"api.queries", 0, 0},
     {"api.pass_timestamps", 0, 0},
@@ -1411,12 +1412,127 @@ static void CheckRetirement(mrhiInstance* instance, mrhiAdapterId adapter)
 static uint8_t s_cache[1u << 20];
 static size_t s_cacheBytes;
 
+// While set, the scene's and the constants' pipelines are made for the
+// program to build, and noted; those noted are built, half of them on a
+// thread of their own, before their answers are awaited.
+static bool s_builds;
+
+typedef struct Unbuilt
+{
+    mrhiDevice* device;
+    mrhiComputePipelineId compute[16];
+    mrhiGraphicsPipelineId graphics[16];
+    uint32_t computeCount;
+    uint32_t graphicsCount;
+    // Whether this thread's builds, every second of them, all held.
+    bool held[2];
+} Unbuilt;
+
+static Unbuilt s_unbuilt;
+
+static mrhiResult MakeCompute(mrhiDevice* device, const mrhiComputePipelineDef* def,
+                              mrhiComputePipelineId* pipelineOut, mrhiRequestId* requestOut)
+{
+    mrhiComputePipelineDef made = *def;
+    made.build = s_builds ? mrhi_buildByProgram : mrhi_buildAtCreation;
+    mrhiResult status = mrhiCreateComputePipeline(device, &made, pipelineOut, requestOut);
+    if (s_builds && status == mrhi_success && s_unbuilt.computeCount < 16)
+    {
+        s_unbuilt.device = device;
+        s_unbuilt.compute[s_unbuilt.computeCount++] = *pipelineOut;
+    }
+    return status;
+}
+
+static mrhiResult MakeGraphics(mrhiDevice* device, const mrhiGraphicsPipelineDef* def,
+                               mrhiGraphicsPipelineId* pipelineOut, mrhiRequestId* requestOut)
+{
+    mrhiGraphicsPipelineDef made = *def;
+    made.build = s_builds ? mrhi_buildByProgram : mrhi_buildAtCreation;
+    mrhiResult status = mrhiCreateGraphicsPipeline(device, &made, pipelineOut, requestOut);
+    if (s_builds && status == mrhi_success && s_unbuilt.graphicsCount < 16)
+    {
+        s_unbuilt.device = device;
+        s_unbuilt.graphics[s_unbuilt.graphicsCount++] = *pipelineOut;
+    }
+    return status;
+}
+
+// Builds every second pipeline noted, from the first or the second on. A
+// thread may run it, so it counts no failure itself.
+static void BuildHalf(uint32_t from)
+{
+    bool held = true;
+    for (uint32_t i = from; i < s_unbuilt.computeCount; i += 2)
+    {
+        held = mrhiComputePipeline_Build(s_unbuilt.device, s_unbuilt.compute[i]) == mrhi_success &&
+               held;
+    }
+    for (uint32_t i = from; i < s_unbuilt.graphicsCount; i += 2)
+    {
+        held =
+            mrhiGraphicsPipeline_Build(s_unbuilt.device, s_unbuilt.graphics[i]) == mrhi_success &&
+            held;
+    }
+    s_unbuilt.held[from] = held;
+}
+
+#ifdef _WIN32
+static DWORD WINAPI BuildSecond(void* unused)
+{
+    (void)unused;
+    BuildHalf(1);
+    return 0;
+}
+#elif !defined(MRHI_TEST_WEB)
+static void* BuildSecond(void* unused)
+{
+    (void)unused;
+    BuildHalf(1);
+    return nullptr;
+}
+#endif
+
+// Builds the pipelines noted, beside each other where there are threads.
+static void BuildNoted(void)
+{
+#ifdef _WIN32
+    HANDLE thread = CreateThread(nullptr, 0, BuildSecond, nullptr, 0, nullptr);
+    CHECK(thread != nullptr, "a thread");
+    BuildHalf(0);
+    if (thread != nullptr)
+    {
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+    }
+#elif defined(MRHI_TEST_WEB)
+    BuildHalf(0);
+    BuildHalf(1);
+#else
+    pthread_t thread;
+    bool started = pthread_create(&thread, nullptr, BuildSecond, nullptr) == 0;
+    CHECK(started, "a thread");
+    BuildHalf(0);
+    if (started)
+    {
+        pthread_join(thread, nullptr);
+    }
+#endif
+    CHECK(s_unbuilt.held[0] && s_unbuilt.held[1], "every pipeline built");
+    s_unbuilt = (Unbuilt){0};
+}
+
 // Takes the device's pipeline answers: ready ones, and stale ones for
 // pipelines destroyed before their answer.
 static void AwaitPipelines(mrhiDevice* device, uint32_t ready, uint32_t stale)
 {
     mrhiDeviceNotification record;
     uint32_t counts[2] = {0};
+    if (s_unbuilt.computeCount + s_unbuilt.graphicsCount > 0)
+    {
+        CHECK(mrhiDevice_TakeNotification(device, &record) == mrhi_empty, "none answered unbuilt");
+        BuildNoted();
+    }
     // The answers expected, waited for on the web; then any more.
     while (counts[0] + counts[1] < ready + stale && NextDevice(device, &record) == mrhi_success)
     {
@@ -1799,7 +1915,7 @@ static void MakePlaced(Scene* scene, mrhiShaderId shader)
     def.depthBias = -(1 << 21);
     LABEL(def, "placed");
     mrhiRequestId request = {0};
-    CHECK(mrhiCreateGraphicsPipeline(scene->device, &def, &scene->placed, &request) == mrhi_success,
+    CHECK(MakeGraphics(scene->device, &def, &scene->placed, &request) == mrhi_success,
           "a pipeline writing depth and stencil");
     def.depthWrite = false;
     def.depthBias = 0;
@@ -1814,7 +1930,7 @@ static void MakePlaced(Scene* scene, mrhiShaderId shader)
         .operation = mrhi_blendAdd,
     };
     LABEL(def, "tested");
-    CHECK(mrhiCreateGraphicsPipeline(scene->device, &def, &scene->tested, &request) == mrhi_success,
+    CHECK(MakeGraphics(scene->device, &def, &scene->tested, &request) == mrhi_success,
           "a pipeline testing depth and stencil");
 }
 
@@ -1830,16 +1946,15 @@ static void MakeScene(Scene* scene)
     mrhiRequestId request = {0};
     mrhiGraphicsPipelineDef draw = GraphicsDef(shader);
     LABEL(draw, "triangle");
-    CHECK(mrhiCreateGraphicsPipeline(device, &draw, &scene->draw, &request) == mrhi_success,
-          "a pipeline");
+    CHECK(MakeGraphics(device, &draw, &scene->draw, &request) == mrhi_success, "a pipeline");
     draw.cullMode = mrhi_cullBack;
     draw.frontFace = mrhi_frontClockwise;
-    CHECK(mrhiCreateGraphicsPipeline(device, &draw, &scene->culled, &request) == mrhi_success,
+    CHECK(MakeGraphics(device, &draw, &scene->culled, &request) == mrhi_success,
           "a culling pipeline");
     mrhiGraphicsPipelineDef padded = GraphicsDef(shader);
     padded.colorTargetCount = 2;
     LABEL(padded, "padded");
-    CHECK(mrhiCreateGraphicsPipeline(device, &padded, &scene->padded, &request) == mrhi_success,
+    CHECK(MakeGraphics(device, &padded, &scene->padded, &request) == mrhi_success,
           "a pipeline with a target of no format");
     mrhiComputePipelineDef compute = mrhiDefaultComputePipelineDef();
     compute.shader = shader;
@@ -1850,11 +1965,11 @@ static void MakeScene(Scene* scene)
     const mrhiConstantValue scale = {.id = 0, .value = 3.75};
     compute.constants = &scale;
     compute.constantCount = 1;
-    CHECK(mrhiCreateComputePipeline(device, &compute, &scene->compute, &request) == mrhi_success,
+    CHECK(MakeCompute(device, &compute, &scene->compute, &request) == mrhi_success,
           "a compute pipeline");
     compute.entry = "ca";
     compute.constantCount = 0;
-    CHECK(mrhiCreateComputePipeline(device, &compute, &scene->adding, &request) == mrhi_success,
+    CHECK(MakeCompute(device, &compute, &scene->adding, &request) == mrhi_success,
           "an adding pipeline");
     MakePlaced(scene, shader);
     AwaitPipelines(device, 7, 0);
@@ -2652,7 +2767,7 @@ static mrhiComputePipelineId ConstantsPipeline(mrhiDevice* device, mrhiShaderId 
     def.constantCount = count;
     mrhiComputePipelineId pipeline = {0};
     mrhiRequestId request = {0};
-    CHECK(mrhiCreateComputePipeline(device, &def, &pipeline, &request) == mrhi_success,
+    CHECK(MakeCompute(device, &def, &pipeline, &request) == mrhi_success,
           "a pipeline of constants");
     return pipeline;
 }
@@ -4516,6 +4631,43 @@ static void CheckStatistics(Scene* scene)
           "destroyed");
 }
 
+// Pipelines the program builds, on this thread and another at once, draw
+// and compute as those their creation builds: the scene's, whose shader is
+// destroyed after, and the constants'. One whose shader went before its
+// build is built all the same, one destroyed unbuilt answers stale, and
+// one built is built once.
+static void CheckBuilt(mrhiDevice* device)
+{
+    s_builds = true;
+    Scene scene = {.device = device};
+    MakeScene(&scene);
+    CheckDrawFrame(&scene, DRAW_DIRECT);
+    CheckCulling(&scene);
+    CheckRenderState(&scene);
+    CheckConstants(device);
+    s_builds = false;
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_conformanceContainer;
+    shaderDef.byteCount = sizeof(s_conformanceContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "a shader");
+    mrhiGraphicsPipelineDef def = GraphicsDef(shader);
+    def.build = mrhi_buildByProgram;
+    mrhiGraphicsPipelineId pipelines[2] = {{0}};
+    mrhiRequestId request = {0};
+    CHECK(mrhiCreateGraphicsPipeline(device, &def, &pipelines[0], &request) == mrhi_success &&
+              mrhiCreateGraphicsPipeline(device, &def, &pipelines[1], &request) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success &&
+              mrhiDestroyGraphicsPipeline(device, pipelines[1]) == mrhi_success,
+          "two to build, their shader and one of them destroyed");
+    CHECK(mrhiGraphicsPipeline_Build(device, pipelines[1]) == mrhi_errorStale &&
+              mrhiGraphicsPipeline_Build(device, pipelines[0]) == mrhi_success &&
+              mrhiGraphicsPipeline_Build(device, pipelines[0]) == mrhi_errorState,
+          "the other built, once");
+    AwaitPipelines(device, 1, 1);
+    CHECK(mrhiDestroyGraphicsPipeline(device, pipelines[0]) == mrhi_success, "destroyed");
+}
+
 static void CheckDrawing(mrhiDevice* device, bool timestamps)
 {
     Scene scene = {.device = device};
@@ -4598,6 +4750,7 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     {
         Skip("api.statistics", "without pipelineStatisticsQuery");
     }
+    RUN("api.built_pipelines", CheckBuilt(device));
 }
 
 // One of two passes recorded at once (threads.recording): its device

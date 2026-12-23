@@ -7,7 +7,7 @@ capabilities_core:
 format_caps: capabilities_core
 chain:
 diagnostics: invariant
-device: allocator capabilities_core chain device_core diagnostics driver heap_core instance_core invariant label outputs pool
+device: allocator capabilities_core chain device_core diagnostics driver heap_core instance_core invariant label outputs pipeline_build pool
 device_core: allocator capabilities_core command diagnostics driver pool reflection
 driver: command reflection
 transient_shape: driver invariant
@@ -31,7 +31,7 @@ vulkan_record: capabilities_core command invariant vulkan_adapter vulkan_frame v
 vulkan_lanes: capabilities_core command invariant vulkan_pass vulkan_query
 vulkan_pass: capabilities_core command invariant vulkan_adapter vulkan_frame vulkan_swapchain
 vulkan_query: command invariant vulkan_frame vulkan_pass
-vulkan_pipeline: container driver invariant reflection vulkan_api vulkan_label vulkan_object
+vulkan_pipeline: allocator container driver invariant reflection vulkan_api vulkan_label vulkan_object
 vulkan_graphics: capabilities_core container invariant reflection vulkan_adapter vulkan_label vulkan_pipeline
 vulkan_view: driver invariant vulkan_adapter vulkan_api
 vulkan_memory: allocator invariant tlsf vulkan_api
@@ -101,7 +101,7 @@ shared_texture: capabilities_core device_core label outputs
 view: capabilities_core device_core heap_core label
 surface: capabilities_core chain device_core instance_core invariant label outputs
 swapchain: capabilities_core device_core instance_core
-frame: device_core invariant label outputs
+frame: device_core invariant label outputs pipeline_build
 frame_resource: device_core instance_core
 heap: allocator device_core heap_core invariant label
 heap_core: device_core
@@ -134,9 +134,10 @@ container_table: bytes sha256
 container_interface: bytes invariant
 shader: container device_core label outputs
 reflection: allocator container invariant
-pipeline: device_core invariant label pipeline_core
+pipeline: device_core invariant label pipeline_build pipeline_core
+pipeline_build: device_core invariant pipeline_core reflection
 pipeline_core: device_core
-graphics: capabilities_core invariant label pipeline_core
+graphics: capabilities_core invariant label pipeline_build pipeline_core
 vulkan_recipe: allocator chain vulkan_adapter vulkan_api vulkan_shared vulkan_timing
 vulkan_external: device_core driver_vulkan encoder_core instance_core outputs pool vulkan_device validation
 d3d12_external: d3d12_device device_core encoder_core outputs pool validation

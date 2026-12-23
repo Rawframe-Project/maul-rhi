@@ -303,26 +303,30 @@ static void Answer(mrhiMetalPipelines* pipelines, const mrhiMetalPipeline* pipel
     ++pipelines->pendingCount;
 }
 
-mrhiResult mrhiMetalCreateCompute(mrhiMetalPipelines* pipelines,
-                                  const mrhiDriverComputePipeline* pipeline, uint64_t tag,
-                                  uint64_t* handleOut)
+// Finishes a pipeline's creation: its answer queued, or none for one the
+// program has built, or all of it freed with the status.
+static mrhiResult Finish(mrhiMetalPipelines* pipelines, mrhiMetalPipeline* made, mrhiResult status,
+                         bool byProgram, uint64_t tag, uint64_t* handleOut)
 {
-    const MetalShader* shader = PointerOf(pipeline->shader);
-    mrhiMetalPipeline* made = NewPipeline(pipelines, shader, pipeline->reflection, true);
-    if (made == nullptr)
+    if (status != mrhi_success)
     {
-        return mrhi_errorCapacity;
+        FreePipeline(pipelines, made);
+        return status;
     }
-    const uint32_t* size = pipeline->reflection->entries[pipeline->entry].workgroup;
-    made->workgroup = MTLSizeMake(size[0], size[1], size[2]);
-    const mrhiShaderEntry* entry = &pipeline->reflection->entries[pipeline->entry];
-    made->flatIndices = ((entry->builtins & mrhi_builtinWorkgroupIndex) != 0 ? 1u : 0u) |
-                        ((entry->builtins & mrhi_builtinGlobalInvocationIndex) != 0 ? 2u : 0u);
-    // The core held each size within the device's, so the product is small.
-    made->invocations = entry->workgroup[0] * entry->workgroup[1] * entry->workgroup[2];
+    if (byProgram)
+    {
+        *handleOut = HandleOf(made);
+        return mrhi_success;
+    }
+    Answer(pipelines, made, tag, handleOut);
+    return mrhi_success;
+}
 
-    made->sizes[0] = shader->sizes[pipeline->entry];
-    mrhiResult status = mrhi_errorPlatform;
+// Makes a compute pipeline state, on any thread: it writes nothing but the
+// pipeline.
+static mrhiResult MakeCompute(const mrhiMetalPipelines* pipelines, const MetalShader* shader,
+                              const mrhiDriverComputePipeline* pipeline, mrhiMetalPipeline* made)
+{
     @autoreleasepool
     {
         id<MTLFunction> function = NewFunction(shader, pipeline->reflection, pipeline->entry,
@@ -344,18 +348,36 @@ mrhiResult mrhiMetalCreateCompute(mrhiMetalPipelines* pipelines,
                                                                      error:&error];
         [function release];
         made->state = state;
-        uint64_t threads = (uint64_t)size[0] * size[1] * size[2];
-        status = state == nil                                    ? mrhi_errorPlatform
-                 : threads > state.maxTotalThreadsPerThreadgroup ? mrhi_errorUnsupported
-                                                                 : mrhi_success;
+        uint64_t threads =
+            (uint64_t)made->workgroup.width * made->workgroup.height * made->workgroup.depth;
+        return state == nil                                    ? mrhi_errorPlatform
+               : threads > state.maxTotalThreadsPerThreadgroup ? mrhi_errorUnsupported
+                                                               : mrhi_success;
     }
-    if (status != mrhi_success)
+}
+
+mrhiResult mrhiMetalCreateCompute(mrhiMetalPipelines* pipelines,
+                                  const mrhiDriverComputePipeline* pipeline, uint64_t tag,
+                                  uint64_t* handleOut)
+{
+    const MetalShader* shader = PointerOf(pipeline->shader);
+    mrhiMetalPipeline* made = NewPipeline(pipelines, shader, pipeline->reflection, true);
+    if (made == nullptr)
     {
-        FreePipeline(pipelines, made);
-        return status;
+        return mrhi_errorCapacity;
     }
-    Answer(pipelines, made, tag, handleOut);
-    return mrhi_success;
+    const uint32_t* size = pipeline->reflection->entries[pipeline->entry].workgroup;
+    made->workgroup = MTLSizeMake(size[0], size[1], size[2]);
+    const mrhiShaderEntry* entry = &pipeline->reflection->entries[pipeline->entry];
+    made->flatIndices = ((entry->builtins & mrhi_builtinWorkgroupIndex) != 0 ? 1u : 0u) |
+                        ((entry->builtins & mrhi_builtinGlobalInvocationIndex) != 0 ? 2u : 0u);
+    // The core held each size within the device's, so the product is small.
+    made->invocations = entry->workgroup[0] * entry->workgroup[1] * entry->workgroup[2];
+
+    made->sizes[0] = shader->sizes[pipeline->entry];
+    mrhiResult status =
+        pipeline->byProgram ? mrhi_success : MakeCompute(pipelines, shader, pipeline, made);
+    return Finish(pipelines, made, status, pipeline->byProgram, tag, handleOut);
 }
 
 // Whether vertex buffers reach an index the container's vertex entry
@@ -395,7 +417,8 @@ static bool IsDrawable(const MetalShader* shader, const mrhiDriverGraphicsPipeli
                                  def->vertexBufferCount);
 }
 
-// Makes a render pipeline state and its depth and stencil state.
+// Makes a render pipeline state and its depth and stencil state, on any
+// thread, as MakeCompute does.
 static mrhiResult MakeRender(const mrhiMetalPipelines* pipelines, const MetalShader* shader,
                              const mrhiDriverGraphicsPipeline* pipeline, mrhiMetalPipeline* made)
 {
@@ -445,14 +468,18 @@ mrhiResult mrhiMetalCreateGraphics(mrhiMetalPipelines* pipelines,
     made->raster = mrhiMetalRasterOf(pipeline->def);
     made->sizes[0] = shader->sizes[pipeline->vertexEntry];
     made->sizes[1] = fragment ? shader->sizes[pipeline->fragmentEntry] : MRHI_METAL_NONE;
-    mrhiResult status = MakeRender(pipelines, shader, pipeline, made);
-    if (status != mrhi_success)
-    {
-        FreePipeline(pipelines, made);
-        return status;
-    }
-    Answer(pipelines, made, tag, handleOut);
-    return mrhi_success;
+    mrhiResult status =
+        pipeline->byProgram ? mrhi_success : MakeRender(pipelines, shader, pipeline, made);
+    return Finish(pipelines, made, status, pipeline->byProgram, tag, handleOut);
+}
+
+mrhiResult mrhiMetalBuild(const mrhiMetalPipelines* pipelines, uint64_t handle,
+                          const mrhiDriverComputePipeline* compute,
+                          const mrhiDriverGraphicsPipeline* graphics)
+{
+    mrhiMetalPipeline* made = PointerOf(handle);
+    return compute != nullptr ? MakeCompute(pipelines, PointerOf(compute->shader), compute, made)
+                              : MakeRender(pipelines, PointerOf(graphics->shader), graphics, made);
 }
 
 void mrhiMetalForgetPipeline(mrhiMetalPipelines* pipelines, uint64_t handle)

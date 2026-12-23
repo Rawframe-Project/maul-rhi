@@ -24,7 +24,7 @@ Buffers and textures are suballocated with TLSF from device-local blocks ([memor
 
 ## Pipelines
 
-A shader is a module over the container's SPIR-V. A pipeline's layout comes from the reflection: a descriptor set per binding table up to the last one used, each slot a binding, and the root block as one push constant range for the pipeline's stages. Graphics pipelines use dynamic rendering, with the viewport, scissor, blend constant and stencil reference dynamic. Pipelines are made at the call and answered at the next poll. The device keeps one pipeline cache, which takes a blob only when Vulkan's own cache header names the device and its cache UUID.
+A shader is a module over the container's SPIR-V. A pipeline's layout comes from the reflection: a descriptor set per binding table up to the last one used, each slot a binding, and the root block as one push constant range for the pipeline's stages. Graphics pipelines use dynamic rendering, with the viewport, scissor, blend constant and stencil reference dynamic. Pipelines are made at the call and answered at the next poll. One the program builds has its layout made at the call and is compiled in `buildPipeline`, with room of its own for its constants, on the device's one `VkPipelineCache`, which Vulkan synchronizes inside. The device keeps one pipeline cache, which takes a blob only when Vulkan's own cache header names the device and its cache UUID.
 
 ## Frames
 
