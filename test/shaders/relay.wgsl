@@ -14,7 +14,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) group: ve
     for (var n = 0u; n < steps[0] * (group.x % 4u + 1u); n++) {
         work = work * 1664525u + 1013904223u;
     }
-    outputs[id.x] = select(value + 1u, 0u, work == 0u && value > 1000u);
+    outputs[4095u - id.x] = select(value + 1u, 0u, work == 0u && value > 1000u);
 }
 
 @compute @workgroup_size(64)
