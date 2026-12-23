@@ -45,7 +45,7 @@ static void* TestThreadMain(void* work)
 #endif
 
 // Starts a thread, whose work must live until it is joined.
-static bool TestThreadStart(TestThread* thread, TestWork* work)
+[[maybe_unused]] static bool TestThreadStart(TestThread* thread, TestWork* work)
 {
 #ifdef _WIN32
     *thread = CreateThread(nullptr, 0, TestThreadMain, work, 0, nullptr);
@@ -57,7 +57,7 @@ static bool TestThreadStart(TestThread* thread, TestWork* work)
     return started;
 }
 
-static void TestThreadJoin(TestThread thread)
+[[maybe_unused]] static void TestThreadJoin(TestThread thread)
 {
 #ifdef _WIN32
     (void)WaitForSingleObject(thread, INFINITE);
@@ -68,7 +68,7 @@ static void TestThreadJoin(TestThread thread)
 }
 
 // Lets another thread run.
-static void TestThreadYield(void)
+[[maybe_unused]] static void TestThreadYield(void)
 {
 #ifdef _WIN32
     (void)SwitchToThread();

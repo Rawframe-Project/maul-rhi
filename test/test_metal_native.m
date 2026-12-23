@@ -19,13 +19,16 @@
 #include "dirty_textures.h"
 #include "guarded_dispatch.h"
 #include "test_harness.h"
+#include "test_threads.h"
 
 #include "maul-rhi/encoder.h"
 #include "maul-rhi/frame.h"
 #include "maul-rhi/instance.h"
 #include "maul-rhi/metal.h"
+#include "maul-rhi/pipeline.h"
 #include "maul-rhi/resources.h"
 #include "maul-rhi/vulkan.h"
+#include "shaders/conformance_container.h"
 #include "shaders/noop_container.h"
 
 #include <IOSurface/IOSurfaceRef.h>
@@ -35,6 +38,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 // The texture's side.
 #define SIZE 16
@@ -330,17 +334,101 @@ static bool KeepsMath(MTLCompileOptions* options)
 #pragma clang diagnostic pop
 }
 
+// Whether Metal is to refuse the source.
+static bool s_refuses;
+
 static id CountLibrary(id self, SEL selector, NSString* source, MTLCompileOptions* options,
                        NSError** error)
 {
-    ++*(KeepsMath(options) ? &s_preciseLibraries : &s_otherLibraries);
-    return s_newLibrary(self, selector, source, options, error);
+    // Pipelines on two threads may compile at once, and should not.
+    @synchronized([MTLCompileOptions class])
+    {
+        ++*(KeepsMath(options) ? &s_preciseLibraries : &s_otherLibraries);
+    }
+    // Long enough for another thread to come for the same entry.
+    usleep(50000); // hygiene: stands for a long compile
+    return s_refuses ? nil : s_newLibrary(self, selector, source, options, error);
 }
 
-// A shader from a container of MSL alone compiles each entry with the
-// options that keep its math: Metal's precise sqrt, not the fast one,
-// which is a unit in the last place off on many normal inputs.
-static void CheckCompileOptions(mrhiDevice* device, id<MTLDevice> native)
+static mrhiShaderId MslShader(mrhiDevice* device, const void* bytes, size_t size)
+{
+    mrhiShaderDef def = mrhiDefaultShaderDef();
+    def.bytes = bytes;
+    def.byteCount = size;
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &def, &shader) == mrhi_success, "the MSL shader");
+    return shader;
+}
+
+static mrhiResult MakeNoop(mrhiDevice* device, mrhiShaderId shader, mrhiPipelineBuild build,
+                           mrhiComputePipelineId* pipelineOut)
+{
+    mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
+    def.shader = shader;
+    def.entry = "cs";
+    def.entryLength = 2;
+    def.build = build;
+    mrhiRequestId request = {0};
+    return mrhiCreateComputePipeline(device, &def, pipelineOut, &request);
+}
+
+// A thread that builds a pipeline.
+typedef struct Building
+{
+    mrhiDevice* device;
+    mrhiComputePipelineId pipeline;
+    mrhiResult status;
+    TestWork work;
+    TestThread thread;
+} Building;
+
+static void Build(void* given)
+{
+    Building* building = given;
+    building->status = mrhiComputePipeline_Build(building->device, building->pipeline);
+}
+
+// Builds two pipelines of one entry on two threads at once: how many are
+// answered with the outcome.
+static uint32_t BuildTwo(mrhiDevice* device, mrhiShaderId shader, mrhiResult outcome)
+{
+    Building two[2];
+    for (int i = 0; i < 2; ++i)
+    {
+        two[i] = (Building){.device = device};
+        CHECK(MakeNoop(device, shader, mrhi_buildByProgram, &two[i].pipeline) == mrhi_success,
+              "a pipeline to build");
+        two[i].work = (TestWork){.run = Build, .given = &two[i]};
+    }
+    for (int i = 0; i < 2; ++i)
+    {
+        (void)TestThreadStart(&two[i].thread, &two[i].work);
+    }
+    for (int i = 0; i < 2; ++i)
+    {
+        TestThreadJoin(two[i].thread);
+        CHECK(two[i].status == mrhi_success, "built");
+    }
+    uint32_t answered = 0;
+    mrhiDeviceNotification record;
+    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+    {
+        answered += record.kind == mrhi_devicePipelineReady && record.outcome == outcome ? 1 : 0;
+    }
+    for (int i = 0; i < 2; ++i)
+    {
+        CHECK(mrhiDestroyComputePipeline(device, two[i].pipeline) == mrhi_success, "destroyed");
+    }
+    return answered;
+}
+
+// A shader from a container of MSL alone compiles nothing itself. The first
+// pipeline of an entry has it compiled, once however many need it, on two
+// threads at once too, with the options that keep its math: Metal's precise
+// sqrt, not the fast one, which is a unit in the last place off on many
+// normal inputs. Source that Metal refuses is told by every pipeline of the
+// entry, and compiled no second time.
+static void CheckCompiles(mrhiDevice* device, id<MTLDevice> native)
 {
     Method method = class_getInstanceMethod(object_getClass(native),
                                             @selector(newLibraryWithSource:options:error:));
@@ -350,15 +438,47 @@ static void CheckCompileOptions(mrhiDevice* device, id<MTLDevice> native)
         return;
     }
     s_newLibrary = (NewLibraryFn)method_setImplementation(method, (IMP)CountLibrary);
-    mrhiShaderDef def = mrhiDefaultShaderDef();
-    def.bytes = s_noopContainer;
-    def.byteCount = sizeof(s_noopContainer);
-    mrhiShaderId shader = {0};
-    CHECK(mrhiCreateShader(device, &def, &shader) == mrhi_success, "the MSL shader");
-    method_setImplementation(method, (IMP)s_newLibrary);
-    CHECK(s_preciseLibraries > 0 && s_otherLibraries == 0,
-          "MSL compiled in the safe math mode with the precise functions");
+    mrhiShaderId shader = MslShader(device, s_noopContainer, sizeof(s_noopContainer));
+    CHECK(s_preciseLibraries + s_otherLibraries == 0, "the shader compiles nothing");
+    CHECK(BuildTwo(device, shader, mrhi_success) == 2, "both pipelines ready");
+    mrhiComputePipelineId pipeline = {0};
+    mrhiDeviceNotification record = {0};
+    CHECK(MakeNoop(device, shader, mrhi_buildAtCreation, &pipeline) == mrhi_success &&
+              mrhiDevice_TakeNotification(device, &record) == mrhi_success &&
+              record.outcome == mrhi_success,
+          "a third");
+    CHECK(s_preciseLibraries == 1 && s_otherLibraries == 0,
+          "one compile, in the safe math mode with the precise functions");
+    CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "ended");
+    s_refuses = true;
+    shader = MslShader(device, s_noopContainer, sizeof(s_noopContainer));
+    CHECK(BuildTwo(device, shader, mrhi_errorPlatform) == 2, "both pipelines tell the refusal");
+    CHECK(MakeNoop(device, shader, mrhi_buildAtCreation, &pipeline) == mrhi_errorPlatform &&
+              pipeline.index1 == 0,
+          "and so does a creation");
+    CHECK(s_preciseLibraries == 2, "after one compile");
     CHECK(mrhiDestroyShader(device, shader) == mrhi_success, "the shader ended");
+    shader = MslShader(device, s_conformanceContainer, sizeof(s_conformanceContainer));
+    mrhiGraphicsPipelineDef drawn = mrhiDefaultGraphicsPipelineDef();
+    drawn.shader = shader;
+    drawn.vertexEntry = "vs";
+    drawn.vertexEntryLength = 2;
+    drawn.fragmentEntry = "fs";
+    drawn.fragmentEntryLength = 2;
+    drawn.colorTargetCount = 1;
+    drawn.colorTargets[0].format = mrhi_formatRgba8Unorm;
+    mrhiGraphicsPipelineId drawing = {0};
+    mrhiRequestId request = {0};
+    for (int i = 0; i < 2; ++i)
+    {
+        CHECK(mrhiCreateGraphicsPipeline(device, &drawn, &drawing, &request) == mrhi_errorPlatform,
+              "a graphics pipeline tells it too");
+    }
+    CHECK(s_preciseLibraries == 4, "after one compile of each entry it has");
+    CHECK(mrhiDestroyShader(device, shader) == mrhi_success, "and its shader ended");
+    method_setImplementation(method, (IMP)s_newLibrary);
 }
 
 #if TARGET_OS_OSX
@@ -508,7 +628,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
         }
         CheckDirtyTextures(device, (id<MTLDevice>)native, (id<MTLCommandQueue>)queue,
                            &deviceDef.features);
-        CheckCompileOptions(device, (id<MTLDevice>)native);
+        CheckCompiles(device, (id<MTLDevice>)native);
     }
 #if TARGET_OS_OSX
     if (granted.sharedTextures)
