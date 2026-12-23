@@ -12,12 +12,14 @@
 // graphics passes alone commits one command buffer; and a native pass's
 // command buffer comes after one that only waits for what it follows,
 // and signals an event that the graphics work after it waits for. A pass
+// opens no command buffer for a wait its queue has had in the frame. A pass
 // that writes an unsealed buffer is in a command buffer of its own that
 // waits for its lane's before, where one of its passes names a heap and
 // so may have read the buffer unseen by Metal.
 // Every check reads its words back. Skipped where there is no Metal
 // adapter, unless MAUL_RHI_REQUIRE_METAL is set.
 
+#include "crossed_frame.h"
 #include "test_harness.h"
 
 #include "maul-rhi/encoder.h"
@@ -632,9 +634,48 @@ static void CheckNative(mrhiDevice* device, mrhiBufferId buffer)
     CHECK(after != nullptr && program != nullptr &&
               WaitsFor(after, program->signalEvent, program->signal),
           "the readback after the program's signal");
+    CHECK(LaneWaitsFor(after, transfer), "and after the upload by a wait of its own");
     Unhook();
     [commands release];
     CHECK(Took(device, request, kWords, sizeof(kWords)), "the words");
+}
+
+// Submits a recorded frame and counts the command buffers it commits.
+static void FinishCrossed(mrhiDevice* device, const CrossedFrame* crossed, uint32_t wanted)
+{
+    Hook(device);
+    Finish(device);
+    uint32_t count = Committed(-1, UINT32_MAX, nullptr);
+    if (count != wanted)
+    {
+        printf("%u command buffers, wanted %u\n", count, wanted);
+    }
+    CHECK(count == wanted && s_seenCount < BUFFERS, "a command buffer for each new wait alone");
+    CHECK(SignalsLast(), "each signals its lane's event last");
+    Unhook();
+    CHECK(CrossedRead(device, crossed), "each pass read the last word written");
+}
+
+// Frames whose passes follow passes on other queues: a pass opens a
+// command buffer only for a wait its queue has not had in the frame, each
+// time the frame runs.
+static void CheckCrossed(mrhiDevice* device)
+{
+    CrossedFrame crossed;
+    MakeCrossed(device, &crossed);
+    Finish(device);
+    for (int run = 0; run < 2; ++run)
+    {
+        RecordCrossed(device, &crossed, kGameFrame, sizeof(kGameFrame) / sizeof(kGameFrame[0]));
+        FinishCrossed(device, &crossed, 7);
+        RecordCrossed(device, &crossed, kThreeQueues,
+                      sizeof(kThreeQueues) / sizeof(kThreeQueues[0]));
+        FinishCrossed(device, &crossed, 7);
+        // The frame's first, the upload's, and one for the four passes.
+        RecordCrossed(device, &crossed, kOneUpload, sizeof(kOneUpload) / sizeof(kOneUpload[0]));
+        FinishCrossed(device, &crossed, 3);
+    }
+    EndCrossed(device, &crossed);
 }
 
 // The noop kernel's pipeline, which takes no tables.
@@ -727,6 +768,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     CheckLanes(device, buffer, pipeline);
     CheckGraphics(device, buffer);
     CheckNative(device, buffer);
+    CheckCrossed(device);
     if (features.bindlessSampling)
     {
         mrhiHeapDef heapDef = mrhiDefaultHeapDef();

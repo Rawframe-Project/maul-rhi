@@ -645,6 +645,9 @@ static void CheckMetWaits(mrhiDevice* device, VkInstance made)
         RecordCrossed(device, &crossed, kThreeQueues,
                       sizeof(kThreeQueues) / sizeof(kThreeQueues[0]));
         SubmitCrossed(device, &crossed, own, shared ? 6 : 7);
+        // The frame's first, the upload's, and one for the four passes.
+        RecordCrossed(device, &crossed, kOneUpload, sizeof(kOneUpload) / sizeof(kOneUpload[0]));
+        SubmitCrossed(device, &crossed, own, 3);
     }
     EndCrossed(device, &crossed);
 }
