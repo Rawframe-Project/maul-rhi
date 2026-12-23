@@ -241,13 +241,15 @@ typedef struct mrhiD3d12Recorder
     // As many set bytes, on a device that fills transients.
     ID3D12Resource* ones;
     mrhiD3d12Ring clears;
-    // The slot's buffer that indirect draws setting the vertex
-    // information copy their arguments into, made at its first use, and
-    // its state.
+    // The slot's buffer that the arguments of indirect draws setting the
+    // vertex information and of guarded dispatches are written to, made at
+    // its first use, its state, and where in it the arguments of the
+    // pass's next such draw lie.
     ID3D12Resource** scratch;
     uint64_t scratchBytes;
     uint64_t scratchUsed;
     D3D12_RESOURCE_STATES scratchState;
+    uint64_t expandedAt;
     // The kernel expanding counted draws' records.
     ID3D12RootSignature* expandRoot;
     ID3D12PipelineState* expand;
