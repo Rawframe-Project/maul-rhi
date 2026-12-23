@@ -18,6 +18,10 @@
 
 // The resource barriers gathered before they are recorded together.
 #define MRHI_D3D12_BARRIERS 64
+
+// The most discards that wait for them.
+#define MRHI_D3D12_DISCARDS 16
+
 // The plan's states, which a texture's subresources are counted by.
 #define MRHI_D3D12_STATES (mrhi_stateSealed + 1)
 // The vertex buffers a pipeline reads at most.
@@ -62,6 +66,8 @@ typedef struct mrhiD3d12Object
     bool promoted[mrhiD3d12LaneCount];
     D3D12_RESOURCE_STATES initial;
     bool discard;
+    // Whether that discard waits for the barriers queued with it.
+    bool discarding;
     // Whether a transient's first use has an aliasing barrier before it,
     // as its memory may have held another since its last; and, for a
     // buffer that has, that use's pass, 0 until the passes have lanes.
@@ -182,6 +188,9 @@ typedef struct mrhiD3d12Recorder
     D3D12_GPU_DESCRIPTOR_HANDLE heapSamplerViews;
     D3D12_RESOURCE_BARRIER barriers[MRHI_D3D12_BARRIERS];
     uint32_t barrierCount;
+    // The placed targets to discard once the queued barriers are recorded.
+    mrhiD3d12Object* discards[MRHI_D3D12_DISCARDS];
+    uint32_t discardCount;
     // The frame's next barrier to record.
     size_t barrierAt;
     uint32_t labelCount;
