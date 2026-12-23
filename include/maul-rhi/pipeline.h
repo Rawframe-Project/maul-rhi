@@ -526,8 +526,9 @@ extern "C"
     /// the adapter's, or when the device's pipeline limit is reached or its
     /// queue has no room for the answer, or when the allocator fails to hold
     /// what the build of a pipeline made with mrhi_buildByProgram needs;
-    /// `mrhi_errorPlatform` when the driver refuses at once; `mrhi_errorBusy`
-    /// for a call from inside the device's allocator.
+    /// `mrhi_errorPlatform` when the driver refuses at once, the shader's code
+    /// included; `mrhi_errorBusy` for a call from inside the device's
+    /// allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult
@@ -641,8 +642,9 @@ extern "C"
     /// `mrhi_errorCapacity` when the device's pipeline limit is reached or its
     /// queue has no room for the answer, or when the allocator fails to hold
     /// what the build of a pipeline made with mrhi_buildByProgram needs;
-    /// `mrhi_errorPlatform` when the driver refuses at once; `mrhi_errorBusy`
-    /// for a call from inside the device's allocator.
+    /// `mrhi_errorPlatform` when the driver refuses at once, the shader's code
+    /// included; `mrhi_errorBusy` for a call from inside the device's
+    /// allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiCreateComputePipeline(mrhiDevice* device,

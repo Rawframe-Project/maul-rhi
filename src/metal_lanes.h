@@ -156,20 +156,21 @@ void mrhiMetalCommit(mrhiMetalCommits* commits, id<MTLCommandBuffer> commands);
 void mrhiMetalCompleted(mrhiMetalCommits* commits);
 
 // Begins a frame's recording: places each pass on its lane, marks the
-// passes another lane follows, and opens the graphics lane's first batch,
-// whose command buffer it returns.
+// passes another lane is the first to wait for, and opens the graphics
+// lane's first batch, whose command buffer it returns.
 id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriverFrame* frame,
                                          mrhiMetalCommits* commits);
 
 // Before a pass records: returns its lane's command buffer, in a new
-// batch where it follows another lane's pass, or where it takes an object
-// out of the sealed state that a heap may have read, waiting first for the timestamps the frame
+// batch where it follows another lane's pass that its lane has not waited
+// for in the frame, or where it takes an object out of the sealed state
+// that a heap may have read, waiting first for the timestamps the frame
 // wrote so far to be settled where the pass resolves some.
 id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass,
                                         bool resolvesTimestamps);
 
-// After a pass recorded: commits its batch when another lane's pass
-// follows it.
+// After a pass recorded: commits its batch when a pass on another lane is
+// the first to wait for it.
 void mrhiMetalLeavePass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass);
 
 // Runs a native pass: commits the graphics lane's batch, a command

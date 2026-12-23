@@ -301,8 +301,10 @@ typedef struct mrhiDeviceDriverVtable
     void (*unconfigureSurface)(void* self, uint64_t swapchain);
     // Makes a shader from a container the core has checked, labeled by
     // the def; its handle, never zero. The container's bytes are only
-    // read during the call. The core destroys every shader before its
-    // device.
+    // read during the call. Code the platform refuses is told here, as
+    // mrhi_errorPlatform, or, by a driver that compiles it only for a
+    // pipeline, by each pipeline made of it. The core destroys every shader
+    // before its device.
     mrhiResult (*createShader)(void* self, const mrhiShaderDef* def, const mrhiContainer* container,
                                uint64_t* handleOut);
     void (*destroyShader)(void* self, uint64_t handle);
@@ -321,9 +323,10 @@ typedef struct mrhiDeviceDriverVtable
     // event with its tag then answers, before this call or after it. It is
     // called once for such a pipeline at most, from any thread, while others
     // call anything of the device but destroy, other builds among them. So
-    // it writes nothing but its own pipeline and calls nothing of the
-    // allocator. The core destroys neither the pipeline nor its shader
-    // before it has returned. One of the two is NULL.
+    // it writes nothing but its own pipeline and what the driver guards
+    // against other threads itself, such as code of a shader compiled for
+    // the first pipeline that needs it, and calls nothing of the allocator. The core destroys
+    // neither the pipeline nor its shader before it has returned. One of the two is NULL.
     mrhiResult (*buildPipeline)(void* self, uint64_t handle,
                                 const mrhiDriverComputePipeline* compute,
                                 const mrhiDriverGraphicsPipeline* graphics);
