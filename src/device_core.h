@@ -147,8 +147,10 @@ typedef struct mrhiBufferSlot
     // clear left, no program pass having used it since.
     bool zeroState;
     mrhiImport import;
-    // The state frames leave it in.
+    // The state frames leave it in, and whether, in the sealed state, it is
+    // no longer sealed: a frame unsealed it, and no pass has used it since.
     mrhiResourceState state;
+    bool unsealed;
     // The heap entries naming it, which its destruction empties.
     uint32_t heapRefs;
 } mrhiBufferSlot;
@@ -175,9 +177,11 @@ typedef struct mrhiTextureSlot
     // are.
     bool fresh;
     mrhiImport import;
-    // The state frames leave it in, and the one every frame ends an
+    // The state frames leave it in, whether, in the sealed state, it is no
+    // longer sealed, as a buffer's, and the state every frame ends an
     // adopted image or a shared texture in (undefined for the others).
     mrhiResourceState state;
+    bool unsealed;
     mrhiResourceState resting;
     // For a shared texture, its side, and the value of its timeline this
     // side's next turn begins at: the value the other side signals when it

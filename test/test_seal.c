@@ -5,8 +5,9 @@
 // refused without bindless sampling, outside a frame's declarations, and
 // for what the frame made; a sealed object ending its frame sealed, then
 // read without barriers and refused anything but the sealed state's
-// reads; unsealing returning it to tracking, a later seal winning; and a
-// dropped frame changing nothing.
+// reads; unsealing returning it to tracking, a later seal winning, and
+// lasting though no pass uses the object; and a dropped frame changing
+// nothing.
 
 #include "test_device_setup.h"
 
@@ -321,6 +322,62 @@ static void TestUnseal(void)
     Close(s_device);
 }
 
+// An unseal lasts though no pass uses the object after it: the next frame
+// may write it, from the sealed state its readers left it in. A frame that
+// imports it unused changes nothing, a dropped frame unseals nothing, and a
+// later seal holds.
+static void TestUnsealLasts(void)
+{
+    Open(true);
+    mrhiBufferId buffer = MakeBuffer(mrhi_bufferStorage | mrhi_bufferCopyDestination);
+    Begin();
+    CHECK(mrhiResource_Seal(s_device, ImportBuffer(buffer)) == mrhi_success, "sealed");
+    Submit();
+
+    Begin();
+    CHECK(mrhiResource_Unseal(s_device, ImportBuffer(buffer)) == mrhi_success &&
+              mrhiDevice_DropFrame(s_device) == mrhi_success,
+          "unsealed in a dropped frame");
+    Begin();
+    mrhiResourceId resource = ImportBuffer(buffer);
+    CHECK(Use(resource, mrhi_accessCopyDestination, mrhi_passTransfer) == mrhi_errorInvalid,
+          "still sealed");
+    CHECK(mrhiResource_Unseal(s_device, resource) == mrhi_success, "unsealed, and not used");
+    Compile();
+    CHECK(s_count == 0, "no barriers");
+    Submit();
+    CHECK(s_log.sealed == 1, "the driver told it began sealed");
+
+    Begin();
+    (void)ImportBuffer(buffer);
+    Submit();
+    Begin();
+    resource = ImportBuffer(buffer);
+    CHECK(Use(resource, mrhi_accessCopyDestination, mrhi_passTransfer) == mrhi_success,
+          "written two frames later");
+    Compile();
+    CHECK(s_count == 1 && Moves(0, 2, mrhi_stateSealed, mrhi_stateCopyDestination),
+          "from the sealed state");
+    Submit();
+    CHECK(s_log.sealed == 0, "the driver not told of a sealed one again");
+
+    Begin();
+    CHECK(mrhiResource_Seal(s_device, ImportBuffer(buffer)) == mrhi_success, "sealed again");
+    Submit();
+    Begin();
+    CHECK(mrhiResource_Unseal(s_device, ImportBuffer(buffer)) == mrhi_success, "unsealed");
+    Submit();
+    Begin();
+    CHECK(mrhiResource_Seal(s_device, ImportBuffer(buffer)) == mrhi_success, "sealed unused");
+    Submit();
+    Begin();
+    CHECK(Use(ImportBuffer(buffer), mrhi_accessCopyDestination, mrhi_passTransfer) ==
+              mrhi_errorInvalid,
+          "the seal holds");
+    CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+    Close(s_device);
+}
+
 int main(void)
 {
     ResetAdapter();
@@ -328,5 +385,6 @@ int main(void)
     TestSealedTexture();
     TestSealedBuffer();
     TestUnseal();
+    TestUnsealLasts();
     return s_failures == 0 ? 0 : 1;
 }
