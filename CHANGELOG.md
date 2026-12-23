@@ -5,6 +5,21 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.40.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.40.0...v0.40.1) (2026-12-23)
+
+
+### Fixed
+
+* **binding:** hand no driver a table the shader lacks ([#718](https://github.com/Rawframe-Project/maul-rhi/issues/718)) ([132bc1c](https://github.com/Rawframe-Project/maul-rhi/commit/132bc1c8ff27aeb1367f91eaa2465a5fdb7154d7)), closes [#717](https://github.com/Rawframe-Project/maul-rhi/issues/717)
+* **encoder:** keep a pass's tables while it sets other pipelines ([#721](https://github.com/Rawframe-Project/maul-rhi/issues/721)) ([e5b9710](https://github.com/Rawframe-Project/maul-rhi/commit/e5b97108479306bce9f302581c22241c02bafa9f)), closes [#720](https://github.com/Rawframe-Project/maul-rhi/issues/720)
+
+
+### Changed
+
+* **encoder:** find a binding's slot and declared use with fewer steps ([#714](https://github.com/Rawframe-Project/maul-rhi/issues/714)) ([7d057e8](https://github.com/Rawframe-Project/maul-rhi/commit/7d057e819446121837f0eb1c61cacb9eac6b32c4)), closes [#701](https://github.com/Rawframe-Project/maul-rhi/issues/701)
+* **vulkan:** look up only the bindings a table changes ([#715](https://github.com/Rawframe-Project/maul-rhi/issues/715)) ([872ca5a](https://github.com/Rawframe-Project/maul-rhi/commit/872ca5a88dc07a79dd1683148feb4830d9fa1003)), closes [#701](https://github.com/Rawframe-Project/maul-rhi/issues/701)
+* **vulkan:** walk no commands for queries unless statistics are counted ([#719](https://github.com/Rawframe-Project/maul-rhi/issues/719)) ([3aa0f7b](https://github.com/Rawframe-Project/maul-rhi/commit/3aa0f7b13624db582a782dc29cd1667b7f2d8754)), closes [#701](https://github.com/Rawframe-Project/maul-rhi/issues/701)
+
 ## [0.40.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.7...v0.40.0) (2026-12-23)
 
 Drivers built outside the tree have to change for this release: the
