@@ -7378,8 +7378,8 @@
                   "note": "mrhi_lossUnknown: only a Mac without Apple silicon can tell it"
                 },
                 "web_gpu": {
-                  "class": "direct",
-                  "note": "\"destroyed\" by the browser"
+                  "class": "restricted",
+                  "note": "\"unknown\" with its message"
                 }
               }
             },
@@ -7397,8 +7397,8 @@
                   "note": "DXGI_ERROR_DRIVER_INTERNAL_ERROR"
                 },
                 "metal": {
-                  "class": "direct",
-                  "note": "MTLCommandBufferErrorInternal"
+                  "class": "restricted",
+                  "note": "mrhi_lossUnknown: MTLCommandBufferErrorInternal is Metal's word for any error that fits no other"
                 },
                 "web_gpu": {
                   "class": "restricted",
@@ -12543,11 +12543,11 @@
           "mapping": {
             "vulkan": {
               "class": "direct",
-              "note": "the frame slot's timeline value checked, never waited on, and its command pools reset"
+              "note": "the frame slot's timeline value checked, never waited on; its command pools are reset at the submission"
             },
             "d3d12": {
               "class": "direct",
-              "note": "the frame slot's fence value checked and its allocator reset"
+              "note": "the frame slot's fence value checked; its allocators are reset at the submission"
             },
             "metal": {
               "class": "direct",
