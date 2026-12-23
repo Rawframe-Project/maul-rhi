@@ -7,20 +7,91 @@ may change the API, the ABI and every data format.
 
 ## [0.40.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.7...v0.40.0) (2026-12-23)
 
+Drivers built outside the tree have to change for this release: the
+driver interface is version 24. Programs have to be compiled again, as
+for every release before 1.0. A program that takes shaders from outside
+and looks only at a shader's status has to look at its pipelines' answers
+too, since on Metal it is they that now tell of source Metal refuses.
+Nothing else changes for programs, and nothing for shader cooks.
 
-### ⚠ BREAKING CHANGES
+### ⚠ BREAKING CHANGES, for drivers built outside the tree
 
-* **pipeline:** the driver interface is version 24. A driver built outside the tree is refused until it is built against this release's headers. It must fill in `buildPipeline`: compile there a pipeline that a creation gave with `byProgram`, on any thread, or go on compiling in the creation and return `mrhi_empty`. It must let `exportPipelineCache` run beside that call, and pass `conformance/mustpass/spi-24.txt`. A program sees one new field at the end of both pipeline defs, `build`, whose default keeps what it had, and has to be compiled again, as for every release before 1.0. A cook sees nothing.
+- **Breaking:** `MRHI_SPI_VERSION` is 24, and a driver built against
+  another version is refused. A pipeline handed to
+  `createComputePipeline` or `createGraphicsPipeline` says in `byProgram`
+  whether the program has it built. What a driver has to do:
+  - Fill in the new `buildPipeline`. For a pipeline whose creation said
+    `byProgram`, it compiles there and returns the outcome. The call comes
+    from any thread, beside every other call of the device but `destroy`,
+    and beside other builds. It writes only its own pipeline and what the
+    driver guards against other threads itself, and calls nothing of the
+    allocator.
+  - Or go on compiling in the creation, or by itself, answer by an event
+    as before, and return `mrhi_empty` from `buildPipeline`. The core holds
+    the answer back until the program has asked for the build.
+  - Let `exportPipelineCache` run beside a build, and return a size past
+    the room it was given when the cache does not fit.
+  - Pass `conformance/mustpass/spi-24.txt`, which adds
+    `api.built_pipelines`.
+  ([#709](https://github.com/Rawframe-Project/maul-rhi/pull/709))
+- A driver may now tell of shader code its platform refuses by the
+  pipelines made of it, in place of the shader.
+  ([#713](https://github.com/Rawframe-Project/maul-rhi/pull/713))
 
 ### Added
 
-* **pipeline:** build a pipeline on a thread the program chooses ([#709](https://github.com/Rawframe-Project/maul-rhi/issues/709)) ([b00ab69](https://github.com/Rawframe-Project/maul-rhi/commit/b00ab69c56fa3f2bf0c16d8879ba29396ac585ca)), closes [#708](https://github.com/Rawframe-Project/maul-rhi/issues/708)
-
+- A program can have a pipeline compiled on a thread of its own. With
+  `mrhi_buildByProgram` in the new field `build` of a pipeline's def, the
+  creation checks the def and compiles nothing.
+  `mrhiComputePipeline_Build` or `mrhiGraphicsPipeline_Build` then compiles
+  it on whatever thread calls them, while the device is used elsewhere.
+  The answer comes in the device's queue as before. Until then, setting
+  the pipeline in a pass is refused with `mrhi_errorState`, and the pass
+  keeps the pipeline it had. A build cannot be stopped, and a device is not
+  destroyed while one runs: that is refused and counted as misuse. The
+  default, `mrhi_buildAtCreation`, is what the library did before.
+  On a GeForce RTX 5080 with Direct3D 12, one pipeline built in the frame
+  loop stopped it for 9 s. Built on one worker, the 99th percentile of
+  recording and submitting a frame was 2.9 ms, and 3.2 ms with nothing
+  built: one run each, on a busy PC. Vulkan was measured too, but the PC's
+  other work hid the answer.
+  ([#709](https://github.com/Rawframe-Project/maul-rhi/pull/709))
 
 ### Changed
 
-* **metal:** compile an entry's source when the first pipeline needs it ([#713](https://github.com/Rawframe-Project/maul-rhi/issues/713)) ([2ee259b](https://github.com/Rawframe-Project/maul-rhi/commit/2ee259b93b0f641d16388b26329d6be1bb26be40)), closes [#712](https://github.com/Rawframe-Project/maul-rhi/issues/712)
-* **metal:** open no command buffer for a wait already met ([#710](https://github.com/Rawframe-Project/maul-rhi/issues/710)) ([73994f2](https://github.com/Rawframe-Project/maul-rhi/commit/73994f29afe8e7e0fd6b139b201d41810231ff2f)), closes [#704](https://github.com/Rawframe-Project/maul-rhi/issues/704)
+- On Metal, `mrhiCreateShader` no longer compiles the shader's source.
+  The first pipeline that needs an entry compiles it, on the thread that
+  makes or builds that pipeline, and an entry no pipeline needs is never
+  compiled. With maul-vfx's 22 shaders on an Apple M5 Pro with macOS
+  27.0.1, their creations took 46 s together at a first start and take
+  0.05 s now. The 21 pipelines after them took 1.2 s and take 2.5 s, as
+  they now compile the source of their own entries. That is two runs
+  each, with source and code new to Metal's caches. Source that Metal
+  refuses is now told by the pipeline's answer, `mrhi_errorPlatform`,
+  and no longer by the shader's status. The shader holds one copy of the
+  container's MSL, of the program's allocator, until it is destroyed and
+  its last unbuilt pipeline is built: 4.6 MiB for all 22. A container
+  with a metallib is loaded as before; a start with one was not
+  measured.
+  ([#713](https://github.com/Rawframe-Project/maul-rhi/pull/713))
+- `mrhiDevice_GetPipelineCache` may run while pipelines are built. A cache
+  that grew since its size was asked for is written where it fits, and
+  else the call answers `mrhi_errorCapacity` with the new size.
+  ([#709](https://github.com/Rawframe-Project/maul-rhi/pull/709))
+- On Metal, a frame whose passes run on several queues takes fewer command
+  buffers, as Direct3D 12 and Vulkan do since 0.39.7: a pass opens one only
+  for a wait its queue has not had in the frame. One upload and four
+  passes that each first read a part of it take 3 command buffers where
+  they took 6, and a frame of 40 passes made after a game's takes 7 where
+  it took 9, counted on the same Mac. What that saves in time was not
+  measured.
+  ([#710](https://github.com/Rawframe-Project/maul-rhi/pull/710))
+
+### Fixed
+
+- A pipeline whose driver answers that the device is lost now loses the
+  device, as any other call does. Before, only that pipeline failed.
+  ([#709](https://github.com/Rawframe-Project/maul-rhi/pull/709))
 
 ## [0.39.7](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.6...v0.39.7) (2026-12-23)
 
