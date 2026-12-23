@@ -14,6 +14,8 @@
 #include "maul-rhi/encoder.h"
 
 static bool s_lose;
+// Whether the next pipeline's creation is where the driver loses the device.
+static bool s_loseAtPipeline;
 static mrhiDevice* s_device;
 static mrhiBufferId s_buffer;
 
@@ -59,8 +61,9 @@ static mrhiPassId BeginReading(mrhiRequestId* readbackOut)
     return pass;
 }
 
-// A compute pipeline left compiling, and its id.
-static mrhiRequestId StartPipeline(mrhiComputePipelineId* pipelineOut)
+// Asks for a compute pipeline: its id and request, or the refusal.
+static mrhiResult MakePipeline(mrhiPipelineBuild build, mrhiComputePipelineId* pipelineOut,
+                               mrhiRequestId* requestOut)
 {
     Reset();
     s_sections[BINDINGS].size = 0;
@@ -72,10 +75,20 @@ static mrhiRequestId StartPipeline(mrhiComputePipelineId* pipelineOut)
     CHECK(mrhiCreateShader(s_device, &shaderDef, &def.shader) == mrhi_success, "a shader");
     def.entry = "cs";
     def.entryLength = 2;
-    mrhiRequestId request = {0};
-    CHECK(mrhiCreateComputePipeline(s_device, &def, pipelineOut, &request) == mrhi_success,
-          "a pipeline compiling");
+    def.build = build;
+    // The shader is made before the driver loses the device.
+    s_lose = s_loseAtPipeline;
+    mrhiResult status = mrhiCreateComputePipeline(s_device, &def, pipelineOut, requestOut);
     CHECK(mrhiDestroyShader(s_device, def.shader) == mrhi_success, "its shader destroyed");
+    return status;
+}
+
+// A compute pipeline left compiling, and its id.
+static mrhiRequestId StartPipeline(mrhiComputePipelineId* pipelineOut)
+{
+    mrhiRequestId request = {0};
+    CHECK(MakePipeline(mrhi_buildAtCreation, pipelineOut, &request) == mrhi_success,
+          "a pipeline compiling");
     return request;
 }
 
@@ -211,6 +224,45 @@ static void TestLostWhileOpen(void)
     CloseDevice();
 }
 
+// Lost at a pipeline's creation with two others compiling, the refused one
+// in a slot before theirs, and in one after: the two are answered, once
+// each, and nothing for the third, whose request nobody was given.
+static void TestLostAtPipeline(mrhiPipelineBuild build, bool before)
+{
+    Open();
+    mrhiComputePipelineId ended = {0};
+    mrhiRequestId early = {0};
+    if (before)
+    {
+        early = StartPipeline(&ended);
+    }
+    mrhiComputePipelineId compiling[2] = {0};
+    mrhiRequestId requests[2] = {StartPipeline(&compiling[0]), StartPipeline(&compiling[1])};
+    mrhiDeviceNotification record;
+    if (before)
+    {
+        CHECK(mrhiDestroyComputePipeline(s_device, ended) == mrhi_success &&
+                  mrhiDevice_TakeNotification(s_device, &record) == mrhi_success &&
+                  record.request.index1 == early.index1 && record.outcome == mrhi_errorStale,
+              "the first slot free again");
+    }
+    s_loseAtPipeline = true;
+    mrhiComputePipelineId refused = {0};
+    mrhiRequestId request = {0};
+    CHECK(MakePipeline(build, &refused, &request) == mrhi_errorDeviceLost && refused.index1 == 0 &&
+              request.index1 == 0,
+          "refused, lost, with no request");
+    s_loseAtPipeline = false;
+    CHECK(Next(mrhi_deviceLostNotice, 0), "the notice");
+    CHECK(Next(mrhi_devicePipelineReady, requests[0].index1) &&
+              Next(mrhi_devicePipelineReady, requests[1].index1),
+          "both pipelines that were compiling");
+    CHECK(mrhiDevice_TakeNotification(s_device, &record) == mrhi_empty &&
+              mrhiDevice_WaitNotification(s_device, UINT64_MAX) == mrhi_empty,
+          "nothing else, and nothing owed");
+    CloseDevice();
+}
+
 // A configured surface of 64 by 64 texels.
 static mrhiSurfaceId MakeSurface(void)
 {
@@ -332,6 +384,9 @@ int main(void)
     TestLostAtPoll();
     TestLostAtSubmit();
     TestLostWhileOpen();
+    TestLostAtPipeline(mrhi_buildAtCreation, true);
+    TestLostAtPipeline(mrhi_buildAtCreation, false);
+    TestLostAtPipeline(mrhi_buildByProgram, true);
     TestLostAtAcquire();
     TestSimulated();
     TestUnknownReason();
