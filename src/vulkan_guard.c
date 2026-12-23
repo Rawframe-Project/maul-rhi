@@ -40,9 +40,10 @@ static const mrhiCommand* Next(Walk* walk)
             {
                 walk->pipeline = &recording->frames->pipelines->pipelines[command->b - 1];
             }
-            if (command->type == mrhiCommandDispatchIndirect)
+            // The core refuses a dispatch before its pass sets a pipeline.
+            MRHI_ASSERT(command->type != mrhiCommandDispatchIndirect || walk->pipeline != nullptr);
+            if (command->type == mrhiCommandDispatchIndirect && walk->pipeline != nullptr)
             {
-                MRHI_ASSERT(walk->pipeline != nullptr);
                 return command;
             }
         }
