@@ -7,16 +7,23 @@ may change the API, the ABI and every data format.
 
 ## [0.39.6](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.5...v0.39.6) (2026-12-23)
 
+Programs, shader cooks and drivers built outside the tree have nothing
+to change: the contract, the container format and the SPI stay as they
+were. Only a program on Metal that read parts of a transient it never
+wrote has to look at the second point below.
+
 ### Changed
 
 - On Metal, a frame's transient textures and buffers are kept for the
   frames after it, where each submit made them all anew. The first use
   of new memory costs an Apple GPU milliseconds, so most of what this
   saves is GPU time. On an M5 Pro, the library's own benchmark of a
-  game's frame (`bench_frame`) went from 3.7 to 4.9 ms down to 1.66 ms on
-  the GPU at 60 frames a second, from 3.5 to 4.6 ms down to 0.64 to
+  game's frame (`bench_frame`) went from 3.7 to 4.9 ms down to 1.66 ms
+  on the GPU at 60 frames a second, from 3.5 to 4.6 ms down to 0.64 to
   1.02 ms with one frame after another, and from 0.42 to 0.48 ms down to
-  0.33 to 0.36 ms in `mrhiDevice_SubmitFrame`. No phone was measured.
+  0.33 to 0.36 ms in `mrhiDevice_SubmitFrame`. The poll that sees a
+  frame finish went up, from 0.001 to 0.004 ms to 0.013 to 0.018 ms. No
+  phone was measured.
   ([#686](https://github.com/Rawframe-Project/maul-rhi/pull/686))
 - What a program may see of it, on Metal: a part of a transient that no
   pass of the frame wrote now holds an earlier frame's contents, where
@@ -38,9 +45,9 @@ may change the API, the ABI and every data format.
   reads that follow a first read, take no barrier, as Direct3D 12 makes
   these moves by itself. A buffer that is only read, sealed or not, now
   costs none, and one that is written and read costs one at each change.
-  In `bench_frame` with 400 more buffers that are only read, a frame went
-  from 444 buffer barriers down to 20. The time this saves was not
-  measured.
+  In `bench_frame` with 400 more buffers that are only read, a frame
+  went from 444 buffer barriers down to 20. The time this saves was not
+  measured on a quiet machine.
   ([#690](https://github.com/Rawframe-Project/maul-rhi/pull/690))
 
 ### Fixed
@@ -48,11 +55,23 @@ may change the API, the ABI and every data format.
 - A write to a texture or buffer that the frame unsealed now waits for
   the frame's earlier passes that may have read it through a heap
   undeclared. Before, a pass on another queue was not waited for, on any
-  driver with more than one queue, nor on Metal a pass on the same queue,
-  so the write could in theory overtake the read. Earlier releases have
-  this too.
+  driver with more than one queue, nor on Metal a pass on the same
+  queue, so the write could in theory overtake the read. Earlier
+  releases have this too. In a frame that unseals an object, the passes
+  that use it afterwards, reads too, now wait for the other queues'
+  earlier graphics and async compute passes. On Metal each pass that
+  first uses such an object takes one more command buffer at most. Other
+  frames pay nothing.
   ([#692](https://github.com/Rawframe-Project/maul-rhi/pull/692) and
   [#696](https://github.com/Rawframe-Project/maul-rhi/pull/696))
+
+### Known
+
+- A texture or buffer that a frame unseals, and that no pass the frame
+  keeps uses after that, stays sealed. A pass of the next frame that
+  writes it is then refused as invalid. Unseal it in the frame that
+  writes it. Earlier releases have this too.
+  ([#697](https://github.com/Rawframe-Project/maul-rhi/issues/697))
 
 ## [0.39.5](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.4...v0.39.5) (2026-12-22)
 
