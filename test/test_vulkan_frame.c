@@ -78,11 +78,11 @@ static uint32_t s_failSubmitAt;
 static uint32_t s_batches;
 static uint32_t s_queueFamilies[16];
 // The indirect dispatches a frame recorded, the barriers, copies and other
-// dispatches since the last of them, and those that lay between two of one
-// pass.
+// dispatches since the last of them, and those before each of the first
+// ones.
 static uint32_t s_dispatches;
 static uint32_t s_since;
-static uint32_t s_between;
+static uint32_t s_before[RUN_ALL];
 
 static VKAPI_ATTR VkResult VKAPI_CALL Begin(VkCommandBuffer commands,
                                             const VkCommandBufferBeginInfo* info)
@@ -133,7 +133,10 @@ static VKAPI_ATTR void VKAPI_CALL Dispatch(VkCommandBuffer commands, uint32_t x,
 static VKAPI_ATTR void VKAPI_CALL Indirect(VkCommandBuffer commands, VkBuffer counts,
                                            VkDeviceSize at)
 {
-    s_between += s_dispatches % RUN_DISPATCHES != 0 ? s_since : 0;
+    if (s_dispatches < RUN_ALL)
+    {
+        s_before[s_dispatches] = s_since;
+    }
     s_since = 0;
     ++s_dispatches;
     s_indirect(commands, counts, at);
@@ -694,7 +697,6 @@ static void ClearCounts(void)
 {
     s_dispatches = 0;
     s_since = 0;
-    s_between = 0;
 }
 
 // Two passes of indirect dispatches: those of the first share nothing and
@@ -703,12 +705,8 @@ static void ClearCounts(void)
 static void CheckDispatches(mrhiDevice* device)
 {
     CheckGuardedRun(device, ClearCounts);
-    CHECK(s_dispatches == RUN_PASSES * RUN_DISPATCHES, "every dispatch recorded");
-    if (s_between != RUN_WAITS)
-    {
-        printf("%u barriers, copies and dispatches between dispatches\n", s_between);
-        CHECK(false, "one barrier before each dispatch that waits, and nothing else");
-    }
+    CHECK(s_dispatches == RUN_ALL, "every dispatch recorded");
+    CheckRunWaits(s_before);
 }
 
 int main(void)

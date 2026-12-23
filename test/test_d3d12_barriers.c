@@ -57,12 +57,13 @@ static CopyFn s_copy;
 static DispatchFn s_dispatch;
 static IndirectFn s_indirect;
 // The indirect draws or dispatches a frame recorded, how many a pass has,
-// the barriers, copies and dispatches since the last of them, and those
-// that lay between two of one pass.
+// the barriers, copies and dispatches since the last of them, those that
+// lay between two of one pass, and those before each of the first ones.
 static uint32_t s_draws;
 static uint32_t s_perPass;
 static uint32_t s_since;
 static uint32_t s_between;
+static uint32_t s_before[RUN_ALL];
 
 // The single draws of a pass, half from each of two buffers, and with the
 // multi-draws after them all of its draws.
@@ -108,6 +109,10 @@ static void STDMETHODCALLTYPE Indirect(ID3D12GraphicsCommandList* list,
                                        UINT64 countAt)
 {
     s_between += s_draws % s_perPass != 0 ? s_since : 0;
+    if (s_draws < RUN_ALL)
+    {
+        s_before[s_draws] = s_since;
+    }
     s_since = 0;
     ++s_draws;
     s_indirect(list, signature, most, arguments, at, counts, countAt);
@@ -458,12 +463,8 @@ static void CheckDispatches(mrhiDevice* device)
 {
     s_perPass = RUN_DISPATCHES;
     CheckGuardedRun(device, ClearCounts);
-    CHECK(s_draws == RUN_PASSES * RUN_DISPATCHES, "every dispatch recorded");
-    if (s_between != RUN_WAITS)
-    {
-        printf("%u barriers, copies and dispatches between dispatches\n", s_between);
-        CHECK(false, "one barrier before each dispatch that waits, and nothing else");
-    }
+    CHECK(s_draws == RUN_ALL, "every dispatch recorded");
+    CheckRunWaits(s_before);
 }
 
 // Two passes of indirect draws and multi-draws from two buffers, whose
