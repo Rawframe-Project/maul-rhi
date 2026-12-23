@@ -5,6 +5,20 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.39.6](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.5...v0.39.6) (2026-12-23)
+
+
+### Fixed
+
+* **graph:** order a use after an unseal behind undeclared heap reads ([#692](https://github.com/Rawframe-Project/maul-rhi/issues/692)) ([eac804d](https://github.com/Rawframe-Project/maul-rhi/commit/eac804d58f57bfca7ddc5b7f8081545166c84586)), closes [#691](https://github.com/Rawframe-Project/maul-rhi/issues/691)
+* **metal:** order a write after an unseal behind undeclared heap reads ([#696](https://github.com/Rawframe-Project/maul-rhi/issues/696)) ([8ebef84](https://github.com/Rawframe-Project/maul-rhi/commit/8ebef8495b3aa54f68ac945baa8c30de2ce0ddc7)), closes [#691](https://github.com/Rawframe-Project/maul-rhi/issues/691)
+
+
+### Changed
+
+* **d3d12:** write no transition for a buffer Direct3D 12 promotes ([#690](https://github.com/Rawframe-Project/maul-rhi/issues/690)) ([ab7ec9d](https://github.com/Rawframe-Project/maul-rhi/commit/ab7ec9db1b10d89c6a9ea05b8f80a70004677999))
+* **metal:** keep a frame's transients ([#686](https://github.com/Rawframe-Project/maul-rhi/issues/686)) ([f3453ca](https://github.com/Rawframe-Project/maul-rhi/commit/f3453ca65e78dbfda5de5e057c74a38530c42f86)), closes [#670](https://github.com/Rawframe-Project/maul-rhi/issues/670)
+
 ## [0.39.5](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.4...v0.39.5) (2026-12-22)
 
 ### Changed
