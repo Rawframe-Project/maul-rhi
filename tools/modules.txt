@@ -15,7 +15,7 @@ driver_test: allocator capabilities_core command driver driver_test_platform for
 driver_test_platform: allocator driver host_clock invariant
 driver_unshared: driver
 driver_untimed: driver
-frame_walk: command driver label
+frame_walk: capabilities_core command driver label
 pipeline_walk: capabilities_core driver
 validation: allocator capabilities_core diagnostics driver frame_walk label
 driver_vulkan: allocator driver invariant vulkan_adapter vulkan_api vulkan_device vulkan_recipe vulkan_shared vulkan_surface vulkan_timing
@@ -27,7 +27,8 @@ vulkan_frame: invariant vulkan_api vulkan_heap vulkan_memory vulkan_object vulka
 vulkan_transient: driver invariant transient_shape vulkan_memory vulkan_resource vulkan_view
 vulkan_heap: driver invariant vulkan_api vulkan_object vulkan_pipeline
 vulkan_swapchain: capabilities_core driver invariant vulkan_adapter vulkan_api vulkan_resource vulkan_surface vulkan_view
-vulkan_record: capabilities_core command invariant vulkan_adapter vulkan_frame vulkan_heap vulkan_label vulkan_lanes vulkan_pass vulkan_query
+vulkan_record: capabilities_core command invariant vulkan_adapter vulkan_clear vulkan_frame vulkan_heap vulkan_label vulkan_lanes vulkan_pass vulkan_query
+vulkan_clear: capabilities_core command invariant vulkan_adapter vulkan_pass
 vulkan_lanes: capabilities_core command invariant vulkan_pass vulkan_query
 vulkan_pass: capabilities_core command invariant vulkan_adapter vulkan_frame vulkan_swapchain
 vulkan_query: command invariant vulkan_frame vulkan_pass
@@ -86,7 +87,8 @@ metal_resource: capabilities_core driver invariant metal_names
 metal_names: capabilities_core invariant
 driver_webgpu: allocator driver format_caps invariant web_js webgpu_device webgpu_names
 webgpu_device: allocator capabilities_core driver driver_unshared driver_untimed invariant web_js webgpu_frame webgpu_names webgpu_pipeline
-webgpu_frame: capabilities_core driver invariant web_js webgpu_names
+webgpu_frame: capabilities_core driver invariant web_js webgpu_fill webgpu_names
+webgpu_fill: capabilities_core command driver invariant web_js
 webgpu_pipeline: container driver invariant reflection web_js webgpu_names
 webgpu_names: capabilities_core invariant
 web_js:
@@ -107,6 +109,7 @@ heap: allocator device_core heap_core invariant label
 heap_core: device_core
 pass: capabilities_core device_core heap_core label
 compile: capabilities_core device_core encoder_core invariant label outputs
+fill: capabilities_core device_core invariant label
 plan: device_core invariant outputs
 memory: device_core invariant outputs
 sha256:

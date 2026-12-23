@@ -122,6 +122,37 @@ static bool DrawAndRead(mrhiDevice* device, mrhiGraphicsPipelineId pipeline, con
     return mrhiDevice_SubmitFrame(device, tokenOut) == mrhi_success;
 }
 
+// Once, after the program's first frame compiled: what each of its
+// transients holds until a pass writes it.
+static void ListFills(mrhiDevice* device, const mrhiResourceId* transients,
+                      const char* const* names, uint32_t count)
+{
+    static const char* const fills[] = {"nothing", "loud values", "zeros"};
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        mrhiResourcePlan plan;
+        if (mrhiResource_GetPlan(device, transients[i], &plan) == mrhi_success)
+        {
+            printf("%s: %s\n", names[i], fills[plan.fill]);
+        }
+    }
+}
+
+// A frame with one buffer, whose fill the guide's ListFills prints.
+static bool ListOne(mrhiDevice* device)
+{
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = 16;
+    mrhiResourceId buffer = {0};
+    bool open = mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+                mrhiDeclareBuffer(device, &def, &buffer) == mrhi_success &&
+                mrhiDevice_CompileFrame(device) == mrhi_success;
+    const char* name = "a buffer of no pass";
+    ListFills(device, &buffer, &name, 1);
+    return mrhiDevice_DropFrame(device) == mrhi_success && open;
+}
+
 // The pipeline of the samples' triangle, which draws in its root block's
 // color.
 static mrhiGraphicsPipelineId MakePipeline(Sample* sample, mrhiShaderId shader)
@@ -173,6 +204,7 @@ int main(void)
         SampleCheck(&sample, SampleNear(&image[(4 * 64 + 4) * 4], cleared, 0),
                     "the target cleared around it");
     }
+    SampleCheck(&sample, ListOne(sample.device), "the guide's ListFills");
     SampleCheck(&sample,
                 mrhiDestroyGraphicsPipeline(sample.device, pipeline) == mrhi_success &&
                     mrhiDestroyShader(sample.device, shader) == mrhi_success,

@@ -32,7 +32,7 @@ Each frame in flight has a slot: its command buffers, its transients, made or fo
 
 The core's resource states map to Vulkan stages, accesses and layouts for its barriers. A barrier marked aliasing waits for all commands' writes. A copy destination's barriers name the clear stage beside the copy stage, since `mrhiPass_ClearBuffer` is `vkCmdFillBuffer` and the core's clear of a new texture is a clear command too.
 
-The core's clear of a new texture runs in the transfer destination layout: `vkCmdClearColorImage` over every mip and layer of a color format, `vkCmdClearDepthStencilImage` of a depth format, and for a compressed format, which no clear takes, copies from a host-visible buffer of zeros the device keeps, in bands of as many rows of blocks as it holds: 64 KiB, or a row of blocks of the widest texture the device takes where that is more. So every image but a transient one is made with `TRANSFER_DST`; an adopted image is never cleared.
+The core's clear of a new texture runs in the transfer destination layout: `vkCmdClearColorImage` over every mip and layer of a color format, `vkCmdClearDepthStencilImage` of a depth format, and for a compressed format, which no clear takes, copies from a host-visible buffer of zeros the device keeps, in bands of as many rows of blocks as it holds: 64 KiB, or a row of blocks of the widest texture the device takes where that is more. On a device that fills transients the buffer holds as many set bytes after the zeros, and a transient's fill is the same clears with a value: NaN, set bits or a color. So every image but a transient one is made with `TRANSFER_DST`; an adopted image is never cleared.
 
 ### Queues and lanes
 

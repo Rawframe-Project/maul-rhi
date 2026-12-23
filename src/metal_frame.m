@@ -114,11 +114,14 @@ mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames)
         frames->clamp =
             frames->counted ? MakeKernel(frames->device, s_clampSource, @"clampRecords") : nil;
         frames->guard = MakeKernel(frames->device, s_guardSource, @"guardDispatch");
-        frames->zeros = [frames->device newBufferWithLength:MRHI_METAL_ZERO_BYTES
-                                                    options:MTLResourceStorageModeShared];
+        frames->zeros = [frames->device
+            newBufferWithLength:(NSUInteger)MRHI_METAL_ZERO_BYTES * (frames->fills ? 2 : 1)
+                        options:MTLResourceStorageModeShared];
         if (frames->zeros != nil)
         {
             memset(frames->zeros.contents, 0, MRHI_METAL_ZERO_BYTES);
+            memset((uint8_t*)frames->zeros.contents + MRHI_METAL_ZERO_BYTES, 0xFF,
+                   frames->fills ? MRHI_METAL_ZERO_BYTES : 0);
         }
     }
     return frames->noDepth != nil && frames->zeros != nil && frames->guard != nil &&

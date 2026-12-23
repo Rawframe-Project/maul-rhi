@@ -238,6 +238,8 @@ typedef struct mrhiD3d12Recorder
     // and a clear copies, MRHI_D3D12_ZERO_BYTES of them, and the CPU-only
     // views a clear of a buffer's view names.
     ID3D12Resource* zeros;
+    // As many set bytes, on a device that fills transients.
+    ID3D12Resource* ones;
     mrhiD3d12Ring clears;
     // The slot's buffer that indirect draws setting the vertex
     // information copy their arguments into, made at its first use, and

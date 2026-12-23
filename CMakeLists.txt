@@ -106,6 +106,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/d3d12_external.c
     src/metal_external.c
     src/compile.c
+    src/fill.c
     src/container.c
     src/container_table.c
     src/container_interface.c
@@ -173,7 +174,7 @@ if(MAUL_RHI_TEST_DRIVER OR MAUL_RHI_VALIDATION)
     target_sources(maul-rhi PRIVATE src/frame_walk.c)
 endif()
 if(MAUL_RHI_VULKAN_DRIVER)
-    target_sources(maul-rhi PRIVATE src/driver_vulkan.c src/vulkan_adapter.c src/vulkan_api.c
+    target_sources(maul-rhi PRIVATE src/driver_vulkan.c src/vulkan_adapter.c src/vulkan_api.c src/vulkan_clear.c
                                    src/vulkan_device.c src/vulkan_facts.c src/vulkan_frame.c src/vulkan_graphics.c
                                    src/vulkan_heap.c src/vulkan_label.c src/vulkan_lanes.c src/vulkan_layout.c
                                    src/vulkan_memory.c src/vulkan_object.c src/vulkan_pass.c src/vulkan_pipeline.c
@@ -372,6 +373,7 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(buffer)
         maul_add_test(zero)
         maul_add_test(zero_texture)
+        maul_add_test(fill)
         maul_add_test(texture)
         maul_add_test(view)
         maul_add_test(surface)

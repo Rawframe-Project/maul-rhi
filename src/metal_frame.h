@@ -41,8 +41,10 @@ typedef struct mrhiMetalFrames
     mrhiMetalLanes lanes;
     // The depth and stencil state of a pipeline without one.
     id<MTLDepthStencilState> noDepth;
-    // The zeros copies into new textures read.
+    // The zeros copies into new textures read, with as many set bytes
+    // after them on a device that fills transients.
     id<MTLBuffer> zeros;
+    bool fills;
     // Whether the device draws counted multi-draws, and the kernel that
     // clamps their records, made when it does.
     bool counted;

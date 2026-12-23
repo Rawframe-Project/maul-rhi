@@ -6948,6 +6948,11 @@
               "name": "pipeline_cache_bytes",
               "type": "size",
               "doc": "Its size."
+            },
+            {
+              "name": "fill_transients",
+              "type": "bool",
+              "doc": "For debugging: fills every declared buffer and texture the frame keeps just before the first pass that uses it, in every frame, so that a part no pass wrote shows; false by default. mrhiTransientFill says with what. It costs GPU time and memory for the device's tables; without it neither is taken."
             }
           ],
           "mapping": {
@@ -14704,6 +14709,29 @@
           }
         },
         {
+          "kind": "enum",
+          "name": "transient_fill",
+          "doc": "What a device made with fillTransients put in a declared resource before the first kept pass that uses it.",
+          "values": [
+            {
+              "name": "transient_fill_none",
+              "value": 0,
+              "doc": "Nothing: the device was made without fillTransients, the resource is imported or unused, its first pass clears it whole and keeps that, or it is a transient texture, which no pass reads."
+            },
+            {
+              "name": "transient_fill_loud",
+              "value": 1,
+              "doc": "Every bit of a buffer, and of a texture whose format is floating point, integer or compressed: NaN, the greatest unsigned integer or -1. Magenta (1, 0, 1, 1) in a normalized format. A depth of 0.8 and a stencil of 205."
+            },
+            {
+              "name": "transient_fill_zeros",
+              "value": 2,
+              "doc": "Zeros: a buffer a kept pass reads indirect arguments from, whose greatest integers could hang the GPU."
+            }
+          ],
+          "library": "a record of the library's plan"
+        },
+        {
           "kind": "struct",
           "name": "resource_plan",
           "doc": "What a compiled frame does with a resource.",
@@ -14726,7 +14754,7 @@
             {
               "name": "first_pass",
               "type": "id.pass_id",
-              "doc": "The first kept pass using it, or a null id when none does; for a new buffer, the library's own pass that zeroes it."
+              "doc": "The first kept pass using it, or a null id when none does; for a new buffer, the library's own pass that zeroes it, and for a filled resource the one that fills it."
             },
             {
               "name": "last_pass",
@@ -14742,6 +14770,11 @@
               "name": "memory_bytes",
               "type": "uint64",
               "doc": "The bytes it takes there; 0 for an imported object, an unused resource, or a transient texture the GPU keeps on chip."
+            },
+            {
+              "name": "fill",
+              "type": "enum.transient_fill",
+              "doc": "What the library filled it with before its first pass, on a device made with fillTransients."
             }
           ],
           "library": "a record of the library's plan"
@@ -23497,6 +23530,11 @@
               "name": "commands",
               "type": "uint32",
               "doc": "Its commands, a clear for each new buffer among them."
+            },
+            {
+              "name": "fills",
+              "type": "uint32",
+              "doc": "Its fills of declared resources but those with zeros, on a device made with fillTransients."
             },
             {
               "name": "records",

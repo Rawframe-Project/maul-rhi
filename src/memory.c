@@ -278,12 +278,11 @@ mrhiResult mrhiPass_GetPlan(mrhiDevice* device, mrhiPassId pass, mrhiPassPlan* p
     {
         return mrhi_errorState;
     }
-    if (pass.generation != device->frameSerial || pass.index1 <= MRHI_LIBRARY_PASSES ||
-        pass.index1 > device->framePassCount)
+    const mrhiFramePass* planned = mrhiFindPass(device, pass);
+    if (planned == nullptr)
     {
         return mrhi_errorStale;
     }
-    const mrhiFramePass* planned = &device->framePasses[pass.index1 - 1];
     mrhiPassPlan plan = {
         .kept = planned->kept,
         .depthStore = planned->depthStore,
