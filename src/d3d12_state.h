@@ -54,6 +54,9 @@ typedef struct mrhiD3d12Object
     ID3D12Resource* resource;
     const mrhiTextureDef* texture;
     D3D12_RESOURCE_STATES state[mrhiD3d12LaneCount];
+    // Whether D3D12 itself took a buffer from the common state to its
+    // state on the lane, as no barrier moved it there.
+    bool promoted[mrhiD3d12LaneCount];
     D3D12_RESOURCE_STATES initial;
     bool discard;
     // Whether a transient's first use has an aliasing barrier before it,
