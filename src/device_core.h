@@ -238,6 +238,9 @@ typedef struct mrhiFrameResource
     // only the reads of the sealed state, and whether it ends sealed.
     bool sealed;
     bool seal;
+    // The passes the frame had when it was unsealed, the library's among
+    // them, 0 for one it did not unseal: a heap may have read it in each.
+    uint32_t unsealedAt;
     // The state an adopted image or a shared texture ends every frame in,
     // undefined for the others.
     mrhiResourceState resting;
@@ -861,6 +864,12 @@ MRHI_NODISCARD bool mrhiIsImported(const mrhiFrameResource* resource);
 // Whether what the frame writes to a resource is seen after it: an
 // imported object's or a surface image's.
 MRHI_NODISCARD bool mrhiOutlivesFrame(const mrhiFrameResource* resource);
+
+// Orders each kept pass that uses a resource after the frame unsealed it
+// after the passes of other classes before the unseal, as a heap may read
+// a sealed object without its pass declaring it. For the planning, which
+// has cleared what each pass follows.
+void mrhiFollowHeapReaders(mrhiDevice* device, const mrhiFrameResource* resource);
 
 // Gives the driver back the images the open frame acquired, for a frame
 // dropped or whose submission failed.

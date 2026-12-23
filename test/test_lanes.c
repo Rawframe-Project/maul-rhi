@@ -6,7 +6,8 @@
 // another class's write; a write after reads in two other classes; a read
 // that needs no barrier, which follows the pass that set the part's state;
 // parts that do not meet; memory a placed resource takes over from another
-// class's resources; native passes; timed passes and the passes that may
+// class's resources; an object the frame unseals, which a heap may have
+// read undeclared; native passes; timed passes and the passes that may
 // resolve their queries; and passes of one class, which follow one
 // another by order alone. Each frame is captured as the test driver is
 // handed it.
@@ -122,6 +123,17 @@ static mrhiPassId Pass(mrhiPassClass passClass, mrhiAccess access, bool neverCul
     return pass;
 }
 
+// A pass that declares nothing.
+static mrhiPassId Undeclared(mrhiPassClass passClass)
+{
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.passClass = passClass;
+    def.neverCull = true;
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(s_device, &def, &pass) == mrhi_success, "a pass that declares nothing");
+    return pass;
+}
+
 static const mrhiPassId kNone = {0};
 
 // A read after another class's write follows it; the writer follows
@@ -165,6 +177,47 @@ static void TestCarriedRead(void)
     Submit();
     CHECK(Waits(compute, kNone, kNone, kNone), "the first read follows nothing in the frame");
     CHECK(Waits(graphics, kNone, compute, kNone), "the second read follows the first's barrier");
+    Close(s_device);
+}
+
+// A heap may read a sealed object in any pass that takes a pipeline, and
+// none declares it. So a write once the frame has unsealed it follows the
+// other classes' passes added before the unseal, but no transfer pass and
+// none added after; and a pass that declared its read before the last of
+// them does not hide it.
+static void TestUnsealed(void)
+{
+    s_adapter.features.bindlessSampling = true;
+    s_adapter.limits.heapSize = 4096;
+    s_adapter.limits.samplerHeapSize = 64;
+    mrhiDeviceDef deviceDef = mrhiDefaultDeviceDef();
+    deviceDef.features.bindlessSampling = true;
+    deviceDef.limits.heapSize = 1024;
+    deviceDef.limits.samplerHeapSize = 16;
+    OpenDef(deviceDef);
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = 256;
+    def.usage = mrhi_bufferStorage | mrhi_bufferCopyDestination;
+    mrhiBufferId object = {0};
+    mrhiResourceId buffer = {0};
+    CHECK(mrhiCreateBuffer(s_device, &def, &object) == mrhi_success, "a buffer");
+    Begin();
+    CHECK(mrhiImportBuffer(s_device, object, &buffer) == mrhi_success &&
+              mrhiResource_Seal(s_device, buffer) == mrhi_success,
+          "sealed");
+    Submit();
+    Begin();
+    CHECK(mrhiImportBuffer(s_device, object, &buffer) == mrhi_success, "imported");
+    Pass(mrhi_passAsyncCompute, Access(buffer, mrhi_accessStorageRead, 0), true);
+    mrhiPassId reader = Undeclared(mrhi_passAsyncCompute);
+    Undeclared(mrhi_passTransfer);
+    CHECK(mrhiResource_Unseal(s_device, buffer) == mrhi_success, "unsealed");
+    Undeclared(mrhi_passAsyncCompute);
+    mrhiPassId write = Pass(mrhi_passGraphics, Access(buffer, mrhi_accessStorageWrite, 0), true);
+    mrhiPassId copy = Pass(mrhi_passTransfer, Access(buffer, mrhi_accessCopyDestination, 0), true);
+    Submit();
+    CHECK(Waits(write, kNone, reader, kNone), "the write follows what may have read it");
+    CHECK(Waits(copy, write, reader, kNone), "and so does a later class's first use");
     Close(s_device);
 }
 
@@ -461,6 +514,7 @@ int main(void)
     TestReadAfterRead();
     TestCarriedRead();
     TestLaterReader();
+    TestUnsealed();
     TestReadStates();
     TestDisjointParts();
     TestPlanes();
