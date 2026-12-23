@@ -5,6 +5,21 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.39.7](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.6...v0.39.7) (2026-12-23)
+
+
+### Fixed
+
+* **graph:** let an unseal last though no pass uses the object after it ([#698](https://github.com/Rawframe-Project/maul-rhi/issues/698)) ([2103cd0](https://github.com/Rawframe-Project/maul-rhi/commit/2103cd07b338f60deba53c3e69c3ebac98a02019)), closes [#697](https://github.com/Rawframe-Project/maul-rhi/issues/697)
+
+
+### Changed
+
+* **d3d12:** copy a table's views in place of writing them ([#702](https://github.com/Rawframe-Project/maul-rhi/issues/702)) ([cb8bdd3](https://github.com/Rawframe-Project/maul-rhi/commit/cb8bdd392e70dba263a5861ed308fa9385fafc86)), closes [#701](https://github.com/Rawframe-Project/maul-rhi/issues/701)
+* **d3d12:** give a pass's barriers in one call ([#707](https://github.com/Rawframe-Project/maul-rhi/issues/707)) ([1983183](https://github.com/Rawframe-Project/maul-rhi/commit/19831837764fdf5a6aab32b9d8b35ab3862564cc)), closes [#704](https://github.com/Rawframe-Project/maul-rhi/issues/704)
+* **d3d12:** open no list for a wait already met, on Vulkan too ([#705](https://github.com/Rawframe-Project/maul-rhi/issues/705)) ([1c0570c](https://github.com/Rawframe-Project/maul-rhi/commit/1c0570ceb9b89d0ca1678967261f1bb001e5f7d0)), closes [#704](https://github.com/Rawframe-Project/maul-rhi/issues/704)
+* **graph:** let an unseal wait only for passes that name a heap ([#699](https://github.com/Rawframe-Project/maul-rhi/issues/699)) ([7df26c1](https://github.com/Rawframe-Project/maul-rhi/commit/7df26c17d0767c16dc8bc2db3f4eb1b5334b31c6)), closes [#695](https://github.com/Rawframe-Project/maul-rhi/issues/695)
+
 ## [0.39.6](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.5...v0.39.6) (2026-12-23)
 
 Programs, shader cooks and drivers built outside the tree have nothing
