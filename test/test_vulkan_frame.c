@@ -14,7 +14,8 @@
 // (mrhiVulkanQueueFamilies), the frame's first and last to the graphics
 // queue; passes that follow what their queue has waited for already share
 // its batch; and a submission refused after others were taken refuses the
-// frame, and the next one runs. Skipped where there is no Vulkan 1.3
+// frame, and the next one runs. Between two indirect dispatches of a pass
+// lies the one barrier that orders them. Skipped where there is no Vulkan 1.3
 // adapter, unless MAUL_RHI_REQUIRE_VULKAN is set.
 
 #ifdef _WIN32
@@ -22,6 +23,7 @@
 #endif
 
 #include "crossed_frame.h"
+#include "guarded_run.h"
 #include "test_harness.h"
 #include "vulkan_adapter.h"
 #include "vulkan_api.h"
@@ -45,6 +47,9 @@ static PFN_vkCmdResetQueryPool s_resetQueries;
 static PFN_vkCmdWriteTimestamp2 s_timestamp;
 static PFN_vkQueueSubmit2 s_submit;
 static PFN_vkResetCommandPool s_reset;
+static PFN_vkCmdCopyBuffer s_copy;
+static PFN_vkCmdDispatch s_dispatch;
+static PFN_vkCmdDispatchIndirect s_indirect;
 static PFN_vkGetDeviceQueue s_getQueue;
 
 // The begins of the frame so far, the one that fails (0 for none), and
@@ -72,6 +77,12 @@ static uint32_t s_failSubmitAt;
 // The batches the submissions held since the count was cleared.
 static uint32_t s_batches;
 static uint32_t s_queueFamilies[16];
+// The indirect dispatches a frame recorded, the barriers, copies and other
+// dispatches since the last of them, and those that lay between two of one
+// pass.
+static uint32_t s_dispatches;
+static uint32_t s_since;
+static uint32_t s_between;
 
 static VKAPI_ATTR VkResult VKAPI_CALL Begin(VkCommandBuffer commands,
                                             const VkCommandBufferBeginInfo* info)
@@ -97,11 +108,35 @@ static VKAPI_ATTR VkResult VKAPI_CALL End(VkCommandBuffer commands)
 static VKAPI_ATTR void VKAPI_CALL Barrier(VkCommandBuffer commands,
                                           const VkDependencyInfo* dependency)
 {
+    ++s_since;
     s_misuses += commands == s_failed ? 1 : 0;
     if (commands != s_failed)
     {
         s_barrier(commands, dependency);
     }
+}
+
+static VKAPI_ATTR void VKAPI_CALL Copy(VkCommandBuffer commands, VkBuffer from, VkBuffer to,
+                                       uint32_t count, const VkBufferCopy* regions)
+{
+    ++s_since;
+    s_copy(commands, from, to, count, regions);
+}
+
+static VKAPI_ATTR void VKAPI_CALL Dispatch(VkCommandBuffer commands, uint32_t x, uint32_t y,
+                                           uint32_t z)
+{
+    ++s_since;
+    s_dispatch(commands, x, y, z);
+}
+
+static VKAPI_ATTR void VKAPI_CALL Indirect(VkCommandBuffer commands, VkBuffer counts,
+                                           VkDeviceSize at)
+{
+    s_between += s_dispatches % RUN_DISPATCHES != 0 ? s_since : 0;
+    s_since = 0;
+    ++s_dispatches;
+    s_indirect(commands, counts, at);
 }
 
 static VKAPI_ATTR void VKAPI_CALL ResetQueries(VkCommandBuffer commands, VkQueryPool pool,
@@ -188,6 +223,9 @@ static PFN_vkVoidFunction Wrap(const char* name, PFN_vkVoidFunction own)
          (PFN_vkVoidFunction)ResetQueries},
         {"vkCmdWriteTimestamp2", (PFN_vkVoidFunction*)&s_timestamp, (PFN_vkVoidFunction)Timestamp},
         {"vkQueueSubmit2", (PFN_vkVoidFunction*)&s_submit, (PFN_vkVoidFunction)Submit},
+        {"vkCmdCopyBuffer", (PFN_vkVoidFunction*)&s_copy, (PFN_vkVoidFunction)Copy},
+        {"vkCmdDispatch", (PFN_vkVoidFunction*)&s_dispatch, (PFN_vkVoidFunction)Dispatch},
+        {"vkCmdDispatchIndirect", (PFN_vkVoidFunction*)&s_indirect, (PFN_vkVoidFunction)Indirect},
         {"vkResetCommandPool", (PFN_vkVoidFunction*)&s_reset, (PFN_vkVoidFunction)Reset},
         {"vkGetDeviceQueue", (PFN_vkVoidFunction*)&s_getQueue, (PFN_vkVoidFunction)GetQueue},
     };
@@ -652,6 +690,26 @@ static void CheckMetWaits(mrhiDevice* device, VkInstance made)
     EndCrossed(device, &crossed);
 }
 
+static void ClearCounts(void)
+{
+    s_dispatches = 0;
+    s_since = 0;
+    s_between = 0;
+}
+
+// Two passes of indirect dispatches: each waits for the one before it by
+// one call, and the driver's own work comes before the first.
+static void CheckDispatches(mrhiDevice* device)
+{
+    CheckGuardedRun(device, ClearCounts);
+    CHECK(s_dispatches == RUN_PASSES * RUN_DISPATCHES, "every dispatch recorded");
+    if (s_between != RUN_PASSES * (RUN_DISPATCHES - 1))
+    {
+        printf("%u barriers, copies and dispatches between dispatches\n", s_between);
+        CHECK(false, "one barrier between two dispatches");
+    }
+}
+
 int main(void)
 {
     VkInstance made = MakeInstance();
@@ -684,6 +742,7 @@ int main(void)
         CheckFailedBegins(device, timestamps);
         CheckQueues(device, made);
         CheckMetWaits(device, made);
+        CheckDispatches(device);
         if (timestamps)
         {
             CheckTimedRuns(device, made);

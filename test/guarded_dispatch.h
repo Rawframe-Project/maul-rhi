@@ -57,8 +57,7 @@ static mrhiAccess GuardedWhole(mrhiResourceId resource, mrhiAccessKind kind)
 // invocations writing each input doubled plus one: one of 70000
 // workgroups, past the limit, which the native API leaves undefined and
 // WebGPU skips, writes nothing to its outputs; the next, of one, writes
-// its own after the library's kernel guarding the first replaced and the
-// driver set again the pass's pipeline, constants and tables.
+// its own.
 static void CheckGuardedDispatch(mrhiDevice* device)
 {
     mrhiShaderId shader = {0};
@@ -178,10 +177,9 @@ static void CheckGuardedDispatch(mrhiDevice* device)
 // A pass's tables outliving its pipeline: the lone_table container's
 // dispatch binds table 1, then the split_tables container's indirect
 // dispatch binds tables 0 and 2, where its layout has an empty table 1.
-// The guard's kernel disturbs the pass's tables, and the driver binds
-// again only those the split_tables pipeline reads, never the lone
-// table's set where it has none, which the validation layers would
-// refuse. Both write: 1 and the input plus one.
+// The driver never binds the lone table's set where that layout has none,
+// which the validation layers would refuse. Both write: 1 and the input
+// plus one.
 static void CheckGuardedTables(mrhiDevice* device)
 {
     mrhiShaderId shaders[2] = {{0}};

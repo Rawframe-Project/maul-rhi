@@ -13,7 +13,8 @@
 // one before the write, for the reads heaps made undeclared. A list that follows another starts
 // again from the common state. Each frame's words are read back. A pass of
 // indirect draws that read the vertex's number has no barrier, copy or
-// dispatch between two draws, seen through the lists' other methods. All
+// dispatch between two draws, seen through the lists' other methods, and
+// one of indirect dispatches has the one barrier that orders them. All
 // under the debug layer, whose errors fail the suite. Skipped where there
 // is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
 
@@ -23,6 +24,7 @@
 #define COBJMACROS
 
 #include "d3d12_debug.h"
+#include "guarded_run.h"
 #include "test_harness.h"
 
 #include "maul-rhi/d3d12.h"
@@ -54,9 +56,11 @@ static BarrierFn s_barrier;
 static CopyFn s_copy;
 static DispatchFn s_dispatch;
 static IndirectFn s_indirect;
-// The indirect draws a frame recorded, the barriers, copies and dispatches
-// since the last of them, and those that lay between two of one pass.
+// The indirect draws or dispatches a frame recorded, how many a pass has,
+// the barriers, copies and dispatches since the last of them, and those
+// that lay between two of one pass.
 static uint32_t s_draws;
+static uint32_t s_perPass;
 static uint32_t s_since;
 static uint32_t s_between;
 
@@ -103,7 +107,7 @@ static void STDMETHODCALLTYPE Indirect(ID3D12GraphicsCommandList* list,
                                        ID3D12Resource* arguments, UINT64 at, ID3D12Resource* counts,
                                        UINT64 countAt)
 {
-    s_between += s_draws % PASS_DRAWS != 0 ? s_since : 0;
+    s_between += s_draws % s_perPass != 0 ? s_since : 0;
     s_since = 0;
     ++s_draws;
     s_indirect(list, signature, most, arguments, at, counts, countAt);
@@ -440,6 +444,27 @@ static bool MakeTriangle(mrhiDevice* device, mrhiShaderId* shaderOut,
            record.kind == mrhi_devicePipelineReady && record.outcome == mrhi_success;
 }
 
+static void ClearCounts(void)
+{
+    s_draws = 0;
+    s_since = 0;
+    s_between = 0;
+}
+
+// Two passes of indirect dispatches: each waits for the one before it by
+// one call, and the driver's own work comes before the first.
+static void CheckDispatches(mrhiDevice* device)
+{
+    s_perPass = RUN_DISPATCHES;
+    CheckGuardedRun(device, ClearCounts);
+    CHECK(s_draws == RUN_PASSES * RUN_DISPATCHES, "every dispatch recorded");
+    if (s_between != RUN_PASSES * (RUN_DISPATCHES - 1))
+    {
+        printf("%u barriers, copies and dispatches between dispatches\n", s_between);
+        CHECK(false, "one barrier between two dispatches");
+    }
+}
+
 // Two passes of indirect draws and multi-draws from two buffers, whose
 // vertex entry reads the vertex's number: the driver's own work for a
 // pass's draws comes before the first.
@@ -519,9 +544,8 @@ static void CheckDraws(mrhiDevice* device)
                                            DRAWS) == mrhi_success;
         CHECK(drawn && mrhiPass_End(device, draws[p]) == mrhi_success, "drawn");
     }
-    s_draws = 0;
-    s_since = 0;
-    s_between = 0;
+    ClearCounts();
+    s_perPass = PASS_DRAWS;
     mrhiRequestId token = {0};
     CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success &&
               mrhiRequest_WaitFrame(device, token, UINT64_C(10000000000)) == mrhi_success,
@@ -582,6 +606,7 @@ int main(void)
         Hook(device);
         CheckBuffer(device);
         CheckDraws(device);
+        CheckDispatches(device);
         if (s_listTable != nullptr)
         {
             PATCH(ResourceBarrier, s_barrier);

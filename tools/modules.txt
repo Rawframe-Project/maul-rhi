@@ -27,8 +27,9 @@ vulkan_frame: invariant vulkan_api vulkan_heap vulkan_memory vulkan_object vulka
 vulkan_transient: driver invariant transient_shape vulkan_memory vulkan_resource vulkan_view
 vulkan_heap: driver invariant vulkan_api vulkan_object vulkan_pipeline
 vulkan_swapchain: capabilities_core driver invariant vulkan_adapter vulkan_api vulkan_resource vulkan_surface vulkan_view
-vulkan_record: capabilities_core command invariant vulkan_adapter vulkan_clear vulkan_frame vulkan_heap vulkan_label vulkan_lanes vulkan_pass vulkan_query
+vulkan_record: capabilities_core command invariant vulkan_adapter vulkan_clear vulkan_frame vulkan_guard vulkan_heap vulkan_label vulkan_lanes vulkan_pass vulkan_query
 vulkan_clear: capabilities_core command invariant vulkan_adapter vulkan_pass
+vulkan_guard: invariant vulkan_adapter vulkan_pass
 vulkan_lanes: capabilities_core command invariant vulkan_pass vulkan_query
 vulkan_pass: capabilities_core command invariant vulkan_adapter vulkan_frame vulkan_swapchain
 vulkan_query: command invariant vulkan_frame vulkan_pass
