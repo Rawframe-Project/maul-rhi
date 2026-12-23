@@ -320,7 +320,8 @@ MRHI_NODISCARD static bool MakeKernel(ID3D12Device* device, const uint8_t* dxil,
 
 // Makes the command signatures, the kernel guarding indirect dispatches,
 // the kernel expanding counted multi-draws' records and the zeros
-// resolves and clears copy, which D3D12 zeroes as it commits them.
+// resolves and clears copy, which D3D12 zeroes as it commits them, with
+// set bytes beside them on a device that fills transients.
 MRHI_NODISCARD static bool OpenShared(mrhiD3d12Frames* frames)
 {
     bool made = true;
@@ -338,6 +339,17 @@ MRHI_NODISCARD static bool OpenShared(mrhiD3d12Frames* frames)
         const mrhiBufferDef def = {.size = MRHI_D3D12_ZERO_BYTES};
         frames->zeros = mrhiD3d12CommitBuffer(frames->objects, &def);
         made = frames->zeros != nullptr;
+    }
+    if (made && frames->fills)
+    {
+        uint8_t* bytes = nullptr;
+        frames->ones =
+            MakeMapped(frames->device, D3D12_HEAP_TYPE_UPLOAD, MRHI_D3D12_ZERO_BYTES, &bytes);
+        made = frames->ones != nullptr;
+        if (made)
+        {
+            memset(bytes, 0xFF, MRHI_D3D12_ZERO_BYTES);
+        }
     }
     return made;
 }
@@ -536,6 +548,7 @@ void mrhiD3d12CloseFrames(mrhiD3d12Frames* frames)
     Drop(frames->guard);
     Drop(frames->guardRoot);
     Drop(frames->zeros);
+    Drop(frames->ones);
     Drop(frames->readback);
     if (frames->event != nullptr)
     {
@@ -667,6 +680,7 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
         .readbackLimit = frames->readbackLimit,
         .signatures = frames->signatures,
         .zeros = frames->zeros,
+        .ones = frames->ones,
         .scratch = &slot->scratch,
         .scratchBytes = frames->scratchBytes,
         .expandRoot = frames->expandRoot,

@@ -639,6 +639,7 @@ static Case s_cases[] = {
     {"transfers.clear", 0, 0},
     {"transfers.zeroed_buffers", 0, 0},
     {"transfers.zeroed_textures", 0, 0},
+    {"transfers.filled_transients", 0, 0},
     {"swapchain.foreign_sources", 0, 0},
     {"swapchain.present", 0, 0},
     {"swapchain.present_timing", 0, 0},
@@ -5135,6 +5136,424 @@ static void CheckThreads(mrhiDevice* device)
     }
 }
 
+// What a texel of a filled transient holds.
+typedef enum Filled
+{
+    // Floats of 16 or 32 bits, or the three of rg11b10Ufloat, NaN each.
+    FILLED_HALVES,
+    FILLED_FLOATS,
+    FILLED_PACKED,
+    // Every bit set.
+    FILLED_ONES,
+    // The bytes of magenta.
+    FILLED_MAGENTA,
+    FILLED_MAGENTA10,
+    // A depth of 0.8.
+    FILLED_DEPTH,
+    // A stencil of 205.
+    FILLED_STENCIL,
+} Filled;
+
+// A texture of the filled transients case: what it is, its def, how the
+// one pass that uses it before it is read does, and what the parts it
+// leaves out hold.
+typedef struct FilledTexture
+{
+    const char* what;
+    mrhiFormat format;
+    mrhiTextureKind kind;
+    uint32_t depthOrLayers;
+    uint32_t mips;
+    // The use of its first mip and layer: FILLED_BY_TARGET, which clears it,
+    // or an access that writes nothing.
+    mrhiAccessKind use;
+    uint32_t bytes;
+    Filled filled;
+} FilledTexture;
+
+#define FILLED_SIZE 8u
+
+// The use of a pass that renders to the part, as no access reads what
+// nobody wrote.
+#define FILLED_BY_TARGET mrhi_accessSampled
+
+static bool IsNanHalf(const uint8_t* bytes)
+{
+    uint32_t bits = (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8;
+    return (bits & 0x7C00u) == 0x7C00u && (bits & 0x3FFu) != 0;
+}
+
+// Whether texels hold a filling.
+static bool HoldsFill(const uint8_t* bytes, size_t size, Filled filled)
+{
+    bool holds = true;
+    for (size_t i = 0; i < size && holds; ++i)
+    {
+        uint32_t word = 0;
+        float value = 0.0f;
+        if (i % 4 == 0 && i + 4 <= size)
+        {
+            memcpy(&word, bytes + i, sizeof(word));
+            memcpy(&value, bytes + i, sizeof(value));
+        }
+        switch (filled)
+        {
+        case FILLED_HALVES:
+            holds = i % 2 != 0 || IsNanHalf(bytes + i);
+            break;
+        case FILLED_FLOATS:
+            holds = i % 4 != 0 || value != value;
+            break;
+        case FILLED_PACKED:
+            // 6, 6 and 5 bits of mantissa, each under 5 of exponent.
+            holds = i % 4 != 0 ||
+                    ((word >> 6 & 31) == 31 && (word & 63) != 0 && (word >> 17 & 31) == 31 &&
+                     (word >> 11 & 63) != 0 && (word >> 27 & 31) == 31 && (word >> 22 & 31) != 0);
+            break;
+        case FILLED_ONES:
+            holds = bytes[i] == 0xFF;
+            break;
+        case FILLED_MAGENTA:
+            // Its red and blue swap places in a bgra format, to no effect.
+            holds = bytes[i] == (i % 4 == 1 ? 0 : 0xFF);
+            break;
+        case FILLED_MAGENTA10:
+            holds = i % 4 != 0 || word == 0xFFF003FFu;
+            break;
+        case FILLED_DEPTH:
+            holds = i % 4 != 0 || (value > 0.7999f && value < 0.8001f);
+            break;
+        case FILLED_STENCIL:
+            holds = bytes[i] == 205;
+            break;
+        }
+    }
+    return holds;
+}
+
+static uint32_t BlockOf(const FilledTexture* f)
+{
+    return f->format == mrhi_formatBc1RgbaUnorm ? 4 : 1;
+}
+
+// Its layers, or a volume's depth slices at a mip.
+static uint32_t SlicesOf(const FilledTexture* f, uint32_t mip)
+{
+    return f->kind == mrhi_texture3d ? f->depthOrLayers >> mip : f->depthOrLayers;
+}
+
+// Declares the texture, uses its first mip and layer, and reads every part
+// of it back in one frame: whether the parts the use left out are filled,
+// and what it cleared holds zeros.
+static bool ReadsFilled(mrhiDevice* device, const FilledTexture* f)
+{
+    enum
+    {
+        MIPS = 2,
+    };
+    bool depth = f->filled == FILLED_DEPTH;
+    bool stencil = f->filled == FILLED_STENCIL;
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = f->format;
+    def.kind = f->kind;
+    def.width = FILLED_SIZE;
+    def.height = FILLED_SIZE;
+    def.depthOrLayers = f->depthOrLayers;
+    def.mipLevels = f->mips;
+    LABEL(def, "filled transient");
+    mrhiResourceId t = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiDeclareTexture(device, &def, &t) == mrhi_success,
+          f->what);
+    mrhiPassDef use = mrhiDefaultPassDef();
+    const mrhiAccess part = {
+        .resource = t,
+        .kind = f->use,
+        .range = {.mipCount = 1, .layerCount = 1},
+    };
+    use.neverCull = true;
+    if (f->use != FILLED_BY_TARGET)
+    {
+        use.accesses = &part;
+        use.accessCount = 1;
+    }
+    else if (depth || stencil)
+    {
+        use.depthTarget = (mrhiDepthTarget){
+            .resource = t,
+            .depthLoad = mrhi_loadClear,
+            .stencilLoad = stencil ? mrhi_loadClear : mrhi_loadKeep,
+        };
+    }
+    else
+    {
+        use.colorTargets[0] = (mrhiColorTarget){.resource = t, .load = mrhi_loadClear};
+        use.colorTargetCount = 1;
+    }
+    mrhiPassId first = {0};
+    CHECK(mrhiAddPass(device, &use, &first) == mrhi_success, "a pass using a part of it");
+    mrhiAccess whole = Whole(t, mrhi_accessCopySource);
+    mrhiPassId read = CopyPass(device, &whole, 1);
+    mrhiResourcePlan plan = {0};
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiResource_GetPlan(device, t, &plan) == mrhi_success &&
+              plan.fill == mrhi_transientFillLoud,
+          f->what);
+    CHECK(mrhiPass_Begin(device, first) == mrhi_success &&
+              mrhiPass_End(device, first) == mrhi_success &&
+              mrhiPass_Begin(device, read) == mrhi_success,
+          "recorded");
+    mrhiRequestId requests[MIPS] = {0};
+    for (uint32_t mip = 0; mip < f->mips; ++mip)
+    {
+        uint32_t size = FILLED_SIZE >> mip;
+        // A depth format is read in all its layers at once.
+        const mrhiExtent3d extent = {size, size, SlicesOf(f, mip)};
+        const mrhiTextureCopy source = {
+            .resource = t,
+            .mip = mip,
+            .aspect = depth     ? mrhi_aspectDepthOnly
+                      : stencil ? mrhi_aspectStencilOnly
+                                : mrhi_aspectAll,
+        };
+        CHECK(mrhiPass_ReadTexture(device, read, &source, &extent, &requests[mip]) == mrhi_success,
+              f->what);
+    }
+    CHECK(mrhiPass_End(device, read) == mrhi_success, "read");
+    Finish(device, f->mips);
+    static const uint8_t zeros[1024];
+    bool reads = true;
+    for (uint32_t mip = 0; mip < f->mips; ++mip)
+    {
+        uint8_t bytes[2048];
+        size_t taken = 0;
+        uint32_t across = (FILLED_SIZE >> mip) / BlockOf(f);
+        size_t slice = (size_t)across * across * f->bytes;
+        reads = mrhiRequest_TakeReadback(device, requests[mip], bytes, sizeof(bytes), &taken) ==
+                    mrhi_success &&
+                taken == slice * SlicesOf(f, mip) && reads;
+        for (size_t at = 0; at < taken && reads && s_runs; at += slice)
+        {
+            // The first part is the pass's: cleared by a target.
+            bool own = mip == 0 && at == 0 && f->use == FILLED_BY_TARGET;
+            reads =
+                own ? memcmp(bytes, zeros, slice) == 0 : HoldsFill(bytes + at, slice, f->filled);
+        }
+    }
+    return reads;
+}
+
+// Two buffers of a frame in the same memory, one after the other, each
+// written in its first bytes alone: the rest of each reads as set bits,
+// though the first was filled and written where the second is.
+static void CheckFilledBuffers(mrhiDevice* device)
+{
+    enum
+    {
+        BYTES = 1000,
+        WRITTEN = 16,
+    };
+    static uint8_t pattern[WRITTEN];
+    static uint8_t expected[BYTES];
+    memset(pattern, 0x5A, sizeof(pattern));
+    memset(expected, 0xFF, sizeof(expected));
+    memcpy(expected, pattern, sizeof(pattern));
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
+    mrhiPassId passes[4] = {0};
+    mrhiResourceId buffers[2] = {0};
+    for (int i = 0; i < 2; ++i)
+    {
+        buffers[i] = Declared(device, BYTES);
+        mrhiAccess write = Whole(buffers[i], mrhi_accessCopyDestination);
+        mrhiAccess read = Whole(buffers[i], mrhi_accessCopySource);
+        passes[2 * i] = CopyPass(device, &write, 1);
+        passes[2 * i + 1] = CopyPass(device, &read, 1);
+    }
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    mrhiResourcePlan plans[2] = {0};
+    CHECK(mrhiResource_GetPlan(device, buffers[0], &plans[0]) == mrhi_success &&
+              mrhiResource_GetPlan(device, buffers[1], &plans[1]) == mrhi_success &&
+              plans[0].fill == mrhi_transientFillLoud && plans[1].fill == mrhi_transientFillLoud &&
+              plans[0].memoryOffset == plans[1].memoryOffset,
+          "both filled, in the same memory");
+    mrhiRequestId requests[2] = {0};
+    for (int i = 0; i < 2; ++i)
+    {
+        CHECK(mrhiPass_Begin(device, passes[2 * i]) == mrhi_success &&
+                  mrhiPass_WriteBuffer(device, passes[2 * i], buffers[i], 0, pattern, WRITTEN) ==
+                      mrhi_success &&
+                  mrhiPass_End(device, passes[2 * i]) == mrhi_success &&
+                  mrhiPass_Begin(device, passes[2 * i + 1]) == mrhi_success &&
+                  mrhiPass_ReadBuffer(device, passes[2 * i + 1], buffers[i], 0, BYTES,
+                                      &requests[i]) == mrhi_success &&
+                  mrhiPass_End(device, passes[2 * i + 1]) == mrhi_success,
+              "written in part and read");
+    }
+    Finish(device, 2);
+    CHECK(Taken(device, requests[0], expected, BYTES) &&
+              Taken(device, requests[1], expected, BYTES),
+          "set bits where nobody wrote");
+}
+
+// A buffer whose bytes may be indirect arguments holds zeros.
+static void CheckFilledArguments(mrhiDevice* device)
+{
+    static const uint8_t zeros[64];
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
+    mrhiResourceId buffer = Declared(device, sizeof(zeros));
+    mrhiPassId passes[3] = {0};
+    mrhiAccess access = Whole(buffer, mrhi_accessCopyDestination);
+    passes[0] = CopyPass(device, &access, 1);
+    access = Whole(buffer, mrhi_accessIndirect);
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.neverCull = true;
+    def.accesses = &access;
+    def.accessCount = 1;
+    CHECK(mrhiAddPass(device, &def, &passes[1]) == mrhi_success, "a pass that may dispatch");
+    access = Whole(buffer, mrhi_accessCopySource);
+    passes[2] = CopyPass(device, &access, 1);
+    mrhiResourcePlan plan = {0};
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiResource_GetPlan(device, buffer, &plan) == mrhi_success &&
+              plan.fill == mrhi_transientFillZeros,
+          "filled with zeros");
+    mrhiRequestId request = {0};
+    for (int i = 0; i < 3; ++i)
+    {
+        CHECK(mrhiPass_Begin(device, passes[i]) == mrhi_success &&
+                  (i != 2 || mrhiPass_ReadBuffer(device, passes[i], buffer, 0, sizeof(zeros),
+                                                 &request) == mrhi_success) &&
+                  mrhiPass_End(device, passes[i]) == mrhi_success,
+              "recorded");
+    }
+    Finish(device, 1);
+    CHECK(Taken(device, request, zeros, sizeof(zeros)), "zeros where nobody wrote");
+}
+
+// A target of four samples, which no copy writes: filled before the pass
+// that drops what it renders, and loaded by the next, whose resolve ends
+// the frame with success.
+static void CheckFilledSamples(mrhiDevice* device, mrhiFormat format)
+{
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = format;
+    def.width = FILLED_SIZE;
+    def.height = FILLED_SIZE;
+    mrhiResourceId resolved = {0};
+    mrhiResourceId t = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiDeclareTexture(device, &def, &resolved) == mrhi_success,
+          "a frame");
+    def.sampleCount = 4;
+    CHECK(mrhiDeclareTexture(device, &def, &t) == mrhi_success, "four samples");
+    mrhiPassId passes[2] = {0};
+    for (int i = 0; i < 2; ++i)
+    {
+        mrhiPassDef pass = mrhiDefaultPassDef();
+        pass.colorTargets[0] = (mrhiColorTarget){
+            .resource = t,
+            .load = i == 0 ? mrhi_loadClear : mrhi_loadKeep,
+            .store = mrhi_storeDiscard,
+            .resolve = i == 0 ? (mrhiResourceId){0} : resolved,
+        };
+        pass.colorTargetCount = 1;
+        pass.neverCull = true;
+        CHECK(mrhiAddPass(device, &pass, &passes[i]) == mrhi_success, "a pass");
+    }
+    mrhiResourcePlan plan = {0};
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiResource_GetPlan(device, t, &plan) == mrhi_success &&
+              plan.fill == mrhi_transientFillLoud,
+          "filled");
+    for (int i = 0; i < 2; ++i)
+    {
+        CHECK(mrhiPass_Begin(device, passes[i]) == mrhi_success &&
+                  mrhiPass_End(device, passes[i]) == mrhi_success,
+              "recorded");
+    }
+    Finish(device, 0);
+}
+
+// On a device that fills transients, every part of one that no pass wrote
+// reads as the contract says, in the first frame and the next, which keeps
+// its memory: textures of every format that is read back, whichever way a
+// driver fills them, and buffers.
+static void CheckFilledTransients(mrhiInstance* instance, mrhiAdapterId adapter,
+                                  const mrhiFeatures* features)
+{
+    static const FilledTexture textures[] = {
+        {"rgba8Unorm", mrhi_formatRgba8Unorm, mrhi_texture2dArray, 2, 2, mrhi_accessCopyDestination,
+         4, FILLED_MAGENTA},
+        {"an rgba8Unorm target", mrhi_formatRgba8Unorm, mrhi_texture2dArray, 2, 2, FILLED_BY_TARGET,
+         4, FILLED_MAGENTA},
+        {"rgba8UnormSrgb", mrhi_formatRgba8UnormSrgb, mrhi_texture2d, 1, 2, FILLED_BY_TARGET, 4,
+         FILLED_MAGENTA},
+        {"bgra8Unorm", mrhi_formatBgra8Unorm, mrhi_texture2d, 1, 2, FILLED_BY_TARGET, 4,
+         FILLED_MAGENTA},
+        {"an rgba8Unorm storage texture", mrhi_formatRgba8Unorm, mrhi_texture2d, 1, 1,
+         mrhi_accessStorageWrite, 4, FILLED_MAGENTA},
+        {"an rgba8Unorm volume", mrhi_formatRgba8Unorm, mrhi_texture3d, 4, 2,
+         mrhi_accessCopyDestination, 4, FILLED_MAGENTA},
+        {"r8Unorm", mrhi_formatR8Unorm, mrhi_texture2d, 1, 2, FILLED_BY_TARGET, 1, FILLED_ONES},
+        {"rgb10a2Unorm", mrhi_formatRgb10a2Unorm, mrhi_texture2d, 1, 2, FILLED_BY_TARGET, 4,
+         FILLED_MAGENTA10},
+        {"r16Float", mrhi_formatR16Float, mrhi_texture2d, 1, 2, FILLED_BY_TARGET, 2, FILLED_HALVES},
+        {"rgba16Float", mrhi_formatRgba16Float, mrhi_texture2dArray, 2, 2,
+         mrhi_accessCopyDestination, 8, FILLED_HALVES},
+        {"an rgba16Float target", mrhi_formatRgba16Float, mrhi_texture2d, 1, 2, FILLED_BY_TARGET, 8,
+         FILLED_HALVES},
+        {"an rgba16Float storage texture", mrhi_formatRgba16Float, mrhi_texture2dArray, 2, 2,
+         mrhi_accessStorageWrite, 8, FILLED_HALVES},
+        {"an rgba16Float volume", mrhi_formatRgba16Float, mrhi_texture3d, 4, 2,
+         mrhi_accessStorageWrite, 8, FILLED_HALVES},
+        {"r32Float", mrhi_formatR32Float, mrhi_texture2d, 1, 2, FILLED_BY_TARGET, 4, FILLED_FLOATS},
+        {"rgba32Float", mrhi_formatRgba32Float, mrhi_texture2d, 1, 2, mrhi_accessCopyDestination,
+         16, FILLED_FLOATS},
+        {"rg11b10Ufloat", mrhi_formatRg11b10Ufloat, mrhi_texture2d, 1, 2,
+         mrhi_accessCopyDestination, 4, FILLED_PACKED},
+        {"r32Uint", mrhi_formatR32Uint, mrhi_texture2d, 1, 2, FILLED_BY_TARGET, 4, FILLED_ONES},
+        {"an r32Uint storage texture", mrhi_formatR32Uint, mrhi_texture2d, 1, 1,
+         mrhi_accessStorageWrite, 4, FILLED_ONES},
+        {"r32Sint", mrhi_formatR32Sint, mrhi_texture2d, 1, 2, FILLED_BY_TARGET, 4, FILLED_ONES},
+        {"depth32Float", mrhi_formatDepth32Float, mrhi_texture2dArray, 2, 2, FILLED_BY_TARGET, 4,
+         FILLED_DEPTH},
+        {"a stencil", mrhi_formatDepthStencil, mrhi_texture2d, 1, 2, FILLED_BY_TARGET, 1,
+         FILLED_STENCIL},
+        {"BC1 blocks", mrhi_formatBc1RgbaUnorm, mrhi_texture2d, 1, 2, mrhi_accessCopyDestination, 8,
+         FILLED_ONES},
+    };
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    def.features = *features;
+    def.fillTransients = true;
+    mrhiDevice* device = nullptr;
+    mrhiRequestId request;
+    mrhiInstanceNotification record;
+    CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_success &&
+              NextInstance(instance, &record) == mrhi_success && record.outcome == mrhi_success,
+          "a device that fills transients");
+    for (int frame = 0; frame < 2; ++frame)
+    {
+        for (size_t i = 0; i < sizeof(textures) / sizeof(textures[0]); ++i)
+        {
+            const FilledTexture* f = &textures[i];
+            if (f->format != mrhi_formatBc1RgbaUnorm || features->textureCompressionBc)
+            {
+                CHECK(ReadsFilled(device, f), f->what);
+            }
+        }
+        CheckFilledBuffers(device);
+        CheckFilledArguments(device);
+        CheckFilledSamples(device, mrhi_formatRgba8Unorm);
+        CheckFilledSamples(device, mrhi_formatRgba16Float);
+    }
+    mrhiDestroyDevice(device);
+}
+
 // A device lost through mrhiDevice_SimulateLoss with a frame and its
 // readback running: the notice, then both answered lost, the report,
 // calls answering lost, a clean destroy, and a new device on the
@@ -5634,6 +6053,7 @@ static size_t CheckDriver(mrhiInstance* instance, mrhiDriverKind driver)
         RUN("api.cache_import", CheckCacheImport(instance, ids[i]));
         RUN("limits.retirement", CheckRetirement(instance, ids[i]));
         RUN("binding.heaps", CheckHeaps(instance, ids[i], driver != mrhi_driverTest));
+        RUN("transfers.filled_transients", CheckFilledTransients(instance, ids[i], &all));
         RUN("loss.simulated", CheckLoss(instance, ids[i]));
     }
     mrhiAdapterId again[16];

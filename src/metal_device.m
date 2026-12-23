@@ -728,6 +728,7 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
     made->budgets[KIND_PIPELINE] = budgets->pipelines;
     made->budgets[KIND_HEAP] = budgets->heaps;
     made->frames.counted = def->features.multiDrawIndirectCount;
+    made->frames.fills = def->fillTransients;
     if (def->features.timestampQuery)
     {
         [made->device sampleTimestamps:&made->cpuAt gpuTimestamp:&made->gpuAt];
