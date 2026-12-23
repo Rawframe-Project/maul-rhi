@@ -10,12 +10,15 @@ may change the API, the ABI and every data format.
 This release mends the shader tools, which could cook a shader that gives
 wrong results, and makes Direct3D 12's indirect draws faster.
 
-**Cook your shaders again** if you cook for Metal, or for Direct3D 12 with a
-storage texture that a function reads. Nothing marks a wrong container from
-outside; one whose bytes stay the same but for its header's stamp was right.
+**Cook your shaders again** if you cook for Metal, or if you cook for
+Direct3D 12 and a function reads a storage texture or a storage buffer is
+decorated `Restrict` (`restrict` in GLSL). A wrong container is not refused:
+its shader reads a value too late and computes with it. A container that comes
+out the same byte for byte was right, and one that changes may have been wrong.
+Cooks for Vulkan and WebGPU alone need nothing.
 Programs have to be compiled again, as for every release before 1.0, and need
-no other change. Drivers built outside the tree need none: the driver
-interface stays at version 25.
+no other change. The driver interface stays at version 25, but drivers built
+outside the tree have one more conformance case to pass, named below.
 
 ### Fixed
 
@@ -44,10 +47,12 @@ interface stays at version 25.
   when their vertex entry reads the vertex's or instance's number. The driver
   wrote each draw's arguments between the draws; it now writes all of the
   pass's before the first, with a small compute kernel. A frame of the
-  Rawframe Engine went from 3.1 to 2.1 ms on an RTX 5080, against 2.0 with
+  Rawframe Engine went from 3.1 to 2.2 ms on an RTX 5080, against 2.1 with
   the numbers left out. On an integrated AMD card, 1,000 such draws took 0.6
   in place of 1.5 ms, and still take 0.2 when the vertex entry reads neither
   number, so it is worth leaving them out there.
+  The contract's notes on Direct3D 12's indirect draws say so, and
+  `contract_version` rises to 57. No type, function or container changes.
   ([#730](https://github.com/Rawframe-Project/maul-rhi/pull/730),
   closes [#729](https://github.com/Rawframe-Project/maul-rhi/issues/729))
 
