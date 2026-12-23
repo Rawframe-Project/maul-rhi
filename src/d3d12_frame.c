@@ -183,6 +183,10 @@ void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
                                (sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) + 2 * sizeof(uint32_t));
     frames->readbackLimit = limits->readbacks;
     frames->uploadBytes = limits->frameUploadBytes;
+    // After the core's part, where each indirect draw a kernel expands has
+    // its record: a draw is a record of the frame's commands.
+    frames->placesAt = (frames->uploadBytes + 15) & ~UINT64_C(15);
+    frames->placeLimit = records;
     frames->readbackSize = limits->readbackBytes;
     frames->retirees = (mrhiD3d12Retiree*)(block + room->retirees);
     frames->retireCapacity = room->retireCapacity;
@@ -263,14 +267,11 @@ MRHI_NODISCARD static bool OpenSlot(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot
                  frames->heapCount * frames->heapSamplers + frames->samplerLimit, true);
     slot->clearHeap =
         MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, frames->clearLimit, false);
-    if (frames->uploadBytes > 0)
-    {
-        slot->staging =
-            MakeMapped(device, D3D12_HEAP_TYPE_UPLOAD, frames->uploadBytes, &slot->stagingBytes);
-    }
+    slot->staging =
+        MakeMapped(device, D3D12_HEAP_TYPE_UPLOAD,
+                   frames->placesAt + frames->placeLimit * sizeof(uint32_t), &slot->stagingBytes);
     return slot->targetHeap != nullptr && slot->depthHeap != nullptr && slot->viewHeap != nullptr &&
-           slot->samplerHeap != nullptr && slot->clearHeap != nullptr &&
-           (frames->uploadBytes == 0 || slot->staging != nullptr);
+           slot->samplerHeap != nullptr && slot->clearHeap != nullptr && slot->staging != nullptr;
 }
 
 // The command signature of an indirect draw or dispatch reading its
@@ -689,6 +690,9 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
         .guard = frames->guard,
         .workgroupsPerDimension = frames->workgroupsPerDimension,
         .scratchState = D3D12_RESOURCE_STATE_COMMON,
+        .places = (uint32_t*)(slot->stagingBytes + frames->placesAt),
+        .placesAt = frames->placesAt,
+        .placeLimit = frames->placeLimit,
         .status = mrhi_success,
     };
     mrhiD3d12Lanes* lanes = &frames->lanes;

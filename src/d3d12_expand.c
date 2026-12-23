@@ -17,15 +17,11 @@
 #include "d3d12_resource.h"
 #include "invariant.h"
 
-#include <assert.h>
-#include <stddef.h>
-
 // The words ahead of each record: the base vertex and the first instance.
 #define INFO_WORDS 2
 
-// The single draws one dispatch takes at most, as the root signature has
-// room for their places.
-#define BATCH 56
+// The single draws one dispatch takes at most: 64 a workgroup.
+#define MOST_BATCHED (64 * D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)
 
 // A pass's commands from the first, and the pipeline set at each.
 typedef struct Walk
@@ -101,67 +97,111 @@ static const mrhiCommand* Next(Walk* walk)
 }
 
 // The kernel's root constants: the records a dispatch writes, the words
-// of each, whether they follow one another, and the byte each lies at, or
-// the first.
+// of each, whether they follow one another, and then the first's byte.
 typedef struct Batch
 {
     uint32_t count;
     uint32_t words;
     uint32_t run;
-    uint32_t unused;
-    uint32_t at[BATCH];
+    uint32_t first;
 } Batch;
 
-static_assert(sizeof(Batch) == 60 * sizeof(uint32_t));
+// Sets the kernel's view of a buffer the pass reads records from: false,
+// failing the frame, past the slot's views. A view and not the buffer's
+// address, by which the debug layer's GPU-based validation takes a
+// transient for another that lay at the same place before it.
+MRHI_NODISCARD static bool View(mrhiD3d12Recorder* recorder, ID3D12Resource* records)
+{
+    mrhiD3d12GpuRing* views = &recorder->views;
+    if (views->taken == views->capacity)
+    {
+        mrhiD3d12RunOut(recorder, mrhi_diagnosticSubmitDescriptors);
+        return false;
+    }
+    D3D12_RESOURCE_DESC desc;
+    (void)ID3D12Resource_GetDesc(records, &desc);
+    const D3D12_SHADER_RESOURCE_VIEW_DESC view = {
+        .Format = DXGI_FORMAT_R32_TYPELESS,
+        .ViewDimension = D3D12_SRV_DIMENSION_BUFFER,
+        .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        .Buffer = {.NumElements = (UINT)(desc.Width / sizeof(uint32_t)),
+                   .Flags = D3D12_BUFFER_SRV_FLAG_RAW},
+    };
+    const D3D12_CPU_DESCRIPTOR_HANDLE cpu = {.ptr = views->cpu.ptr +
+                                                    (SIZE_T)views->step * views->taken};
+    const D3D12_GPU_DESCRIPTOR_HANDLE gpu = {.ptr = views->gpu.ptr +
+                                                    (UINT64)views->step * views->taken};
+    ++views->taken;
+    ID3D12Device_CreateShaderResourceView(recorder->device, records, &view, cpu);
+    ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(recorder->list, 1, gpu);
+    return true;
+}
 
 // Writes the records of a batch from a buffer to a place in the scratch
-// buffer with the library's kernel, which is set.
-static void Expand(const mrhiD3d12Recorder* recorder, const Batch* batch, uint32_t object,
-                   uint64_t to)
+// buffer with the library's kernel, which is set; those of single draws
+// lie where the staging buffer names from a byte on.
+static void Expand(mrhiD3d12Recorder* recorder, const Batch* batch, uint32_t object,
+                   uint64_t places, uint64_t to)
 {
+    if (!View(recorder, recorder->table[object - 1].resource))
+    {
+        return;
+    }
     ID3D12GraphicsCommandList* list = recorder->list;
-    UINT places = batch->run != 0 ? 1 : batch->count;
     ID3D12GraphicsCommandList_SetComputeRoot32BitConstants(
-        list, 0, offsetof(Batch, at) / sizeof(uint32_t) + places, batch, 0);
+        list, 0, sizeof(*batch) / sizeof(uint32_t), batch, 0);
     ID3D12GraphicsCommandList_SetComputeRootShaderResourceView(
-        list, 1, ID3D12Resource_GetGPUVirtualAddress(recorder->table[object - 1].resource));
+        list, 2, ID3D12Resource_GetGPUVirtualAddress(recorder->staging) + places);
     ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(
-        list, 2, ID3D12Resource_GetGPUVirtualAddress(*recorder->scratch) + to);
+        list, 3, ID3D12Resource_GetGPUVirtualAddress(*recorder->scratch) + to);
     ID3D12GraphicsCommandList_Dispatch(list, (batch->count + 63) / 64, 1, 1);
+}
+
+// Notes in the staging buffer where a single draw's record lies. Each
+// such draw is a command of the frame, which the room is for.
+static void Place(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
+{
+    MRHI_ASSERT(command->c <= UINT32_MAX && recorder->placeCount < recorder->placeLimit);
+    recorder->places[recorder->placeCount++] = (uint32_t)command->c;
 }
 
 // Writes the records of every draw of the walk from a place in the
 // scratch buffer on: single draws one after another in one batch as long
-// as they read one buffer and records of one size.
-static void Write(const mrhiD3d12Recorder* recorder, Walk walk, uint64_t to)
+// as they read one buffer and records of one size and a dispatch takes
+// them.
+static void Write(mrhiD3d12Recorder* recorder, Walk walk, uint64_t to)
 {
     const mrhiCommand* command = Next(&walk);
     while (command != nullptr)
     {
-        MRHI_ASSERT(command->c <= UINT32_MAX);
         uint32_t object = command->a;
-        uint32_t words = WordsOf(command);
         uint64_t bytes = BytesOf(command);
-        Batch batch = {.count = 1, .words = words, .at = {(uint32_t)command->c}};
+        uint64_t places = recorder->placesAt + recorder->placeCount * sizeof(uint32_t);
+        Batch batch = {.count = 1, .words = WordsOf(command)};
         if (IsMulti(command))
         {
+            MRHI_ASSERT(command->c <= UINT32_MAX);
             batch.count = (uint32_t)(command->b >> 32);
             batch.run = 1;
+            batch.first = (uint32_t)command->c;
+            // Any bytes a root view may name: the kernel reads none.
+            places = 0;
             command = Next(&walk);
         }
         else
         {
+            Place(recorder, command);
             command = Next(&walk);
             while (command != nullptr && !IsMulti(command) && command->a == object &&
-                   WordsOf(command) == words && batch.count < BATCH)
+                   WordsOf(command) == batch.words && batch.count < MOST_BATCHED)
             {
-                MRHI_ASSERT(command->c <= UINT32_MAX);
-                batch.at[batch.count++] = (uint32_t)command->c;
+                Place(recorder, command);
+                ++batch.count;
                 bytes += BytesOf(command);
                 command = Next(&walk);
             }
         }
-        Expand(recorder, &batch, object, to);
+        Expand(recorder, &batch, object, places, to);
         to += bytes;
     }
 }

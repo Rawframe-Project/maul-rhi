@@ -250,6 +250,12 @@ typedef struct mrhiD3d12Recorder
     uint64_t scratchUsed;
     D3D12_RESOURCE_STATES scratchState;
     uint64_t expandedAt;
+    // Where the frame's single draws of that kind have their records: in
+    // the staging buffer from a byte on, past the core's part of it.
+    uint32_t* places;
+    uint64_t placesAt;
+    uint32_t placeCount;
+    uint32_t placeLimit;
     // The kernel expanding counted draws' records.
     ID3D12RootSignature* expandRoot;
     ID3D12PipelineState* expand;

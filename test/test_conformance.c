@@ -4117,10 +4117,53 @@ static void RecordNumberedDraws(mrhiDevice* device, mrhiPassId draw,
     CHECK(drawn && mrhiPass_End(device, draw) == mrhi_success, "drawn");
 }
 
+// The single draws of a pass of many, more than one workgroup of a
+// driver's kernel takes, and the records in their buffer.
+#define SINGLES       160
+#define SINGLE_PLACES 320
+
+// The record of each of many single draws: scattered, as draws sorted by
+// their material read them.
+static uint32_t PlaceOf(uint32_t draw)
+{
+    return draw * 37 % SINGLES * 2;
+}
+
+// Fills the records of many single draws: one draw in 17 draws a cell of
+// KEPT, the others no instances, and each record no draw reads would draw
+// a cell that is not kept.
+static void FillSingles(uint32_t records[SINGLE_PLACES][5])
+{
+    uint32_t kept[CELLS];
+    uint32_t others[CELLS];
+    uint32_t keptCount = 0;
+    uint32_t otherCount = 0;
+    for (uint32_t cell = 0; cell < CELLS; ++cell)
+    {
+        if ((KEPT >> cell & 1) != 0)
+        {
+            kept[keptCount++] = cell;
+        }
+        else
+        {
+            others[otherCount++] = cell;
+        }
+    }
+    for (uint32_t i = 0; i < SINGLES; ++i)
+    {
+        uint32_t place = PlaceOf(i);
+        bool draws = i % 17 == 16 && i / 17 < keptCount;
+        const uint32_t read[5] = {6, draws ? 1 : 0, 0, (uint32_t)-2, draws ? kept[i / 17] : 0};
+        const uint32_t unread[5] = {6, 1, 0, (uint32_t)-2, others[i % otherCount]};
+        memcpy(records[place], read, sizeof(read));
+        memcpy(records[place + 1], unread, sizeof(unread));
+    }
+}
+
 // Many indirect draws of one pass, each with a base vertex and a first
 // instance of its own that its vertex stage reads, among draws of other
-// kinds: each finds its own numbers.
-static void CheckNumberedDraws(Scene* scene)
+// kinds, or so many single ones: each finds its own numbers.
+static void CheckNumberedDraws(Scene* scene, bool many)
 {
     mrhiDevice* device = scene->device;
     mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
@@ -4146,6 +4189,10 @@ static void CheckNumberedDraws(Scene* scene)
         {6, 1, 0, (uint32_t)-2, 8},  {6, 0, 0, (uint32_t)-2, 9},
         {6, 1, 0, (uint32_t)-2, 10}, {6, 0, 0, 0, 0},
         {6, 1, 0, (uint32_t)-2, 12}, {6, 1, 0, (uint32_t)-2, 15}};
+    static uint32_t singles[SINGLE_PLACES][5];
+    FillSingles(singles);
+    const void* records = many ? (const void*)singles : (const void*)kArguments;
+    size_t recordBytes = many ? sizeof(singles) : sizeof(kArguments);
     static const uint16_t kIndices[6] = {2, 3, 4, 4, 3, 5};
     uint32_t cells[CELLS];
     for (uint32_t i = 0; i < CELLS; ++i)
@@ -4162,7 +4209,7 @@ static void CheckNumberedDraws(Scene* scene)
         .colors = DeclaredCells(device, mrhi_formatRgba8Unorm),
         .blues = DeclaredCells(device, mrhi_formatR32Uint),
     };
-    mrhiResourceId arguments = Declared(device, sizeof(kArguments));
+    mrhiResourceId arguments = Declared(device, recordBytes);
     mrhiResourceId indices = Declared(device, sizeof(kIndices));
     const mrhiAccess uploads[6] = {Whole(culled.alive, mrhi_accessCopyDestination),
                                    Whole(culled.arguments, mrhi_accessCopyDestination),
@@ -4191,7 +4238,7 @@ static void CheckNumberedDraws(Scene* scene)
     CHECK(mrhiPass_Begin(device, write) == mrhi_success &&
               mrhiPass_WriteBuffer(device, write, culled.listed, 0, cells, sizeof(cells)) ==
                   mrhi_success &&
-              mrhiPass_WriteBuffer(device, write, arguments, 0, kArguments, sizeof(kArguments)) ==
+              mrhiPass_WriteBuffer(device, write, arguments, 0, records, recordBytes) ==
                   mrhi_success &&
               mrhiPass_WriteBuffer(device, write, indices, 0, kIndices, sizeof(kIndices)) ==
                   mrhi_success &&
@@ -4210,7 +4257,21 @@ static void CheckNumberedDraws(Scene* scene)
               mrhiPass_SetIndexBuffer(device, draw, indices, mrhi_indexUint16, 0,
                                       MRHI_WHOLE_SIZE) == mrhi_success,
           "a drawing pass begun");
-    RecordNumberedDraws(device, draw, pipelines[0], pipelines[1], arguments);
+    if (many)
+    {
+        bool drawn = true;
+        for (uint32_t i = 0; i < SINGLES; ++i)
+        {
+            drawn = drawn &&
+                    mrhiPass_DrawIndexedIndirect(device, draw, arguments,
+                                                 PlaceOf(i) * sizeof(singles[0])) == mrhi_success;
+        }
+        CHECK(drawn && mrhiPass_End(device, draw) == mrhi_success, "drawn");
+    }
+    else
+    {
+        RecordNumberedDraws(device, draw, pipelines[0], pipelines[1], arguments);
+    }
     CHECK(mrhiPass_Begin(device, read) == mrhi_success, "a reading pass");
     mrhiRequestId target = ReadTarget(scene, read);
     CHECK(mrhiPass_End(device, read) == mrhi_success, "read");
@@ -5107,7 +5168,8 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     {
         RUN("capabilities.indirect_first_instance", {
             CheckIndirectFirstInstance(&scene);
-            CheckNumberedDraws(&scene);
+            CheckNumberedDraws(&scene, false);
+            CheckNumberedDraws(&scene, true);
         });
     }
     else
