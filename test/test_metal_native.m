@@ -680,6 +680,122 @@ static void CheckSharedSurfaces(mrhiDevice* device)
 }
 #endif
 
+// The error a command buffer is made to have failed with.
+static NSError* s_error;
+
+static MTLCommandBufferStatus FailedStatus(id self, SEL command)
+{
+    (void)self;
+    (void)command;
+    return MTLCommandBufferStatusError;
+}
+
+static NSError* FailedError(id self, SEL command)
+{
+    (void)self;
+    (void)command;
+    return s_error;
+}
+
+// A device whose frame's command buffer seems to fail with an error: the
+// loss it reports has the reason, and the error's text for its message.
+static void CheckLoss(mrhiInstance* instance, mrhiAdapterId adapter, NSError* error,
+                      mrhiDeviceLossReason reason)
+{
+    mrhiDeviceDef deviceDef = mrhiDefaultDeviceDef();
+    deviceDef.adapter = adapter;
+    mrhiDevice* device = nullptr;
+    mrhiRequestId request = {0};
+    mrhiInstanceNotification opened;
+    void* native = nullptr;
+    void* queue = nullptr;
+    CHECK(mrhiCreateDevice(instance, &deviceDef, &device, &request) == mrhi_success &&
+              mrhiInstance_TakeNotification(instance, &opened) == mrhi_success &&
+              opened.outcome == mrhi_success &&
+              mrhiDevice_GetMetalDevice(device, &native, &queue) == mrhi_success,
+          "a device to lose");
+    if (queue == nullptr)
+    {
+        return;
+    }
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+    bufferDef.size = 16;
+    mrhiResourceId buffer = {0};
+    mrhiPassDef passDef = mrhiDefaultPassDef();
+    passDef.neverCull = true;
+    passDef.accessCount = 1;
+    mrhiPassId pass = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiDeclareBuffer(device, &bufferDef, &buffer) == mrhi_success,
+          "a frame");
+    const mrhiAccess access = {.resource = buffer, .kind = mrhi_accessCopyDestination};
+    passDef.accesses = &access;
+    CHECK(mrhiAddPass(device, &passDef, &pass) == mrhi_success &&
+              mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, pass) == mrhi_success &&
+              mrhiPass_ClearBuffer(device, pass, buffer, 0, MRHI_WHOLE_SIZE) == mrhi_success &&
+              mrhiPass_End(device, pass) == mrhi_success,
+          "its pass");
+    Class class_ = Nil;
+    @autoreleasepool
+    {
+        class_ = [[(id<MTLCommandQueue>)queue commandBuffer] class];
+    }
+    s_error = error;
+    Method status = class_getInstanceMethod(class_, @selector(status));
+    Method failure = class_getInstanceMethod(class_, @selector(error));
+    IMP statusWas = method_setImplementation(status, (IMP)FailedStatus);
+    IMP failureWas = method_setImplementation(failure, (IMP)FailedError);
+    mrhiDeviceNotification notice = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &request) == mrhi_success &&
+              mrhiDevice_WaitNotification(device, UINT64_C(5000000000)) == mrhi_success &&
+              mrhiDevice_TakeNotification(device, &notice) == mrhi_success &&
+              notice.kind == mrhi_deviceLostNotice,
+          "the loss told");
+    method_setImplementation(status, statusWas);
+    method_setImplementation(failure, failureWas);
+    mrhiDeviceLossReport report = {0};
+    const char* text = error.localizedDescription.UTF8String;
+    CHECK(mrhiDevice_GetLossReport(device, &report) == mrhi_success && report.reason == reason,
+          "its reason");
+    CHECK(report.messageLength == strlen(text) &&
+              memcmp(report.message, text, report.messageLength) == 0,
+          "its message");
+    mrhiDestroyDevice(device);
+}
+
+static void CheckLosses(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    static const struct
+    {
+        NSInteger code;
+        mrhiDeviceLossReason reason;
+    } kErrors[] = {
+        {MTLCommandBufferErrorTimeout, mrhi_lossHung},
+        {MTLCommandBufferErrorAccessRevoked, mrhi_lossHung},
+        {MTLCommandBufferErrorInternal, mrhi_lossDriverFault},
+        {MTLCommandBufferErrorPageFault, mrhi_lossUnknown},
+    };
+    @autoreleasepool
+    {
+        for (size_t i = 0; i < sizeof(kErrors) / sizeof(kErrors[0]); ++i)
+        {
+            CheckLoss(instance, adapter,
+                      [NSError errorWithDomain:MTLCommandBufferErrorDomain
+                                          code:kErrors[i].code
+                                      userInfo:@{NSLocalizedDescriptionKey : @"made to fail"}],
+                      kErrors[i].reason);
+        }
+        // Another domain's code that is the timeout's number.
+        CheckLoss(instance, adapter,
+                  [NSError errorWithDomain:NSCocoaErrorDomain
+                                      code:MTLCommandBufferErrorTimeout
+                                  userInfo:nil],
+                  mrhi_lossUnknown);
+    }
+}
+
 static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiDeviceDef deviceDef = mrhiDefaultDeviceDef();
@@ -834,6 +950,7 @@ int main(void)
     {
         CheckDevice(instance, adapter);
         CheckRetirees(instance, adapter);
+        CheckLosses(instance, adapter);
     }
     else
     {

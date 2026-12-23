@@ -428,13 +428,36 @@ mrhiResult mrhiMetalSubmitFrame(mrhiMetalFrames* frames, const mrhiDriverFrame* 
     return mrhi_success;
 }
 
-// Keeps the failed command buffer's error as the loss's message.
+// The reason a command buffer's error gives. Metal takes a device away from
+// a program after too many timeouts of its own. A device removed, which only
+// a Mac without Apple silicon can tell, reads as unknown.
+static mrhiDeviceLossReason ReasonOf(const NSError* error)
+{
+    if (error == nil || ![error.domain isEqualToString:MTLCommandBufferErrorDomain])
+    {
+        return mrhi_lossUnknown;
+    }
+    switch (error.code)
+    {
+    case MTLCommandBufferErrorTimeout:
+    case MTLCommandBufferErrorAccessRevoked:
+        return mrhi_lossHung;
+    case MTLCommandBufferErrorInternal:
+        return mrhi_lossDriverFault;
+    default:
+        return mrhi_lossUnknown;
+    }
+}
+
+// Keeps the failed command buffer's error as the loss's reason and message.
 static void Lose(mrhiMetalFrames* frames, const mrhiMetalSlot* slot, uint32_t failed)
 {
     frames->lost = true;
     @autoreleasepool
     {
-        const char* text = slot->commits.buffers[failed].error.localizedDescription.UTF8String;
+        const NSError* error = slot->commits.buffers[failed].error;
+        frames->reason = ReasonOf(error);
+        const char* text = error.localizedDescription.UTF8String;
         size_t length = text != nullptr ? strlen(text) : 0;
         length = length < MRHI_LOSS_MESSAGE_BYTES ? length : MRHI_LOSS_MESSAGE_BYTES;
         while (length > 0 && length < strlen(text) && ((unsigned char)text[length] & 0xC0) == 0x80)

@@ -370,12 +370,12 @@ static void DestroyPipeline(void* self, uint64_t handle)
     Retire(device, handle, KIND_PIPELINE);
 }
 
-// Metal says only that a command buffer failed, with its error.
+// What the failed command buffer's error says.
 static void LossReport(void* self, mrhiDeviceLossReport* reportOut)
 {
     const MetalDevice* device = self;
     *reportOut = (mrhiDeviceLossReport){
-        .reason = mrhi_lossUnknown,
+        .reason = device->frames.reason,
         .messageLength = device->frames.messageLength,
     };
     memcpy(reportOut->message, device->frames.message, device->frames.messageLength);
