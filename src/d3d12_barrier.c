@@ -79,6 +79,13 @@ void mrhiD3d12FlushBarriers(mrhiD3d12Recorder* recorder)
                                                   recorder->barriers);
         recorder->barrierCount = 0;
     }
+    for (uint32_t i = 0; i < recorder->discardCount; ++i)
+    {
+        mrhiD3d12Object* object = recorder->discards[i];
+        ID3D12GraphicsCommandList_DiscardResource(recorder->list, object->resource, nullptr);
+        object->discarding = false;
+    }
+    recorder->discardCount = 0;
 }
 
 static void Queue(mrhiD3d12Recorder* recorder, const D3D12_RESOURCE_BARRIER* barrier)
@@ -116,7 +123,8 @@ static void QueueAliasing(mrhiD3d12Recorder* recorder, ID3D12Resource* resource)
 }
 
 // Discards a placed target whole, in the target state its kind takes,
-// which its undefined parts then start from.
+// which its undefined parts then start from. The discard follows the
+// barriers queued so far, so that a pass's targets are moved in one call.
 static void Discard(mrhiD3d12Recorder* recorder, mrhiD3d12Object* object)
 {
     bool depth = mrhiFormatHasDepth(object->texture->format);
@@ -124,8 +132,12 @@ static void Discard(mrhiD3d12Recorder* recorder, mrhiD3d12Object* object)
         depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;
     mrhiD3d12Transition(recorder, object->resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
                         object->initial, target);
-    mrhiD3d12FlushBarriers(recorder);
-    ID3D12GraphicsCommandList_DiscardResource(recorder->list, object->resource, nullptr);
+    if (recorder->discardCount == MRHI_D3D12_DISCARDS)
+    {
+        mrhiD3d12FlushBarriers(recorder);
+    }
+    recorder->discards[recorder->discardCount++] = object;
+    object->discarding = true;
     object->initial = target;
     object->discard = false;
 }
@@ -195,6 +207,11 @@ static void TextureBarrier(mrhiD3d12Recorder* recorder, mrhiD3d12Object* object,
     D3D12_RESOURCE_STATES before =
         undefined ? object->initial : mrhiD3d12TextureState(barrier->before);
     D3D12_RESOURCE_STATES after = mrhiD3d12TextureState(barrier->after);
+    // A discard finds the whole target in its target state.
+    if (object->discarding && before != after)
+    {
+        mrhiD3d12FlushBarriers(recorder);
+    }
     // A shared texture is one subresource, whose state is tracked.
     if ((def->usage & mrhi_textureShared) != 0)
     {
@@ -249,7 +266,7 @@ MRHI_NODISCARD static bool SamePass(mrhiPassId a, mrhiPassId b)
     return a.index1 == b.index1 && a.generation == b.generation;
 }
 
-void mrhiD3d12RecordBarriers(mrhiD3d12Recorder* recorder, mrhiPassId pass)
+void mrhiD3d12QueuePlanned(mrhiD3d12Recorder* recorder, mrhiPassId pass)
 {
     const mrhiDriverFrame* frame = recorder->frame;
     while (recorder->barrierAt < frame->barrierCount &&
@@ -288,7 +305,6 @@ void mrhiD3d12RecordBarriers(mrhiD3d12Recorder* recorder, mrhiPassId pass)
                                 object->shared, D3D12_RESOURCE_STATE_COMMON);
         }
     }
-    mrhiD3d12FlushBarriers(recorder);
 }
 
 D3D12_RESOURCE_STATES mrhiD3d12BufferState(mrhiResourceState state)
