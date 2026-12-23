@@ -244,8 +244,22 @@ static mrhiInstance* Create(const mrhiChain* driver)
     return mrhiCreateInstance(&def, &instance) == mrhi_success ? instance : nullptr;
 }
 
+// Whether an adapter's name, which no NUL ends, holds a text.
+static bool NameHolds(const mrhiAdapterInfo* info, const char* text)
+{
+    size_t length = strlen(text);
+    for (size_t at = 0; at + length <= info->nameLength; ++at)
+    {
+        if (memcmp(info->name + at, text, length) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Whether the suite runs on an adapter: on every one, or with
-// MAUL_RHI_ADAPTER set on those whose name holds it, so that a run can
+// MAUL_RHI_ADAPTER set on the one whose name holds it, so that a run can
 // leave a card alone. The test driver's always run.
 static bool IsChosen(mrhiInstance* instance, mrhiAdapterId adapter)
 {
@@ -253,7 +267,14 @@ static bool IsChosen(mrhiInstance* instance, mrhiAdapterId adapter)
     mrhiAdapterInfo info;
     CHECK(mrhiAdapter_GetInfo(instance, adapter, &info) == mrhi_success, "its info");
     return asked == nullptr || asked[0] == '\0' || info.driver == mrhi_driverTest ||
-           strstr(info.name, asked) != nullptr;
+           NameHolds(&info, asked);
+}
+
+static void PrintName(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    mrhiAdapterInfo info;
+    CHECK(mrhiAdapter_GetInfo(instance, adapter, &info) == mrhi_success, "its name");
+    printf("adapter: %.*s\n", (int)info.nameLength, info.name);
 }
 
 // Searches for adapters, software ones included, and lists those the
@@ -6299,9 +6320,7 @@ static size_t CheckDriver(mrhiInstance* instance, mrhiDriverKind driver)
     {
         if (s_runs)
         {
-            mrhiAdapterInfo info;
-            CHECK(mrhiAdapter_GetInfo(instance, ids[i], &info) == mrhi_success, "its name");
-            printf("on %s\n", info.name);
+            PrintName(instance, ids[i]);
         }
         RUN("api.adapters", CheckInfo(instance, ids[i], driver));
         RUN("capabilities.limits", CheckLimits(instance, ids[i]));
@@ -7416,16 +7435,37 @@ static void CheckSurfaces(mrhiInstance* instance)
 mrhiResult mrhiConformanceDriver(mrhiExternalDriverDef* driverOut);
 #endif
 
+// Whether MAUL_RHI_ADAPTER, if set, names one adapter of the driver's: a
+// text that several hold would let a run reach a card it was to leave
+// alone, so their names are printed and none is used.
+static bool IsOneChosen(mrhiInstance* instance)
+{
+    if (!IsSet("MAUL_RHI_ADAPTER"))
+    {
+        return true;
+    }
+    mrhiAdapterId ids[16];
+    size_t count = Search(instance, ids, 16);
+    CHECK(count > 0, "an adapter MAUL_RHI_ADAPTER names");
+    CHECK(count <= 1, "one adapter MAUL_RHI_ADAPTER names, not several");
+    for (size_t i = 0; count > 1 && i < count; ++i)
+    {
+        PrintName(instance, ids[i]);
+    }
+    return count == 1;
+}
+
 static void TestNativeDriver(void)
 {
 #ifdef MRHI_TEST_EXTERNAL
     // An outside driver that finds no API to run on is skipped, unless
-    // MAUL_RHI_REQUIRE_EXTERNAL is set and not empty.
+    // MAUL_RHI_REQUIRE_EXTERNAL or MAUL_RHI_ADAPTER is set and not empty.
     mrhiExternalDriverDef external;
     mrhiResult made = mrhiConformanceDriver(&external);
     if (made != mrhi_success)
     {
-        CHECK(made == mrhi_errorUnsupported && !IsSet("MAUL_RHI_REQUIRE_EXTERNAL"),
+        CHECK(made == mrhi_errorUnsupported && !IsSet("MAUL_RHI_REQUIRE_EXTERNAL") &&
+                  !IsSet("MAUL_RHI_ADAPTER"),
               "the outside driver");
         printf("skip: the outside driver has no adapter here\n");
         return;
@@ -7437,6 +7477,11 @@ static void TestNativeDriver(void)
     CHECK(instance != nullptr, "an instance");
     if (instance == nullptr)
     {
+        return;
+    }
+    if (!IsOneChosen(instance))
+    {
+        mrhiDestroyInstance(instance);
         return;
     }
     // The outside driver the suite is linked with, or else the build's
@@ -7460,8 +7505,7 @@ static void TestNativeDriver(void)
 #endif
     if (count == 0)
     {
-        CHECK((required == nullptr || required[0] == '\0') && !IsSet("MAUL_RHI_ADAPTER"),
-              "a native adapter where required");
+        CHECK(required == nullptr || required[0] == '\0', "a native adapter where required");
         printf("skip: no native adapter on this host\n");
     }
     else
