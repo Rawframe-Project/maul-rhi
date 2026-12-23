@@ -125,6 +125,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/readback.c
     src/submit.c
     src/draw.c
+    src/overlap.c
     src/encoder.c
     src/frame.c
     src/format_caps.c
@@ -418,6 +419,7 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(encoder WHITEBOX)
         maul_add_test(binding WHITEBOX)
         maul_add_test(draw WHITEBOX)
+        maul_add_test(overlap WHITEBOX)
         maul_add_test(cts WHITEBOX)
         maul_add_test(copy WHITEBOX)
         maul_add_test(upload WHITEBOX)

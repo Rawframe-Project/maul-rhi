@@ -20,7 +20,7 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 25
+#define MRHI_SPI_VERSION 26
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
 // SPI digest: 84be045349cff460690f84cf443b70499eff17470b09c99ee410d9c6192c2d16

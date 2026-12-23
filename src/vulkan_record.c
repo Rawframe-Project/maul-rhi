@@ -428,13 +428,13 @@ static void CopyTextures(const mrhiVulkanRecording* recording, const mrhiCommand
                                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 }
 
-// Orders a pass's dispatch after the one before it, as WebGPU's each
-// dispatch is a usage scope of its own: a memory dependency from the
-// compute shader's writes to its reads and writes, since Vulkan lets
-// dispatches of one command buffer overlap.
-static void OrderDispatch(mrhiVulkanRecording* recording)
+// Orders a pass's dispatch after those before it, unless the core found
+// that it may overlap them: a memory dependency from the compute shader's
+// writes to its reads and writes, since Vulkan lets dispatches of one
+// command buffer overlap.
+static void OrderDispatch(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
-    if (recording->dispatched)
+    if (recording->dispatched && command->d == 0)
     {
         const VkMemoryBarrier2 barrier = {
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
@@ -566,7 +566,7 @@ static void Draw(mrhiVulkanRecording* recording, const mrhiCommand* command)
                               (int32_t)(uint32_t)(command->c >> 32), (uint32_t)command->d);
         break;
     case mrhiCommandDispatch:
-        OrderDispatch(recording);
+        OrderDispatch(recording, command);
         api->vkCmdDispatch(commands, command->a, (uint32_t)command->b, (uint32_t)command->c);
         break;
     case mrhiCommandDrawIndirect:
@@ -583,7 +583,7 @@ static void Draw(mrhiVulkanRecording* recording, const mrhiCommand* command)
         break;
     default:
         MRHI_ASSERT(command->type == mrhiCommandDispatchIndirect);
-        OrderDispatch(recording);
+        OrderDispatch(recording, command);
         // Its counts as the guard left them before the pass.
         api->vkCmdDispatchIndirect(commands, recording->slot->guards,
                                    mrhiVulkanTakeGuarded(recording));

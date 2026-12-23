@@ -30,6 +30,16 @@ Every command is checked as WebGPU checks it, so that a frame that records on an
 
 An empty copy, write or read records nothing: WebGPU allows them, while Vulkan refuses a zero-size copy. A read is still answered, with no bytes.
 
+## Which dispatches may overlap
+
+Each dispatch of a pass is a usage scope of its own, as in WebGPU: one sees all that those before it wrote. A GPU that finishes each before it starts the next loses much time where they have nothing to do with one another, so the core tells the driver which need not wait (`src/overlap.c`). A dispatch's record says 0 when it waits for all before it in its pass, as the first does, or 1 when it may overlap those since the last that said 0, its group.
+
+- **The rule.** A dispatch waits when its tables bind a part of a resource that one of its group may write, or may write a part that one of its group binds. Buffers are compared by the ranges bound, and a texture counts whole. Indirect arguments never make one wait, since no pass writes a buffer it reads arguments from.
+- **In doubt it waits.** A shader that uses storage through a heap waits, and so does the dispatch after it, since nobody knows what it reached. So does one whose comparison would go through more than 512 records of its group.
+- **The cost.** Each resource a pass declares has the span of bytes its group reads and the one it writes, so most dispatches are compared with these alone. Only a buffer's part that meets a span is compared with the tables the group set, one by one, as the span may cover bytes between two ranges that nobody binds.
+
+A driver may take every dispatch for one that waits. The programs say nothing and see only the time: `test/test_overlap.c` holds the rule, and the conformance case `hazards.dispatches` holds a driver to it with dispatches that each read what the last one wrote.
+
 ## Uploads and readbacks
 
 - **Uploads** (`mrhiPass_WriteBuffer`, `mrhiPass_WriteTexture`) copy the program's bytes at the call into the frame's staging region, the device's `frameUploadBytes` for each frame in flight, and record a copy from it. Every upload starts at a 512-byte boundary and a texture's rows at a 256-byte pitch, the strictest of the four APIs, so no driver repacks. Each running frame keeps its own region, chosen free when the frame begins, whatever order frames finish in. A full staging marks the pass as a full arena does.

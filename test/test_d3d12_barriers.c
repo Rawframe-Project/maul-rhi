@@ -14,7 +14,7 @@
 // again from the common state. Each frame's words are read back. A pass of
 // indirect draws that read the vertex's number has no barrier, copy or
 // dispatch between two draws, seen through the lists' other methods, and
-// one of indirect dispatches has the one barrier that orders them. All
+// neither has one of indirect dispatches that share nothing written. All
 // under the debug layer, whose errors fail the suite. Skipped where there
 // is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
 
@@ -451,17 +451,17 @@ static void ClearCounts(void)
     s_between = 0;
 }
 
-// Two passes of indirect dispatches: each waits for the one before it by
-// one call, and the driver's own work comes before the first.
+// Two passes of indirect dispatches that each write a range of their own:
+// none waits for another, and the driver's own work comes before the first.
 static void CheckDispatches(mrhiDevice* device)
 {
     s_perPass = RUN_DISPATCHES;
     CheckGuardedRun(device, ClearCounts);
     CHECK(s_draws == RUN_PASSES * RUN_DISPATCHES, "every dispatch recorded");
-    if (s_between != RUN_PASSES * (RUN_DISPATCHES - 1))
+    if (s_between != 0)
     {
         printf("%u barriers, copies and dispatches between dispatches\n", s_between);
-        CHECK(false, "one barrier between two dispatches");
+        CHECK(false, "nothing between two dispatches");
     }
 }
 

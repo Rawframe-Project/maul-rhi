@@ -76,6 +76,7 @@ typedef struct Seen
 typedef void (*EventFn)(id, SEL, id<MTLEvent>, uint64_t);
 typedef void (*CommitFn)(id, SEL);
 typedef id (*EncoderFn)(id, SEL);
+typedef id (*ComputeFn)(id, SEL, MTLDispatchType);
 typedef id (*RenderFn)(id, SEL, MTLRenderPassDescriptor*);
 
 // The methods swapped and their implementations as they were, and the
@@ -89,7 +90,7 @@ static Method s_renderMethod;
 static EventFn s_wait;
 static EventFn s_signal;
 static CommitFn s_commit;
-static EncoderFn s_compute;
+static ComputeFn s_compute;
 static EncoderFn s_blit;
 static RenderFn s_render;
 static Seen s_seen[BUFFERS];
@@ -181,14 +182,14 @@ static void CommitHook(id self, SEL command)
     s_commit(self, command);
 }
 
-static id ComputeHook(id self, SEL command)
+static id ComputeHook(id self, SEL command, MTLDispatchType type)
 {
     Seen* seen = See(self);
     if (seen != nullptr)
     {
         ++seen->compute;
     }
-    return s_compute(self, command);
+    return s_compute(self, command, type);
 }
 
 static id BlitHook(id self, SEL command)
@@ -244,8 +245,8 @@ static void Hook(mrhiDevice* device)
     s_signalMethod =
         Swap(class_, @selector(encodeSignalEvent:value:), (IMP)SignalHook, (IMP*)&s_signal);
     s_commitMethod = Swap(class_, @selector(commit), (IMP)CommitHook, (IMP*)&s_commit);
-    s_computeMethod =
-        Swap(class_, @selector(computeCommandEncoder), (IMP)ComputeHook, (IMP*)&s_compute);
+    s_computeMethod = Swap(class_, @selector(computeCommandEncoderWithDispatchType:),
+                           (IMP)ComputeHook, (IMP*)&s_compute);
     s_blitMethod = Swap(class_, @selector(blitCommandEncoder), (IMP)BlitHook, (IMP*)&s_blit);
     s_renderMethod = Swap(class_, @selector(renderCommandEncoderWithDescriptor:), (IMP)RenderHook,
                           (IMP*)&s_render);

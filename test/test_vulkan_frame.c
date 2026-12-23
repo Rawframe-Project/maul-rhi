@@ -15,7 +15,7 @@
 // queue; passes that follow what their queue has waited for already share
 // its batch; and a submission refused after others were taken refuses the
 // frame, and the next one runs. Between two indirect dispatches of a pass
-// lies the one barrier that orders them. Skipped where there is no Vulkan 1.3
+// that share nothing written lies nothing. Skipped where there is no Vulkan 1.3
 // adapter, unless MAUL_RHI_REQUIRE_VULKAN is set.
 
 #ifdef _WIN32
@@ -697,16 +697,16 @@ static void ClearCounts(void)
     s_between = 0;
 }
 
-// Two passes of indirect dispatches: each waits for the one before it by
-// one call, and the driver's own work comes before the first.
+// Two passes of indirect dispatches that each write a range of their own:
+// none waits for another, and the driver's own work comes before the first.
 static void CheckDispatches(mrhiDevice* device)
 {
     CheckGuardedRun(device, ClearCounts);
     CHECK(s_dispatches == RUN_PASSES * RUN_DISPATCHES, "every dispatch recorded");
-    if (s_between != RUN_PASSES * (RUN_DISPATCHES - 1))
+    if (s_between != 0)
     {
         printf("%u barriers, copies and dispatches between dispatches\n", s_between);
-        CHECK(false, "one barrier between two dispatches");
+        CHECK(false, "nothing between two dispatches");
     }
 }
 

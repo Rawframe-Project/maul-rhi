@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sirac Ozmen
+//
+// The relay container's compute entry "in_place": adds one to each word it writes,
+// after work as relay.comp's.
+
+#version 450
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 1) buffer Outputs
+{
+    uint values[];
+} outputs;
+
+layout(set = 0, binding = 2) readonly buffer Steps
+{
+    uint most;
+} steps;
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    uint value = outputs.values[i];
+    uint work = value + 1u;
+    for (uint n = 0u; n < steps.most * (gl_WorkGroupID.x % 4u + 1u); ++n)
+    {
+        work = work * 1664525u + 1013904223u;
+    }
+    // Never so, which no compiler can know.
+    outputs.values[i] = work == 0u && value > 1000u ? 0u : value + 1u;
+}
