@@ -10,6 +10,7 @@
 #define MAUL_RHI_SRC_VULKAN_TRANSIENT_H
 
 #include "driver.h"
+#include "transient_shape.h"
 #include "vulkan_resource.h"
 #include "vulkan_view.h"
 
@@ -17,23 +18,13 @@
 // it is destroyed.
 #define MRHI_VULKAN_IDLE_FRAMES 8
 
-// What a transient was made from, by which a later frame knows it: a
-// buffer's size, 0 for a texture, a texture's def without its label, and
-// the place in the block, or none for a target a tile GPU keeps on chip.
+// What a transient was made from, by which a later frame knows it, and
+// its place in the block, or none for a target a tile GPU keeps on chip.
 typedef struct mrhiVulkanShape
 {
-    uint64_t size;
+    mrhiTransientShape made;
     uint64_t offset;
     bool placed;
-    uint32_t usage;
-    mrhiTextureKind kind;
-    mrhiFormat format;
-    uint32_t width;
-    uint32_t height;
-    uint32_t depthOrLayers;
-    uint32_t mipLevels;
-    uint32_t sampleCount;
-    mrhiFormat viewFormats[MRHI_VIEW_FORMATS];
 } mrhiVulkanShape;
 
 // A transient: its image with its number (vulkan_view.h) or its buffer, the memory of its own a

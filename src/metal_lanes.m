@@ -93,6 +93,7 @@ void mrhiMetalCompleted(mrhiMetalCommits* commits)
         (void)atomic_compare_exchange_strong_explicit(value, &from, handOver->from + 1,
                                                       memory_order_release, memory_order_relaxed);
     }
+    mrhiMetalRestSet(commits->transients);
     // Settled last: the frame's slot may be reused once it is.
     dispatch_semaphore_signal(commits->done);
     atomic_store_explicit(&commits->settled, true, memory_order_release);

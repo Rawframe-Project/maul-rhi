@@ -35,6 +35,7 @@
 #define MAUL_RHI_SRC_METAL_LANES_H
 
 #include "driver.h"
+#include "metal_transient.h"
 
 #include <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
@@ -65,15 +66,16 @@ typedef struct mrhiMetalHandOver
 // The command buffers a frame committed, retained, in the order they
 // were committed, the native passes' among them, and the shared textures
 // it hands over. The frame is done when all have completed; the last
-// completion handler to run settles it: it hands the textures over,
-// signals done, and marks the frame settled last, after which it touches
-// nothing of the frame's.
+// completion handler to run settles it: it hands the textures over, puts
+// the frame's transients to rest, signals done, and marks the frame settled last, after which it
+// touches nothing of the frame's.
 typedef struct mrhiMetalCommits
 {
     id<MTLCommandBuffer>* buffers;
     uint32_t count;
     mrhiMetalHandOver* handOvers;
     uint32_t handOverCount;
+    mrhiMetalTransients* transients;
     _Atomic uint32_t running;
     _Atomic bool settled;
     dispatch_semaphore_t done;

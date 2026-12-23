@@ -197,13 +197,18 @@ if(MAUL_RHI_VULKAN_DRIVER)
                                                                    _POSIX_C_SOURCE=200809L)
     endif()
 endif()
+# What the drivers that keep a frame's transients find them by.
+if(MAUL_RHI_VULKAN_DRIVER OR MAUL_RHI_METAL_DRIVER)
+    target_sources(maul-rhi PRIVATE src/transient_shape.c)
+endif()
 if(MAUL_RHI_METAL_DRIVER)
     enable_language(OBJC)
     target_sources(maul-rhi PRIVATE src/driver_metal.m src/metal_device.m src/metal_names.m
                                    src/metal_bind.m src/metal_copy.m src/metal_encode.m
                                    src/metal_frame.m src/metal_guard.m
                                    src/metal_graphics.m src/metal_lanes.m src/metal_pipeline.m
-                                   src/metal_resource.m src/metal_shared.m src/metal_surface.m)
+                                   src/metal_resource.m src/metal_shared.m src/metal_surface.m
+                                   src/metal_transient.m)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_METAL_DRIVER)
     # The family's C23 for Objective-C, with manual retain and release so
     # that Metal objects sit in plain C structs.
@@ -277,7 +282,7 @@ if(MAUL_RHI_BUILD_TESTS)
         # A native pass on Metal, and the queues a frame's passes run on,
         # seen through the command buffers' methods the suite swaps; in
         # Objective-C as the driver is, without ARC.
-        foreach(test metal_native metal_queues)
+        foreach(test metal_native metal_queues metal_transients)
             add_executable(test_${test} test/test_${test}.m)
             target_link_libraries(test_${test} PRIVATE maul-rhi "-framework Metal"
                                   "-framework Foundation")
@@ -586,7 +591,7 @@ if(MAUL_RHI_BUILD_TESTS)
     # check leaves them out, every other check runs them.
     foreach(test conformance conformance_worker conformance_external conformance_app
                  vulkan_external vulkan_frame vulkan_zero vulkan_cache vulkan_dispatch
-                 metal_native metal_queues d3d12_native d3d12_queues d3d12_queues_held
+                 metal_native metal_queues metal_transients d3d12_native d3d12_queues d3d12_queues_held
                  external_build)
         if(TEST ${test})
             set_property(TEST ${test} APPEND PROPERTY LABELS integration)
