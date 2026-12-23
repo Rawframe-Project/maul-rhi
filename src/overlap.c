@@ -199,7 +199,8 @@ bool mrhiMayOverlap(const mrhiDevice* device, mrhiFramePass* pass, const mrhiPip
     bool first = pass->group == 0;
     if (first)
     {
-        // The spans of an earlier frame, whose groups had the same numbers.
+        // The spans of an earlier frame, whose groups had the same numbers,
+        // or the barriers this one's compile sorted.
         for (uint32_t i = 0; i < pass->useCount; ++i)
         {
             device->frameUseSpans[pass->firstUse + i].group = 0;
@@ -227,7 +228,10 @@ bool mrhiMayOverlap(const mrhiDevice* device, mrhiFramePass* pass, const mrhiPip
         ++pass->group;
         pass->groupChunk = pass->dispatchChunk;
         pass->groupAt = pass->dispatchAt;
-        memcpy(pass->groupTables, pass->tables, sizeof(pass->groupTables));
+        for (uint32_t table = 0; table < MRHI_TABLES; ++table)
+        {
+            pass->groupTables[table] = pass->tables[table];
+        }
     }
     for (uint32_t i = 0; i < count; ++i)
     {

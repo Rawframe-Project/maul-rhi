@@ -647,6 +647,9 @@ struct mrhiDevice
     // Each pass's uses again, in its own range, ordered by resource by the
     // compile, for what recording looks up.
     mrhiUsePlace* frameUsePlaces;
+    // What each pass's dispatches do to those (overlap.c), from the pass's
+    // first dispatch on, in the bytes of frameBarrierScratch, which only the
+    // compile uses.
     mrhiUseSpan* frameUseSpans;
     // The compile's plan: the barriers in the order they run, and room to
     // sort them and to map one resource's states.
