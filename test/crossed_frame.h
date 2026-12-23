@@ -21,8 +21,11 @@
 #define CROSSED_BUFFERS 4
 #define CROSSED_PASSES  48
 
-// A pass that writes a buffer or reads up to two, by their number plus
-// one, 0 for none.
+// What a pass that writes every buffer writes.
+#define CROSSED_ALL 255
+
+// A pass that writes a buffer, or all of them, or reads up to two, by their
+// number plus one, 0 for none.
 typedef struct CrossedPass
 {
     mrhiPassClass passClass;
@@ -74,6 +77,13 @@ static const CrossedPass kThreeQueues[] = {
     CROSSED_DRAW(3, 0), CROSSED_DRAW(2, 0), CROSSED_DRAW(1, 2),
 };
 
+// One upload of all that the frame reads, as at a game's start: each pass
+// is the first to read one of the buffers, so each names the upload's pass.
+static const CrossedPass kOneUpload[] = {
+    CROSSED_UP(CROSSED_ALL), CROSSED_DRAW(1, 0), CROSSED_DRAW(2, 0),
+    CROSSED_DRAW(3, 0),      CROSSED_DRAW(4, 0),
+};
+
 static void MakeCrossed(mrhiDevice* device, CrossedFrame* crossed)
 {
     *crossed = (CrossedFrame){0};
@@ -96,16 +106,16 @@ static void MakeCrossed(mrhiDevice* device, CrossedFrame* crossed)
 static mrhiPassId AddCrossed(mrhiDevice* device, const CrossedPass* pass,
                              const mrhiResourceId* resources)
 {
-    mrhiAccess accesses[2];
+    mrhiAccess accesses[CROSSED_BUFFERS];
     uint32_t count = 0;
-    const uint8_t uses[3] = {pass->writes, pass->reads[0], pass->reads[1]};
-    for (uint32_t i = 0; i < 3; ++i)
+    for (uint32_t b = 0; b < CROSSED_BUFFERS; ++b)
     {
-        if (uses[i] != 0)
+        bool writes = pass->writes == b + 1 || pass->writes == CROSSED_ALL;
+        if (writes || pass->reads[0] == b + 1 || pass->reads[1] == b + 1)
         {
             accesses[count++] = (mrhiAccess){
-                .resource = resources[uses[i] - 1],
-                .kind = i == 0 ? mrhi_accessCopyDestination : mrhi_accessCopySource,
+                .resource = resources[b],
+                .kind = writes ? mrhi_accessCopyDestination : mrhi_accessCopySource,
                 .range = {.mipCount = MRHI_REMAINING, .layerCount = MRHI_REMAINING},
             };
         }
@@ -144,12 +154,16 @@ static void RecordCrossed(mrhiDevice* device, CrossedFrame* crossed, const Cross
     {
         const CrossedPass* pass = &passes[p];
         bool recorded = mrhiPass_Begin(device, ids[p]) == mrhi_success;
-        if (pass->writes != 0)
+        for (uint32_t b = 0; b < CROSSED_BUFFERS; ++b)
         {
+            if (pass->writes != b + 1 && pass->writes != CROSSED_ALL)
+            {
+                continue;
+            }
             const uint32_t word = ++crossed->written;
-            crossed->words[pass->writes - 1] = word;
-            recorded = recorded && mrhiPass_WriteBuffer(device, ids[p], resources[pass->writes - 1],
-                                                        0, &word, 4) == mrhi_success;
+            crossed->words[b] = word;
+            recorded = recorded && mrhiPass_WriteBuffer(device, ids[p], resources[b], 0, &word,
+                                                        4) == mrhi_success;
         }
         for (uint32_t i = 0; i < 2 && pass->reads[i] != 0; ++i)
         {

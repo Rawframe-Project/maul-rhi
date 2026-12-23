@@ -634,6 +634,14 @@ static void CheckMetWaits(mrhiDevice* device)
               "the copy queue waited for once and the compute queue twice");
         Unhook();
         CHECK(CrossedRead(device, &crossed), "each pass read the last word written");
+        RecordCrossed(device, &crossed, kOneUpload, sizeof(kOneUpload) / sizeof(kOneUpload[0]));
+        Hook(device);
+        Finish(device);
+        CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 1 && Runs(D3D12_COMMAND_LIST_TYPE_DIRECT) == 1,
+              "one list for the four passes that name the upload");
+        CHECK(WaitCount(D3D12_COMMAND_LIST_TYPE_DIRECT) == 1, "which wait for it once");
+        Unhook();
+        CHECK(CrossedRead(device, &crossed), "each pass read the last word written");
     }
     EndCrossed(device, &crossed);
 }
