@@ -7,15 +7,49 @@ may change the API, the ABI and every data format.
 
 ## [0.41.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.41.0...v0.41.1) (2026-12-23)
 
+This release mends the shader tools, which could cook a shader that gives
+wrong results, and makes Direct3D 12's indirect draws faster.
+
+**Cook your shaders again** if you cook for Metal, or for Direct3D 12 with a
+storage texture that a function reads. Nothing marks a wrong container from
+outside; one whose bytes stay the same but for its header's stamp was right.
+Programs have to be compiled again, as for every release before 1.0, and need
+no other change. Drivers built outside the tree need none: the driver
+interface stays at version 25.
 
 ### Fixed
 
-* **tools:** copy the loads SPIRV-Cross keeps past a barrier or a call ([#733](https://github.com/Rawframe-Project/maul-rhi/issues/733)) ([abb6388](https://github.com/Rawframe-Project/maul-rhi/commit/abb63888c83dd3470446df5fb687a4c666cfeb97))
-
+- A shader cooked for Metal could use a private or workgroup variable's
+  changed value where it had read the one before.
+  `let v = own; change(); return v;` always did when `change` stores `own`,
+  and so did a value read by a function, as in `let v = readOwn();`. In any
+  function but the entry point a workgroup variable was also read behind a
+  barrier that follows the read, and WGSL's `workgroupUniformLoad` behind
+  both of its own, so it could give what another invocation stored later.
+  The same held in both languages for storage buffers decorated `Restrict`,
+  and for a storage texture that a function reads and the shader then
+  writes. The shader and its SPIR-V were right, so Vulkan and WebGPU were
+  too: SPIRV-Cross writes such a read where its value is used.
+  `tools/spirv_loads.py` now copies the value first; its `copy_loop_loads` is
+  `copy_late_loads` and takes the language. None of the library's own
+  containers had the fault.
+  For drivers built outside the tree: `conformance/mustpass/spi-25.txt` has
+  the new case `binding.late_loads`.
+  ([#733](https://github.com/Rawframe-Project/maul-rhi/pull/733),
+  closes [#732](https://github.com/Rawframe-Project/maul-rhi/issues/732))
 
 ### Changed
 
-* **d3d12:** write a pass's indirect arguments before its first draw ([#730](https://github.com/Rawframe-Project/maul-rhi/issues/730)) ([01e0399](https://github.com/Rawframe-Project/maul-rhi/commit/01e039949a692f0efef7faf8d2feb38c12bfb366))
+- On Direct3D 12 the indirect draws of a pass no longer wait for one another
+  when their vertex entry reads the vertex's or instance's number. The driver
+  wrote each draw's arguments between the draws; it now writes all of the
+  pass's before the first, with a small compute kernel. A frame of the
+  Rawframe Engine went from 3.1 to 2.1 ms on an RTX 5080, against 2.0 with
+  the numbers left out. On an integrated AMD card, 1,000 such draws took 0.6
+  in place of 1.5 ms, and still take 0.2 when the vertex entry reads neither
+  number, so it is worth leaving them out there.
+  ([#730](https://github.com/Rawframe-Project/maul-rhi/pull/730),
+  closes [#729](https://github.com/Rawframe-Project/maul-rhi/issues/729))
 
 ## [0.41.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.40.1...v0.41.0) (2026-12-23)
 
