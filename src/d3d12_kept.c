@@ -15,6 +15,8 @@
 
 #include "invariant.h"
 
+#include <string.h>
+
 // The entries a view's hash chooses from.
 #define WAYS 4u
 // The most entries, which hold the views of a frame many times the size of
@@ -30,6 +32,12 @@ uint32_t mrhiD3d12KeptCount(const mrhiDeviceBudgets* limits)
         count *= 2;
     }
     return count;
+}
+
+void mrhiD3d12LayKept(mrhiD3d12KeptViews* kept, mrhiD3d12KeptView* entries, uint32_t count)
+{
+    memset(entries, 0, count * sizeof(*entries));
+    *kept = (mrhiD3d12KeptViews){.entries = entries, .count = count};
 }
 
 bool mrhiD3d12OpenKept(mrhiD3d12KeptViews* kept, ID3D12Device* device)

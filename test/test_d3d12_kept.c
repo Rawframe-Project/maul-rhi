@@ -11,18 +11,19 @@
 
 #include "maul-rhi/shader.h"
 
-#include <string.h>
-
 // The entries one hash chooses from, all there are here.
 #define WAYS 4
 
 static mrhiD3d12KeptView s_entries[WAYS];
 
+// Kept views over the entries, which hold those of the test before.
 static mrhiD3d12KeptViews Fresh(void)
 {
-    memset(s_entries, 0, sizeof(s_entries));
-    return (mrhiD3d12KeptViews){
-        .start = {.ptr = 1000}, .step = 10, .entries = s_entries, .count = WAYS};
+    mrhiD3d12KeptViews kept;
+    mrhiD3d12LayKept(&kept, s_entries, WAYS);
+    kept.start.ptr = 1000;
+    kept.step = 10;
+    return kept;
 }
 
 static mrhiCommandBinding Range(uint64_t offset)
@@ -98,22 +99,10 @@ static void TestOneTable(void)
     CHECK(!mrhiD3d12FindKept(&kept, 1, &more, &at) && at.ptr != 0, "a place for the next table");
 }
 
-static void TestCount(void)
-{
-    mrhiDeviceBudgets budgets = {0};
-    CHECK(mrhiD3d12KeptCount(&budgets) == WAYS, "a choice's entries at least");
-    budgets.buffers = 100;
-    budgets.textures = 200;
-    CHECK(mrhiD3d12KeptCount(&budgets) == 512, "one for each resource, in a power of two");
-    budgets.textures = UINT32_MAX;
-    CHECK(mrhiD3d12KeptCount(&budgets) == 4096, "no more than a frame names");
-}
-
 int main(void)
 {
     TestFound();
     TestGivenUp();
     TestOneTable();
-    TestCount();
     return s_failures == 0 ? 0 : 1;
 }

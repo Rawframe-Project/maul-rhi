@@ -40,6 +40,11 @@ typedef struct mrhiD3d12KeptViews
 // The entries a device of these budgets keeps.
 uint32_t mrhiD3d12KeptCount(const mrhiDeviceBudgets* limits);
 
+// Lays out the entries of a device, of that count, every one free: the
+// memory comes from the program's allocator as it is, and may hold those
+// of a device that ended, whose resources had the same numbers.
+void mrhiD3d12LayKept(mrhiD3d12KeptViews* kept, mrhiD3d12KeptView* entries, uint32_t count);
+
 // Makes the heap of the laid out entries: false when D3D12 makes none.
 MRHI_NODISCARD bool mrhiD3d12OpenKept(mrhiD3d12KeptViews* kept, ID3D12Device* device);
 void mrhiD3d12CloseKept(mrhiD3d12KeptViews* kept);

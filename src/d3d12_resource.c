@@ -55,8 +55,8 @@ void mrhiD3d12LayObjects(mrhiD3d12Objects* objects, unsigned char* block,
     next = mrhiD3d12InitSlots(&objects->samplerSlots, next, limits->samplers);
     next = mrhiD3d12InitSlots(&objects->querySetSlots, next, limits->querySets);
     (void)mrhiD3d12InitSlots(&objects->heapSlots, next, limits->heaps);
-    objects->kept.entries = (mrhiD3d12KeptView*)(block + room->kept);
-    objects->kept.count = mrhiD3d12KeptCount(limits);
+    mrhiD3d12LayKept(&objects->kept, (mrhiD3d12KeptView*)(block + room->kept),
+                     mrhiD3d12KeptCount(limits));
 }
 
 // A CPU-only descriptor heap of count descriptors, and where it starts.
