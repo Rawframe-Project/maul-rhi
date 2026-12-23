@@ -129,6 +129,9 @@ typedef struct mrhiMetalLanes
     // By lane, the greatest value of each event that its command buffers of
     // the frame wait for. A pass that needs no greater one opens no batch.
     uint64_t waited[mrhiMetalLaneCount][MRHI_METAL_EVENTS];
+    // What the gates of the native passes since the last graphics batch
+    // wait for, which the next graphics batch waits for as well.
+    uint64_t gated[MRHI_METAL_EVENTS];
     // Whether a pass in each lane's open batch names a heap.
     bool heaped[mrhiMetalLaneCount];
     uint32_t lastOf[MRHI_PASS_CLASSES];

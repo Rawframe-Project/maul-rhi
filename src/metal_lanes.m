@@ -174,8 +174,9 @@ static void Wait(const mrhiMetalLanes* lanes, id<MTLCommandBuffer> commands, con
 
 // Opens a batch on a lane: a command buffer that waits for the given
 // values, for the lane's batch before (on the graphics lane, for the
-// native pass that may have run after it too) and, as the lane's first in
-// the frame, for every event's value before the frame.
+// native pass that may have run after it too, and for what that pass's
+// gate waited for) and, as the lane's first in the frame, for every
+// event's value before the frame.
 static void Open(mrhiMetalLanes* lanes, mrhiMetalLane lane, const uint64_t* waits)
 {
     // A pass opens one batch at most, beside the frame's first and last.
@@ -194,6 +195,11 @@ static void Open(mrhiMetalLanes* lanes, mrhiMetalLane lane, const uint64_t* wait
     if (lane == mrhiMetalLaneGraphics)
     {
         Raise(&batch->waits[MRHI_METAL_NATIVE], lanes->values[MRHI_METAL_NATIVE]);
+        for (int event = 0; event < MRHI_METAL_EVENTS; ++event)
+        {
+            Raise(&batch->waits[event], lanes->gated[event]);
+            lanes->gated[event] = 0;
+        }
     }
     Note(lanes, lane, batch->waits);
     lanes->started[lane] = true;
@@ -246,6 +252,7 @@ id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriver
     for (int event = 0; event < MRHI_METAL_EVENTS; ++event)
     {
         lanes->before[event] = lanes->values[event];
+        lanes->gated[event] = 0;
     }
     for (int lane = 0; lane < mrhiMetalLaneCount; ++lane)
     {
@@ -402,6 +409,11 @@ void mrhiMetalNativePass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass)
     Close(lanes, mrhiMetalLaneGraphics);
     Raise(&waits[mrhiMetalLaneGraphics], lanes->values[mrhiMetalLaneGraphics]);
     Raise(&waits[MRHI_METAL_NATIVE], lanes->values[MRHI_METAL_NATIVE]);
+    for (int event = 0; event < MRHI_METAL_EVENTS; ++event)
+    {
+        Raise(&waits[event], lanes->gated[event]);
+        lanes->gated[event] = waits[event];
+    }
     id<MTLCommandQueue> queue = lanes->queues[mrhiMetalLaneGraphics];
     // The program's command buffer takes no wait at its start, so one of
     // the library's that only waits goes before it on the queue.
@@ -444,7 +456,9 @@ static mrhiMetalLane LaneOfBatch(const mrhiMetalBatch* batch)
 }
 
 // Whether a batch, or one of its lane's before it, waits for the signal of
-// one opened before it, by their indices plus one.
+// one opened before it, by their indices plus one. What a native pass's
+// gate waits for counts for that pass alone, since only the queue's
+// standing still would make it hold for others.
 static bool WaitsFor(const mrhiMetalLanes* lanes, uint32_t held, uint32_t earlier)
 {
     const mrhiMetalBatch* before = &lanes->batches[earlier - 1];
@@ -452,7 +466,8 @@ static bool WaitsFor(const mrhiMetalLanes* lanes, uint32_t held, uint32_t earlie
     for (uint32_t b = earlier; b < held; ++b)
     {
         const mrhiMetalBatch* batch = &lanes->batches[b];
-        waits = waits || (LaneOfBatch(batch) == LaneOfBatch(&lanes->batches[held - 1]) &&
+        bool counts = batch->event != MRHI_METAL_NATIVE || b + 1 == held;
+        waits = waits || (counts && LaneOfBatch(batch) == LaneOfBatch(&lanes->batches[held - 1]) &&
                           batch->waits[before->event] >= before->signal);
     }
     return waits && before->signal != 0;

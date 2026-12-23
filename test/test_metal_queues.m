@@ -634,6 +634,7 @@ static void CheckNative(mrhiDevice* device, mrhiBufferId buffer)
     CHECK(after != nullptr && program != nullptr &&
               WaitsFor(after, program->signalEvent, program->signal),
           "the readback after the program's signal");
+    CHECK(LaneWaitsFor(after, transfer), "and after the upload by a wait of its own");
     Unhook();
     [commands release];
     CHECK(Took(device, request, kWords, sizeof(kWords)), "the words");
