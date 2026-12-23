@@ -5,6 +5,19 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.41.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.40.1...v0.41.0) (2026-12-23)
+
+
+### Added
+
+* **graph:** fill transients so that a part nobody wrote shows ([#726](https://github.com/Rawframe-Project/maul-rhi/issues/726)) ([8123fae](https://github.com/Rawframe-Project/maul-rhi/commit/8123fae7c0de9e11291600a71d4b62b410a03f09)), closes [#687](https://github.com/Rawframe-Project/maul-rhi/issues/687)
+* **metal:** tell a lost device's reason ([#722](https://github.com/Rawframe-Project/maul-rhi/issues/722)) ([fdb21b0](https://github.com/Rawframe-Project/maul-rhi/commit/fdb21b0dadd6693c9fe73466554502800fb3803f))
+
+
+### Fixed
+
+* **pipeline:** count no refused pipeline among the lost ones ([#725](https://github.com/Rawframe-Project/maul-rhi/issues/725)) ([5f0e7f9](https://github.com/Rawframe-Project/maul-rhi/commit/5f0e7f9a9a79fd1a2b3a0d119f253559ad218aec)), closes [#724](https://github.com/Rawframe-Project/maul-rhi/issues/724)
+
 ## [0.40.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.40.0...v0.40.1) (2026-12-23)
 
 This release mends wrong drawing. A pass that goes back to an earlier
