@@ -153,7 +153,11 @@ static VKAPI_ATTR void VKAPI_CALL BindSets(VkCommandBuffer commands, VkPipelineB
     (void)offsets;
     s_wrong += count != 1 || offsetCount != 0 ? 1 : 0;
     s_boundSet = (uint32_t)NUMBER(sets[0]);
-    s_sets[s_boundSet - 1].bound = true;
+    s_wrong += s_boundSet == 0 ? 1 : 0;
+    if (s_boundSet != 0)
+    {
+        s_sets[s_boundSet - 1].bound = true;
+    }
 }
 
 static VKAPI_ATTR void VKAPI_CALL BeginRendering(VkCommandBuffer commands,
@@ -274,6 +278,31 @@ static bool Holds(const Set* set, const mrhiCommandBinding* binding, uint32_t de
                                            : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
+// An empty table set, then one the device has no set left for, then the
+// empty one again: it asks for a set of its own and fails as that one did,
+// and binds nothing.
+static void CheckRefused(mrhiVulkanFrames* frames, const mrhiDriverFrame* frame,
+                         const mrhiVulkanPipeline* pipeline)
+{
+    static mrhiVulkanSlot slot;
+    const mrhiDriverPass pass = {.width = 4, .height = 4, .viewCount = 1};
+    mrhiVulkanRecording recording = {
+        .frames = frames, .slot = &slot, .frame = frame, .pass = &pass, .pipeline = pipeline};
+    const mrhiCommand empty = {.a = 1};
+    mrhiCommand one[2] = {{.a = 1, .b = 1}};
+    const mrhiCommandBinding sampler = BindingOf(0);
+    memcpy(&one[1], &sampler, sizeof(sampler));
+    s_setCount = SETS - 1;
+    mrhiVulkanBindTable(&recording, &empty);
+    CHECK(recording.status == mrhi_success && s_boundSet == SETS, "an empty table");
+    s_boundSet = 0;
+    mrhiVulkanBindTable(&recording, one);
+    CHECK(recording.status != mrhi_success && s_boundSet == 0, "no set for another");
+    recording.status = mrhi_success;
+    mrhiVulkanBindTable(&recording, &empty);
+    CHECK(recording.status != mrhi_success && s_boundSet == 0, "nor for the empty one again");
+}
+
 int main(void)
 {
     mrhiVulkanBuffer buffers[BUFFERS] = {0};
@@ -347,7 +376,7 @@ int main(void)
             // The table before, wherever it was set, or its first bindings,
             // with none to a few of them changed.
             mrhiCommand* command = commands[c];
-            uint32_t count = 1 + Random(SLOTS);
+            uint32_t count = Random(SLOTS + 1);
             uint32_t from = c > 0 ? (uint32_t)commands[c - 1][0].b : 0;
             count = from != 0 && Random(3) != 0 ? from : count;
             command[0] = (mrhiCommand){.a = table, .b = count};
@@ -384,6 +413,7 @@ int main(void)
         ++frames.submitted;
         mrhiVulkanFinishViews(&views, frames.submitted);
     }
+    CheckRefused(&frames, &frame, &pipelines[0]);
     CHECK(again > 1000 && partly > 1000 && besideDepth > 1000, "tables of every sort");
     CHECK(s_wrong == 0, "every set as its table says, and none more than needed");
     return s_failures == 0 ? 0 : 1;

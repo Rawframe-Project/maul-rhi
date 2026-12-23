@@ -469,7 +469,7 @@ void mrhiVulkanBindTable(mrhiVulkanRecording* recording, const mrhiCommand* comm
         }
     }
     VkDescriptorSetLayout layout = pipeline->sets[command->a];
-    if (changed != 0 || count != countBefore || last->layout != layout)
+    if (before == nullptr || changed != 0 || count != countBefore || last->layout != layout)
     {
         last->set = TakeSet(recording, layout);
         if (last->set == VK_NULL_HANDLE)
