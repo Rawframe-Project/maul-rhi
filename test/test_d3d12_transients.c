@@ -3,8 +3,8 @@
 //
 // The D3D12 driver's transients, seen from D3D12's side: the suite
 // wraps the device's CreatePlacedResource, the queues'
-// ExecuteCommandLists and the direct lists' ResourceBarrier, patching
-// the runtime's tables in this process, and puts them back at the end.
+// ExecuteCommandLists and the direct lists' ResourceBarrier and
+// DiscardResource, patching the runtime's tables in this process, and puts them back at the end.
 // A frame like one before it places nothing new, whether its transients
 // share memory or not, while one of another size does; a frame that
 // comes back after a few others finds its transients, and one that
@@ -16,9 +16,9 @@
 // frame's contents are read back, whatever its memory held before. A
 // transfer pass that writes a texture stays on the compute queue in
 // every frame, though the frame before left the texture to the pixel
-// shader. Under the debug layer, whose errors fail the suite. Skipped
-// where there is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is
-// set.
+// shader. A pass's barriers go out in one call, its new targets' among
+// them, each of which is then discarded. Under the debug layer, whose errors fail the suite.
+// Skipped where there is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
 
 // getenv is standard C; MSVC's runtime deprecates it for its own.
 #define _CRT_SECURE_NO_WARNINGS
@@ -52,6 +52,8 @@ typedef void(STDMETHODCALLTYPE* ExecuteFn)(ID3D12CommandQueue*, UINT, ID3D12Comm
 
 typedef void(STDMETHODCALLTYPE* BarrierFn)(ID3D12GraphicsCommandList*, UINT,
                                            const D3D12_RESOURCE_BARRIER*);
+typedef void(STDMETHODCALLTYPE* DiscardFn)(ID3D12GraphicsCommandList*, ID3D12Resource*,
+                                           const D3D12_DISCARD_REGION*);
 
 static ID3D12DeviceVtbl* s_deviceTable;
 static ID3D12CommandQueueVtbl* s_queueTable;
@@ -59,10 +61,14 @@ static ID3D12GraphicsCommandListVtbl* s_listTable;
 static PlaceFn s_place;
 static ExecuteFn s_execute;
 static BarrierFn s_barrier;
+static DiscardFn s_discard;
 // The resources placed, the aliasing barriers recorded, and the lists the
 // compute queue ran.
 static uint32_t s_placed;
 static uint32_t s_aliased;
+// The calls that recorded barriers, and the targets discarded.
+static uint32_t s_barrierCalls;
+static uint32_t s_discarded;
 static uint32_t s_computeRuns;
 
 static HRESULT STDMETHODCALLTYPE Place(ID3D12Device* device, ID3D12Heap* heap, UINT64 offset,
@@ -85,11 +91,19 @@ static void STDMETHODCALLTYPE Execute(ID3D12CommandQueue* queue, UINT count,
 static void STDMETHODCALLTYPE Barrier(ID3D12GraphicsCommandList* list, UINT count,
                                       const D3D12_RESOURCE_BARRIER* barriers)
 {
+    ++s_barrierCalls;
     for (UINT i = 0; i < count; ++i)
     {
         s_aliased += barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING ? 1 : 0;
     }
     s_barrier(list, count, barriers);
+}
+
+static void STDMETHODCALLTYPE Discard(ID3D12GraphicsCommandList* list, ID3D12Resource* resource,
+                                      const D3D12_DISCARD_REGION* region)
+{
+    ++s_discarded;
+    s_discard(list, resource, region);
 }
 
 // Writes a table's entry, which lies in the runtime's read-only data.
@@ -141,6 +155,9 @@ static void Hook(mrhiDevice* device)
     s_barrier = lists->ResourceBarrier;
     const BarrierFn barrier = Barrier;
     Patch(&s_listTable->ResourceBarrier, &barrier, sizeof(barrier));
+    s_discard = lists->DiscardResource;
+    const DiscardFn discard = Discard;
+    Patch(&s_listTable->DiscardResource, &discard, sizeof(discard));
     s_deviceTable = (ID3D12DeviceVtbl*)((ID3D12Device*)native)->lpVtbl;
     s_queueTable = (ID3D12CommandQueueVtbl*)((ID3D12CommandQueue*)queue)->lpVtbl;
     s_place = s_deviceTable->CreatePlacedResource;
@@ -158,6 +175,7 @@ static void Unhook(void)
         Patch(&s_deviceTable->CreatePlacedResource, &s_place, sizeof(s_place));
         Patch(&s_queueTable->ExecuteCommandLists, &s_execute, sizeof(s_execute));
         Patch(&s_listTable->ResourceBarrier, &s_barrier, sizeof(s_barrier));
+        Patch(&s_listTable->DiscardResource, &s_discard, sizeof(s_discard));
         s_deviceTable = nullptr;
     }
 }
@@ -553,6 +571,87 @@ static void CheckAsyncStart(mrhiDevice* device, bool parts, bool shared)
     }
 }
 
+// A pass that draws to three new targets, stores into another mip of the
+// first and reads a buffer an earlier pass wrote takes its barriers in
+// one call, and one more for the mip, which leaves the target state only
+// after the discard; with no such mip, one call. The pass that reads them
+// back takes one. The debug layer holds each discard to its target's
+// state.
+static void CheckGathered(mrhiDevice* device, bool stores)
+{
+    static const uint32_t kWord = 7;
+    const Shape shape = {.targets = TARGETS, .size = 64, .mips = 2};
+    mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+    mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+    bufferDef.size = 256;
+    mrhiResourceId buffer = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success &&
+              mrhiDeclareBuffer(device, &bufferDef, &buffer) == mrhi_success,
+          "a frame and a buffer");
+    mrhiAccess written = Whole(buffer, mrhi_accessCopyDestination);
+    mrhiPassId writing = AddedPass(device, mrhi_passGraphics, &written, 1);
+    mrhiResourceId targets[TARGETS];
+    mrhiAccess reads[TARGETS];
+    mrhiPassDef def = mrhiDefaultPassDef();
+    for (uint32_t i = 0; i < TARGETS; ++i)
+    {
+        targets[i] = DeclaredTarget(device, &shape, i);
+        reads[i] = Whole(targets[i], mrhi_accessCopySource);
+        reads[i].range = (mrhiTextureRange){.mipCount = 1, .layerCount = 1};
+        def.colorTargets[i] = (mrhiColorTarget){
+            .resource = targets[i],
+            .load = mrhi_loadClear,
+            .clear = {(double)(i * 80) / 255.0, 1.0, 0.0, 1.0},
+        };
+    }
+    mrhiAccess uses[2] = {Whole(buffer, mrhi_accessVertex),
+                          Whole(targets[0], mrhi_accessStorageWrite)};
+    uses[1].range = (mrhiTextureRange){.baseMip = 1, .mipCount = 1, .layerCount = 1};
+    def.colorTargetCount = TARGETS;
+    def.accesses = uses;
+    def.accessCount = stores ? 2 : 1;
+    def.neverCull = true;
+    mrhiPassId drawing = {0};
+    CHECK(mrhiAddPass(device, &def, &drawing) == mrhi_success, "a pass with three targets");
+    mrhiPassId reading = AddedPass(device, mrhi_passGraphics, reads, TARGETS);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, writing) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, writing, buffer, 0, &kWord, sizeof(kWord)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, writing) == mrhi_success &&
+              mrhiPass_Begin(device, drawing) == mrhi_success &&
+              mrhiPass_End(device, drawing) == mrhi_success &&
+              mrhiPass_Begin(device, reading) == mrhi_success,
+          "written and drawn");
+    mrhiRequestId requests[TARGETS] = {{0}};
+    for (uint32_t i = 0; i < TARGETS; ++i)
+    {
+        const mrhiTextureCopy source = {.resource = targets[i]};
+        const mrhiExtent3d texel = {1, 1, 1};
+        CHECK(mrhiPass_ReadTexture(device, reading, &source, &texel, &requests[i]) == mrhi_success,
+              "a target read");
+    }
+    s_barrierCalls = 0;
+    s_discarded = 0;
+    mrhiRequestId token = {0};
+    CHECK(mrhiPass_End(device, reading) == mrhi_success &&
+              mrhiDevice_SubmitFrame(device, &token) == mrhi_success,
+          "submitted");
+    CHECK(s_barrierCalls == (stores ? 3 : 2), "a call for each pass that has barriers");
+    CHECK(s_discarded == TARGETS, "each target discarded");
+    Finish(device, token);
+    for (uint32_t i = 0; i < TARGETS; ++i)
+    {
+        const uint8_t wanted[4] = {(uint8_t)(i * 80), 255, 0, 255};
+        uint8_t got[4] = {0};
+        size_t taken = 0;
+        CHECK(mrhiRequest_TakeReadback(device, requests[i], got, sizeof(got), &taken) ==
+                      mrhi_success &&
+                  taken == sizeof(got) && memcmp(got, wanted, sizeof(got)) == 0,
+              "each target its own color");
+    }
+}
+
 static mrhiDevice* OpenDevice(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
@@ -650,6 +749,8 @@ int main(void)
         CheckActivated(device);
         CheckMips(device);
         CheckBuffer(device);
+        CheckGathered(device, false);
+        CheckGathered(device, true);
         CheckAsyncStart(device, false, false);
         CheckAsyncStart(device, true, false);
         CheckAsyncStart(device, true, true);
