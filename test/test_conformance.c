@@ -4212,8 +4212,9 @@ static void CheckKeptScene(Scene* scene)
           "its pipeline");
     AwaitPipelines(device, 1, 0);
     BeginScene(scene);
-    const mrhiAccess upload = Whole(scene->u, mrhi_accessCopyDestination);
-    mrhiPassId copy = CopyPass(device, &upload, 1);
+    const mrhiAccess uploads[2] = {Whole(scene->u, mrhi_accessCopyDestination),
+                                   Whole(scene->w, mrhi_accessCopyDestination)};
+    mrhiPassId copy = CopyPass(device, uploads, 2);
     const mrhiAccess draws[3] = {Whole(scene->u, mrhi_accessUniform),
                                  Whole(scene->d, mrhi_accessStorageReadWrite),
                                  Whole(scene->w, mrhi_accessSampled)};
@@ -4222,9 +4223,13 @@ static void CheckKeptScene(Scene* scene)
     mrhiPassId read = CopyPass(device, &reads, 1);
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
     const float tint[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    const uint8_t white[4] = {255, 255, 255, 255};
+    const mrhiTexelLayout layout = {.bytesPerRow = 4, .rowsPerImage = 1};
     CHECK(mrhiPass_Begin(device, copy) == mrhi_success &&
               mrhiPass_WriteBuffer(device, copy, scene->u, 0, kColor, sizeof(kColor)) ==
                   mrhi_success &&
+              mrhiPass_WriteTexture(device, copy, &(mrhiTextureCopy){.resource = scene->w}, white,
+                                    4, &layout, &(mrhiExtent3d){1, 1, 1}) == mrhi_success &&
               mrhiPass_End(device, copy) == mrhi_success &&
               mrhiPass_Begin(device, draw) == mrhi_success &&
               mrhiPass_SetGraphicsPipeline(device, draw, scene->draw) == mrhi_success &&

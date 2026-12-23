@@ -48,7 +48,9 @@ typedef struct mrhiVulkanRecording
     // the dispatch binds again, for the tables its pipeline reads. A set
     // bound for an earlier pipeline stays here, and may not fit the
     // empty layout the current one has for a table it lacks.
+    // Each is kept with the pipeline it was bound for.
     VkDescriptorSet tables[MRHI_VULKAN_TABLES];
+    const mrhiVulkanPipeline* tableOwners[MRHI_VULKAN_TABLES];
     uint32_t tablesBound;
     // The frame's last table at each place, kept over its passes, and the
     // depth target they were set under where it is only read, 0 for any
@@ -109,6 +111,11 @@ void mrhiVulkanBeginPass(mrhiVulkanRecording* recording);
 
 // Ends a pass's rendering, if it began one.
 void mrhiVulkanEndPass(mrhiVulkanRecording* recording);
+
+// Binds the recording's pipeline, with its root block and the pass's heap;
+// and sets another, with the tables the pass has set for its container.
+void mrhiVulkanBindPipeline(mrhiVulkanRecording* recording);
+void mrhiVulkanSetPipeline(mrhiVulkanRecording* recording, const mrhiCommand* command);
 
 // Writes a table's bindings into a new descriptor set of the pipeline's
 // layout and binds it.

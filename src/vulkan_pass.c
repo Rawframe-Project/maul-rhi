@@ -429,12 +429,20 @@ static mrhiVulkanInfo InfoOf(mrhiVulkanRecording* recording, const mrhiCommandBi
     };
 }
 
+// Whether two pipelines are of one container, whose sets fit both, be it of
+// one shader made from it or of two.
+MRHI_NODISCARD static bool IsOfContainer(const mrhiVulkanPipeline* a, const mrhiVulkanPipeline* b)
+{
+    return a == b || memcmp(a->digest, b->digest, MRHI_DIGEST_BYTES) == 0;
+}
+
 static void BindSet(mrhiVulkanRecording* recording, uint32_t table, VkDescriptorSet set)
 {
     const mrhiVulkanPipeline* pipeline = recording->pipeline;
     recording->frames->api->vkCmdBindDescriptorSets(recording->slot->commands, pipeline->bindPoint,
                                                     pipeline->layout, table, 1, &set, 0, nullptr);
     recording->tables[table] = set;
+    recording->tableOwners[table] = pipeline;
     recording->tablesBound |= 1u << table;
 }
 
@@ -497,4 +505,49 @@ void mrhiVulkanBindTable(mrhiVulkanRecording* recording, const mrhiCommand* comm
     last->layout = layout;
     last->command = command;
     BindSet(recording, command->a, last->set);
+}
+
+void mrhiVulkanBindPipeline(mrhiVulkanRecording* recording)
+{
+    const mrhiVulkanPipeline* pipeline = recording->pipeline;
+    recording->frames->api->vkCmdBindPipeline(recording->slot->commands, pipeline->bindPoint,
+                                              pipeline->pipeline);
+    if (pipeline->rootStages != 0)
+    {
+        recording->frames->api->vkCmdPushConstants(recording->slot->commands, pipeline->layout,
+                                                   pipeline->rootStages, 0, pipeline->rootBytes,
+                                                   recording->root);
+    }
+    // The pass's heap, bound again with each pipeline reading heaps,
+    // since pipelines of other table layouts disturb it.
+    uint64_t heap = recording->pass->heap;
+    if (pipeline->heap && heap != 0)
+    {
+        VkDescriptorSet set = mrhiVulkanHeapSet(recording->frames->heaps, heap);
+        recording->frames->api->vkCmdBindDescriptorSets(recording->slot->commands,
+                                                        pipeline->bindPoint, pipeline->layout,
+                                                        MRHI_VULKAN_TABLES, 1, &set, 0, nullptr);
+    }
+}
+
+void mrhiVulkanSetPipeline(mrhiVulkanRecording* recording, const mrhiCommand* command)
+{
+    const mrhiVulkanPipeline* before = recording->pipeline;
+    const mrhiVulkanPipeline* pipeline = &recording->frames->pipelines->pipelines[command->b - 1];
+    recording->pipeline = pipeline;
+    mrhiVulkanBindPipeline(recording);
+    if (before == nullptr || IsOfContainer(before, pipeline))
+    {
+        return;
+    }
+    // A set bound under another layout may have disturbed the tables set for
+    // this one, which stay set all the same.
+    for (uint32_t t = 0; t < pipeline->setCount; ++t)
+    {
+        if ((recording->tablesBound & (1u << t)) != 0 &&
+            IsOfContainer(recording->tableOwners[t], pipeline))
+        {
+            BindSet(recording, t, recording->tables[t]);
+        }
+    }
 }

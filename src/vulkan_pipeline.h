@@ -34,6 +34,8 @@ typedef struct mrhiVulkanPipeline
 {
     VkPipeline pipeline;
     VkPipelineLayout layout;
+    // Its container's: pipelines of one have the same layouts.
+    uint8_t digest[MRHI_DIGEST_BYTES];
     // The tables' set layouts, which it owns, and the device's heap
     // layout after them when it reads heaps.
     VkDescriptorSetLayout sets[MRHI_VULKAN_TABLES + 1];
