@@ -330,9 +330,6 @@ typedef struct mrhiFrameUse
     // its resource's use before it in that pass.
     uint32_t pass;
     uint32_t next;
-    // The pass's uses ordered by resource, found by the compile: the entry
-    // at this place in the pass names the use that comes there.
-    uint32_t byResource;
     uint8_t use;
     // The state it leaves its part in, and the planes of that part: 1
     // for color or depth, 2 for stencil.
@@ -348,6 +345,14 @@ typedef struct mrhiFrameUse
     uint32_t baseLayer;
     uint32_t layerCount;
 } mrhiFrameUse;
+
+// A use's place among its pass's by resource: the resource, and the use's
+// index in the pass.
+typedef struct mrhiUsePlace
+{
+    uint32_t resource;
+    uint32_t use;
+} mrhiUsePlace;
 
 // The binding tables a container has.
 #define MRHI_TABLES 4
@@ -607,6 +612,9 @@ struct mrhiDevice
     // imports, added as it imports it.
     mrhiFrameUse* frameUses;
     uint32_t frameUseCount;
+    // Each pass's uses again, in its own range, ordered by resource by the
+    // compile, for what recording looks up.
+    mrhiUsePlace* frameUsePlaces;
     // The compile's plan: the barriers in the order they run, and room to
     // sort them and to map one resource's states.
     mrhiBarrier* frameBarriers;
