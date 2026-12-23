@@ -7,17 +7,52 @@ may change the API, the ABI and every data format.
 
 ## [0.39.6](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.5...v0.39.6) (2026-12-23)
 
+### Changed
+
+- On Metal, a frame's transient textures and buffers are kept for the
+  frames after it, where each submit made them all anew. The first use
+  of new memory costs an Apple GPU milliseconds, so most of what this
+  saves is GPU time. On an M5 Pro, the library's own benchmark of a
+  game's frame (`bench_frame`) went from 3.7 to 4.9 ms down to 1.66 ms on
+  the GPU at 60 frames a second, from 3.5 to 4.6 ms down to 0.64 to
+  1.02 ms with one frame after another, and from 0.42 to 0.48 ms down to
+  0.33 to 0.36 ms in `mrhiDevice_SubmitFrame`. No phone was measured.
+  ([#686](https://github.com/Rawframe-Project/maul-rhi/pull/686))
+- What a program may see of it, on Metal: a part of a transient that no
+  pass of the frame wrote now holds an earlier frame's contents, where
+  until now it probably read as zeros. It was undefined before and still
+  is, and Vulkan and Direct3D 12 already behave so. A program that relied
+  on the zeros has to clear what it reads.
+  ([#686](https://github.com/Rawframe-Project/maul-rhi/pull/686))
+- What a program holds more of for it, on Metal: a set of transients for
+  each frame that overlaps, at most 3, each with at most twice the memory
+  of its largest frame of late, and up to three times while a frame of a
+  new size runs. The system may take a set's memory back once its frame
+  has finished, and a transient that 8 of its set's frames did not use
+  goes. The device takes about 0.5 MB more CPU memory at the default
+  budgets. A program that takes turns between three or more large frames
+  with nothing in common gains little
+  ([#688](https://github.com/Rawframe-Project/maul-rhi/issues/688)).
+  ([#686](https://github.com/Rawframe-Project/maul-rhi/pull/686))
+- On Direct3D 12, a buffer's first use in a command list, and the other
+  reads that follow a first read, take no barrier, as Direct3D 12 makes
+  these moves by itself. A buffer that is only read, sealed or not, now
+  costs none, and one that is written and read costs one at each change.
+  In `bench_frame` with 400 more buffers that are only read, a frame went
+  from 444 buffer barriers down to 20. The time this saves was not
+  measured.
+  ([#690](https://github.com/Rawframe-Project/maul-rhi/pull/690))
 
 ### Fixed
 
-* **graph:** order a use after an unseal behind undeclared heap reads ([#692](https://github.com/Rawframe-Project/maul-rhi/issues/692)) ([eac804d](https://github.com/Rawframe-Project/maul-rhi/commit/eac804d58f57bfca7ddc5b7f8081545166c84586)), closes [#691](https://github.com/Rawframe-Project/maul-rhi/issues/691)
-* **metal:** order a write after an unseal behind undeclared heap reads ([#696](https://github.com/Rawframe-Project/maul-rhi/issues/696)) ([8ebef84](https://github.com/Rawframe-Project/maul-rhi/commit/8ebef8495b3aa54f68ac945baa8c30de2ce0ddc7)), closes [#691](https://github.com/Rawframe-Project/maul-rhi/issues/691)
-
-
-### Changed
-
-* **d3d12:** write no transition for a buffer Direct3D 12 promotes ([#690](https://github.com/Rawframe-Project/maul-rhi/issues/690)) ([ab7ec9d](https://github.com/Rawframe-Project/maul-rhi/commit/ab7ec9db1b10d89c6a9ea05b8f80a70004677999))
-* **metal:** keep a frame's transients ([#686](https://github.com/Rawframe-Project/maul-rhi/issues/686)) ([f3453ca](https://github.com/Rawframe-Project/maul-rhi/commit/f3453ca65e78dbfda5de5e057c74a38530c42f86)), closes [#670](https://github.com/Rawframe-Project/maul-rhi/issues/670)
+- A write to a texture or buffer that the frame unsealed now waits for
+  the frame's earlier passes that may have read it through a heap
+  undeclared. Before, a pass on another queue was not waited for, on any
+  driver with more than one queue, nor on Metal a pass on the same queue,
+  so the write could in theory overtake the read. Earlier releases have
+  this too.
+  ([#692](https://github.com/Rawframe-Project/maul-rhi/pull/692) and
+  [#696](https://github.com/Rawframe-Project/maul-rhi/pull/696))
 
 ## [0.39.5](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.4...v0.39.5) (2026-12-22)
 
