@@ -38,6 +38,7 @@
 #include "shaders/lone_table_container.h"
 #include "shaders/multiview_container.h"
 #include "shaders/names_container.h"
+#include "shaders/noop_container.h"
 #include "shaders/split_tables_container.h"
 #include "shaders/storage_container.h"
 #include "shaders/subgroups_container.h"
@@ -4081,6 +4082,214 @@ static void CheckCulledDraw(Scene* scene)
           "destroyed");
 }
 
+// The records CheckNumberedDraws draws from: one for each bit of KEPT,
+// and one of no instances.
+#define NUMBERED 10
+
+// Draws the cells of KEPT, each by a draw of its own whose first instance
+// is the cell's number and whose base vertex makes up for indices that
+// start at 2: four from a record each, two by a multi-draw with a record
+// of no instances between them, one directly, and two from a record each
+// after a pipeline that reads neither number has drawn from one.
+static void RecordNumberedDraws(mrhiDevice* device, mrhiPassId draw,
+                                mrhiGraphicsPipelineId numbered, mrhiGraphicsPipelineId plain,
+                                mrhiResourceId arguments)
+{
+    const uint64_t record = 5 * sizeof(uint32_t);
+    bool drawn = true;
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        drawn = drawn &&
+                mrhiPass_DrawIndexedIndirect(device, draw, arguments, i * record) == mrhi_success;
+    }
+    drawn = drawn &&
+            mrhiPass_DrawIndexedIndirectCount(device, draw, arguments, 4 * record,
+                                              (mrhiResourceId){0}, 0, 3) == mrhi_success &&
+            mrhiPass_DrawIndexed(device, draw, 6, 1, 0, -2, 11) == mrhi_success &&
+            mrhiPass_SetGraphicsPipeline(device, draw, plain) == mrhi_success &&
+            mrhiPass_DrawIndexedIndirect(device, draw, arguments, 0) == mrhi_success &&
+            mrhiPass_SetGraphicsPipeline(device, draw, numbered) == mrhi_success;
+    for (uint32_t i = 8; i < NUMBERED; ++i)
+    {
+        drawn = drawn &&
+                mrhiPass_DrawIndexedIndirect(device, draw, arguments, i * record) == mrhi_success;
+    }
+    CHECK(drawn && mrhiPass_End(device, draw) == mrhi_success, "drawn");
+}
+
+// The single draws of a pass of many, more than one workgroup of a
+// driver's kernel takes, and the records in their buffer.
+#define SINGLES       160
+#define SINGLE_PLACES 320
+
+// The record of each of many single draws: scattered, as draws sorted by
+// their material read them.
+static uint32_t PlaceOf(uint32_t draw)
+{
+    return draw * 37 % SINGLES * 2;
+}
+
+// Fills the records of many single draws: one draw in 17 draws a cell of
+// KEPT, the others no instances, and each record no draw reads would draw
+// a cell that is not kept.
+static void FillSingles(uint32_t records[SINGLE_PLACES][5])
+{
+    uint32_t kept[CELLS];
+    uint32_t others[CELLS];
+    uint32_t keptCount = 0;
+    uint32_t otherCount = 0;
+    for (uint32_t cell = 0; cell < CELLS; ++cell)
+    {
+        if ((KEPT >> cell & 1) != 0)
+        {
+            kept[keptCount++] = cell;
+        }
+        else
+        {
+            others[otherCount++] = cell;
+        }
+    }
+    for (uint32_t i = 0; i < SINGLES; ++i)
+    {
+        uint32_t place = PlaceOf(i);
+        bool draws = i % 17 == 16 && i / 17 < keptCount;
+        const uint32_t read[5] = {6, draws ? 1 : 0, 0, (uint32_t)-2, draws ? kept[i / 17] : 0};
+        const uint32_t unread[5] = {6, 1, 0, (uint32_t)-2, others[i % otherCount]};
+        memcpy(records[place], read, sizeof(read));
+        memcpy(records[place + 1], unread, sizeof(unread));
+    }
+}
+
+// Many indirect draws of one pass, each with a base vertex and a first
+// instance of its own that its vertex stage reads, among draws of other
+// kinds, or so many single ones: each finds its own numbers.
+static void CheckNumberedDraws(Scene* scene, bool many)
+{
+    mrhiDevice* device = scene->device;
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_culledContainer;
+    shaderDef.byteCount = sizeof(s_culledContainer);
+    mrhiShaderId shaders[2] = {{0}};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shaders[0]) == mrhi_success, "a shader");
+    shaderDef.bytes = s_noopContainer;
+    shaderDef.byteCount = sizeof(s_noopContainer);
+    CHECK(mrhiCreateShader(device, &shaderDef, &shaders[1]) == mrhi_success, "a plain shader");
+    mrhiGraphicsPipelineId pipelines[2] = {{0}};
+    for (int i = 0; i < 2; ++i)
+    {
+        mrhiGraphicsPipelineDef def = GraphicsDef(shaders[i]);
+        mrhiRequestId request = {0};
+        CHECK(mrhiCreateGraphicsPipeline(device, &def, &pipelines[i], &request) == mrhi_success,
+              "a pipeline");
+    }
+    AwaitPipelines(device, 2, 0);
+    static const uint32_t kArguments[NUMBERED][5] = {
+        {6, 1, 0, (uint32_t)-2, 0},  {6, 1, 0, (uint32_t)-2, 1},
+        {6, 1, 0, (uint32_t)-2, 3},  {6, 1, 0, (uint32_t)-2, 5},
+        {6, 1, 0, (uint32_t)-2, 8},  {6, 0, 0, (uint32_t)-2, 9},
+        {6, 1, 0, (uint32_t)-2, 10}, {6, 0, 0, 0, 0},
+        {6, 1, 0, (uint32_t)-2, 12}, {6, 1, 0, (uint32_t)-2, 15}};
+    static uint32_t singles[SINGLE_PLACES][5];
+    FillSingles(singles);
+    const void* records = many ? (const void*)singles : (const void*)kArguments;
+    size_t recordBytes = many ? sizeof(singles) : sizeof(kArguments);
+    static const uint16_t kIndices[6] = {2, 3, 4, 4, 3, 5};
+    uint32_t cells[CELLS];
+    for (uint32_t i = 0; i < CELLS; ++i)
+    {
+        cells[i] = i;
+    }
+    BeginScene(scene);
+    const Culled culled = {
+        .alive = Declared(device, CELLS * 4),
+        .listed = Declared(device, CELLS * 4),
+        .arguments = Declared(device, 20),
+        .places = Declared(device, CELLS * 8),
+        .indices = Declared(device, 12),
+        .colors = DeclaredCells(device, mrhi_formatRgba8Unorm),
+        .blues = DeclaredCells(device, mrhi_formatR32Uint),
+    };
+    mrhiResourceId arguments = Declared(device, recordBytes);
+    mrhiResourceId indices = Declared(device, sizeof(kIndices));
+    const mrhiAccess uploads[6] = {Whole(culled.alive, mrhi_accessCopyDestination),
+                                   Whole(culled.arguments, mrhi_accessCopyDestination),
+                                   Whole(culled.places, mrhi_accessCopyDestination),
+                                   Whole(culled.indices, mrhi_accessCopyDestination),
+                                   Whole(culled.colors, mrhi_accessCopyDestination),
+                                   Whole(culled.blues, mrhi_accessCopyDestination)};
+    mrhiPassId upload = CopyPass(device, uploads, 6);
+    const mrhiAccess writes[3] = {Whole(culled.listed, mrhi_accessCopyDestination),
+                                  Whole(arguments, mrhi_accessCopyDestination),
+                                  Whole(indices, mrhi_accessCopyDestination)};
+    mrhiPassId write = CopyPass(device, writes, 3);
+    const mrhiAccess draws[6] = {
+        Whole(culled.listed, mrhi_accessStorageRead), Whole(culled.places, mrhi_accessStorageRead),
+        Whole(culled.colors, mrhi_accessSampled),     Whole(culled.blues, mrhi_accessStorageRead),
+        Whole(arguments, mrhi_accessIndirect),        Whole(indices, mrhi_accessIndex)};
+    mrhiPassDef drawDef = DrawDef(scene, draws);
+    drawDef.accessCount = 6;
+    LABEL(drawDef, "numbered draws");
+    mrhiPassId draw = {0};
+    CHECK(mrhiAddPass(device, &drawDef, &draw) == mrhi_success, "a drawing pass");
+    const mrhiAccess reads = Whole(scene->t, mrhi_accessCopySource);
+    mrhiPassId read = CopyPass(device, &reads, 1);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    UploadCells(device, &culled, upload);
+    CHECK(mrhiPass_Begin(device, write) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, write, culled.listed, 0, cells, sizeof(cells)) ==
+                  mrhi_success &&
+              mrhiPass_WriteBuffer(device, write, arguments, 0, records, recordBytes) ==
+                  mrhi_success &&
+              mrhiPass_WriteBuffer(device, write, indices, 0, kIndices, sizeof(kIndices)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, write) == mrhi_success,
+          "the arguments written");
+    const mrhiBinding drawing[5] = {
+        {.slot = 0, .resource = culled.listed, .size = MRHI_WHOLE_SIZE},
+        {.slot = 1, .resource = culled.places, .size = MRHI_WHOLE_SIZE},
+        {.slot = 2, .resource = culled.colors, .range = {.mipCount = 1, .layerCount = 1}},
+        {.slot = 3, .sampler = scene->sampler},
+        {.slot = 4, .resource = culled.blues, .range = {.mipCount = 1, .layerCount = 1}},
+    };
+    CHECK(mrhiPass_Begin(device, draw) == mrhi_success &&
+              mrhiPass_SetGraphicsPipeline(device, draw, pipelines[0]) == mrhi_success &&
+              mrhiPass_SetBindings(device, draw, 0, drawing, 5) == mrhi_success &&
+              mrhiPass_SetIndexBuffer(device, draw, indices, mrhi_indexUint16, 0,
+                                      MRHI_WHOLE_SIZE) == mrhi_success,
+          "a drawing pass begun");
+    if (many)
+    {
+        bool drawn = true;
+        for (uint32_t i = 0; i < SINGLES; ++i)
+        {
+            drawn = drawn &&
+                    mrhiPass_DrawIndexedIndirect(device, draw, arguments,
+                                                 PlaceOf(i) * sizeof(singles[0])) == mrhi_success;
+        }
+        CHECK(drawn && mrhiPass_End(device, draw) == mrhi_success, "drawn");
+    }
+    else
+    {
+        RecordNumberedDraws(device, draw, pipelines[0], pipelines[1], arguments);
+    }
+    CHECK(mrhiPass_Begin(device, read) == mrhi_success, "a reading pass");
+    mrhiRequestId target = ReadTarget(scene, read);
+    CHECK(mrhiPass_End(device, read) == mrhi_success, "read");
+    Finish(device, 1);
+    uint8_t pixels[256];
+    size_t size = 0;
+    CHECK(mrhiRequest_TakeReadback(device, target, pixels, sizeof(pixels), &size) == mrhi_success &&
+              size == sizeof(pixels),
+          "the pixels");
+    CHECK(!s_runs || AreCellsDrawn(pixels), "each draw's own base vertex and first instance");
+    for (int i = 0; i < 2; ++i)
+    {
+        CHECK(mrhiDestroyGraphicsPipeline(device, pipelines[i]) == mrhi_success &&
+                  mrhiDestroyShader(device, shaders[i]) == mrhi_success,
+              "destroyed");
+    }
+}
+
 // How a pass of CheckKeptTables sets another pipeline between the setting
 // of a pipeline's tables and its dispatch.
 typedef enum Between
@@ -4957,7 +5166,11 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     }
     if (features.indirectFirstInstance)
     {
-        RUN("capabilities.indirect_first_instance", CheckIndirectFirstInstance(&scene));
+        RUN("capabilities.indirect_first_instance", {
+            CheckIndirectFirstInstance(&scene);
+            CheckNumberedDraws(&scene, false);
+            CheckNumberedDraws(&scene, true);
+        });
     }
     else
     {

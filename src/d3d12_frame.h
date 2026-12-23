@@ -89,6 +89,8 @@ typedef struct mrhiD3d12Frames
     uint32_t clearLimit;
     uint32_t readbackLimit;
     uint64_t uploadBytes;
+    uint64_t placesAt;
+    uint32_t placeLimit;
     uint64_t scratchBytes;
     ID3D12Resource* readback;
     uint8_t* readbackBytes;

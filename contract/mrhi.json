@@ -2213,7 +2213,7 @@
                 },
                 "d3d12": {
                   "class": "emulated",
-                  "note": "ExecuteIndirect with a count buffer, records first expanded by a compute pass for pipelines reading their first vertex or instance",
+                  "note": "ExecuteIndirect with a count buffer, records expanded by a compute pass before the pass's first draw for pipelines reading their first vertex or instance",
                   "cost": "for such pipelines, a dispatch and scratch per draw"
                 },
                 "metal": {
@@ -20918,8 +20918,8 @@
             },
             "d3d12": {
               "class": "emulated",
-              "note": "ExecuteIndirect with a draw command signature, which for a pipeline reading its vertex or instance index first sets their offsets from a copy of the arguments' first vertex and instance",
-              "cost": "for such a pipeline, two buffer copies and two barriers per draw"
+              "note": "ExecuteIndirect with a draw command signature, which for a pipeline reading its vertex or instance index first sets their offsets from a copy of the arguments' first vertex and instance, made by a compute pass of the library's before the pass's first draw",
+              "cost": "for such a pipeline, the scratch of a record per draw, and a dispatch for the draws that follow one another and read one buffer"
             },
             "metal": {
               "class": "direct",
@@ -20974,8 +20974,8 @@
             },
             "d3d12": {
               "class": "emulated",
-              "note": "ExecuteIndirect with an indexed draw command signature, which for a pipeline reading its vertex or instance index first sets their offsets from a copy of the arguments' first vertex and instance",
-              "cost": "for such a pipeline, two buffer copies and two barriers per draw"
+              "note": "ExecuteIndirect with an indexed draw command signature, which for a pipeline reading its vertex or instance index first sets their offsets from a copy of the arguments' first vertex and instance, made by a compute pass of the library's before the pass's first draw",
+              "cost": "for such a pipeline, the scratch of a record per draw, and a dispatch for the draws that follow one another and read one buffer"
             },
             "metal": {
               "class": "direct",
@@ -21051,7 +21051,7 @@
             },
             "d3d12": {
               "class": "emulated",
-              "note": "ExecuteIndirect with the count buffer, or none without a count; for a pipeline reading its vertex or instance index, the records first expanded by a compute pass of the library's, each after its first vertex and instance",
+              "note": "ExecuteIndirect with the count buffer, or none without a count; for a pipeline reading its vertex or instance index, the records expanded by a compute pass of the library's before the pass's first draw, each after its first vertex and instance",
               "cost": "for such a pipeline, a dispatch and the most records' scratch per draw"
             },
             "metal": {
@@ -21123,7 +21123,7 @@
             },
             "d3d12": {
               "class": "emulated",
-              "note": "ExecuteIndirect with the count buffer, or none without a count; for a pipeline reading its vertex or instance index, the records first expanded by a compute pass of the library's, each after its first vertex and instance",
+              "note": "ExecuteIndirect with the count buffer, or none without a count; for a pipeline reading its vertex or instance index, the records expanded by a compute pass of the library's before the pass's first draw, each after its first vertex and instance",
               "cost": "for such a pipeline, a dispatch and the most records' scratch per draw"
             },
             "metal": {
@@ -23724,5 +23724,5 @@
       ]
     }
   ],
-  "contract_version": 56
+  "contract_version": 57
 }

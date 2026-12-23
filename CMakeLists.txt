@@ -244,7 +244,7 @@ if(MAUL_RHI_D3D12_DRIVER)
                                    src/d3d12_view.c src/d3d12_kept.c src/d3d12_pipeline.c src/d3d12_root.c
                                    src/d3d12_graphics.c src/d3d12_frame.c src/d3d12_lanes.c
                                    src/d3d12_record.c src/d3d12_barrier.c src/d3d12_copy.c
-                                   src/d3d12_bind.c src/d3d12_draw.c src/d3d12_heap.c
+                                   src/d3d12_bind.c src/d3d12_draw.c src/d3d12_expand.c src/d3d12_heap.c
                                    src/d3d12_surface.c src/d3d12_swapchain.c src/d3d12_timing.c
                                    src/d3d12_transient.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_D3D12_DRIVER)
@@ -321,6 +321,9 @@ if(MAUL_RHI_BUILD_TESTS)
             target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
             target_link_libraries(test_${test} PRIVATE d3d12 dxgi)
         endforeach()
+        # The triangle sample's container, for a pipeline that reads the
+        # vertex's number.
+        target_include_directories(test_d3d12_barriers PRIVATE ${PROJECT_SOURCE_DIR}/samples)
         # Acquired images and present times, from a fake DXGI swapchain, and
         # the views kept for tables.
         foreach(test d3d12_kept d3d12_swapchain d3d12_timing)

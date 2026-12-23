@@ -11,9 +11,11 @@
 // declared a use it never made, so that the state D3D12 holds is not the
 // one the driver names. A sealed buffer unsealed and written has
 // one before the write, for the reads heaps made undeclared. A list that follows another starts
-// again from the common state. Each frame's words are read back, under the debug layer, whose
-// errors fail the suite. Skipped where there is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is
-// set.
+// again from the common state. Each frame's words are read back. A pass of
+// indirect draws that read the vertex's number has no barrier, copy or
+// dispatch between two draws, seen through the lists' other methods. All
+// under the debug layer, whose errors fail the suite. Skipped where there
+// is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
 
 // getenv is standard C; MSVC's runtime deprecates it for its own.
 #define _CRT_SECURE_NO_WARNINGS
@@ -27,7 +29,10 @@
 #include "maul-rhi/encoder.h"
 #include "maul-rhi/frame.h"
 #include "maul-rhi/instance.h"
+#include "maul-rhi/pipeline.h"
 #include "maul-rhi/resources.h"
+#include "maul-rhi/shader.h"
+#include "shaders/triangle_container.h"
 
 #include <directx/d3d12.h>
 #include <stdio.h>
@@ -38,14 +43,34 @@
 typedef void(STDMETHODCALLTYPE* BarrierFn)(ID3D12GraphicsCommandList*, UINT,
                                            const D3D12_RESOURCE_BARRIER*);
 
+typedef void(STDMETHODCALLTYPE* CopyFn)(ID3D12GraphicsCommandList*, ID3D12Resource*, UINT64,
+                                        ID3D12Resource*, UINT64, UINT64);
+typedef void(STDMETHODCALLTYPE* DispatchFn)(ID3D12GraphicsCommandList*, UINT, UINT, UINT);
+typedef void(STDMETHODCALLTYPE* IndirectFn)(ID3D12GraphicsCommandList*, ID3D12CommandSignature*,
+                                            UINT, ID3D12Resource*, UINT64, ID3D12Resource*, UINT64);
+
 static ID3D12GraphicsCommandListVtbl* s_listTable;
 static BarrierFn s_barrier;
+static CopyFn s_copy;
+static DispatchFn s_dispatch;
+static IndirectFn s_indirect;
+// The indirect draws a frame recorded, the barriers, copies and dispatches
+// since the last of them, and those that lay between two of one pass.
+static uint32_t s_draws;
+static uint32_t s_since;
+static uint32_t s_between;
+
+// The single draws of a pass, half from each of two buffers, and with the
+// multi-draws after them all of its draws.
+#define DRAWS      8
+#define PASS_DRAWS (DRAWS + 2)
 // The buffers' transitions recorded in a frame, by the kind of list.
 static uint32_t s_moved[4];
 
 static void STDMETHODCALLTYPE Barrier(ID3D12GraphicsCommandList* list, UINT count,
                                       const D3D12_RESOURCE_BARRIER* barriers)
 {
+    ++s_since;
     for (UINT i = 0; i < count; ++i)
     {
         if (barriers[i].Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION)
@@ -60,17 +85,48 @@ static void STDMETHODCALLTYPE Barrier(ID3D12GraphicsCommandList* list, UINT coun
     s_barrier(list, count, barriers);
 }
 
-// Writes the table's entry, which lies in the runtime's read-only data.
-static void Patch(BarrierFn barrier)
+static void STDMETHODCALLTYPE Copy(ID3D12GraphicsCommandList* list, ID3D12Resource* destination,
+                                   UINT64 to, ID3D12Resource* source, UINT64 from, UINT64 bytes)
+{
+    ++s_since;
+    s_copy(list, destination, to, source, from, bytes);
+}
+
+static void STDMETHODCALLTYPE Dispatch(ID3D12GraphicsCommandList* list, UINT x, UINT y, UINT z)
+{
+    ++s_since;
+    s_dispatch(list, x, y, z);
+}
+
+static void STDMETHODCALLTYPE Indirect(ID3D12GraphicsCommandList* list,
+                                       ID3D12CommandSignature* signature, UINT most,
+                                       ID3D12Resource* arguments, UINT64 at, ID3D12Resource* counts,
+                                       UINT64 countAt)
+{
+    s_between += s_draws % PASS_DRAWS != 0 ? s_since : 0;
+    s_since = 0;
+    ++s_draws;
+    s_indirect(list, signature, most, arguments, at, counts, countAt);
+}
+
+// Writes an entry of the table, which lies in the runtime's read-only
+// data.
+static void Patch(void* entry, const void* method, size_t size)
 {
     DWORD old = 0;
-    void* entry = &s_listTable->ResourceBarrier;
-    if (VirtualProtect(entry, sizeof(barrier), PAGE_READWRITE, &old))
+    if (VirtualProtect(entry, size, PAGE_READWRITE, &old))
     {
-        memcpy(entry, &barrier, sizeof(barrier));
-        (void)VirtualProtect(entry, sizeof(barrier), old, &old);
+        memcpy(entry, method, size);
+        (void)VirtualProtect(entry, size, old, &old);
     }
 }
+
+#define PATCH(entry, method)                                                                       \
+    do                                                                                             \
+    {                                                                                              \
+        typeof(s_listTable->entry) value = (method);                                               \
+        Patch(&s_listTable->entry, &value, sizeof(value));                                         \
+    } while (0)
 
 // Wraps the table every kind of list shares, from a list made for it.
 static void Hook(mrhiDevice* device)
@@ -108,7 +164,13 @@ static void Hook(mrhiDevice* device)
     if (s_listTable != nullptr)
     {
         s_barrier = s_listTable->ResourceBarrier;
-        Patch(Barrier);
+        s_copy = s_listTable->CopyBufferRegion;
+        s_dispatch = s_listTable->Dispatch;
+        s_indirect = s_listTable->ExecuteIndirect;
+        PATCH(ResourceBarrier, Barrier);
+        PATCH(CopyBufferRegion, Copy);
+        PATCH(Dispatch, Dispatch);
+        PATCH(ExecuteIndirect, Indirect);
     }
 }
 
@@ -353,6 +415,133 @@ static void CheckBuffer(mrhiDevice* device)
     CHECK(mrhiDestroyBuffer(device, buffer) == mrhi_success, "the buffer ended");
 }
 
+// Whether the triangle's pipeline, whose vertex entry reads the vertex's
+// number, was made.
+static bool MakeTriangle(mrhiDevice* device, mrhiShaderId* shaderOut,
+                         mrhiGraphicsPipelineId* pipelineOut)
+{
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_triangleContainer;
+    shaderDef.byteCount = sizeof(s_triangleContainer);
+    mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
+    def.vertexEntry = "vs";
+    def.vertexEntryLength = 2;
+    def.fragmentEntry = "fs";
+    def.fragmentEntryLength = 2;
+    def.colorTargets[0].format = mrhi_formatRgba8Unorm;
+    def.colorTargetCount = 1;
+    mrhiRequestId request = {0};
+    mrhiDeviceNotification record;
+    bool made = mrhiCreateShader(device, &shaderDef, shaderOut) == mrhi_success;
+    def.shader = *shaderOut;
+    return made &&
+           mrhiCreateGraphicsPipeline(device, &def, pipelineOut, &request) == mrhi_success &&
+           mrhiDevice_TakeNotification(device, &record) == mrhi_success &&
+           record.kind == mrhi_devicePipelineReady && record.outcome == mrhi_success;
+}
+
+// Two passes of indirect draws and multi-draws from two buffers, whose
+// vertex entry reads the vertex's number: the driver's own work for a
+// pass's draws comes before the first.
+static void CheckDraws(mrhiDevice* device)
+{
+    mrhiShaderId shader = {0};
+    mrhiGraphicsPipelineId pipeline = {0};
+    CHECK(MakeTriangle(device, &shader, &pipeline), "a pipeline reading the vertex's number");
+    mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "a frame");
+    static const uint32_t kArguments[DRAWS][4] = {{3, 1, 0, 0}, {3, 1, 0, 0}, {3, 1, 0, 0},
+                                                  {3, 1, 0, 0}, {3, 1, 0, 0}, {3, 1, 0, 0},
+                                                  {3, 1, 0, 0}, {3, 1, 0, 0}};
+    mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+    bufferDef.size = sizeof(kArguments);
+    mrhiTextureDef targetDef = mrhiDefaultTextureDef();
+    targetDef.format = mrhi_formatRgba8Unorm;
+    targetDef.width = 8;
+    targetDef.height = 8;
+    mrhiResourceId buffers[2] = {{0}};
+    mrhiResourceId target = {0};
+    CHECK(mrhiDeclareBuffer(device, &bufferDef, &buffers[0]) == mrhi_success &&
+              mrhiDeclareBuffer(device, &bufferDef, &buffers[1]) == mrhi_success &&
+              mrhiDeclareTexture(device, &targetDef, &target) == mrhi_success,
+          "two buffers and a target");
+    mrhiAccess accesses[2];
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        accesses[i] = (mrhiAccess){
+            .resource = buffers[i],
+            .kind = mrhi_accessCopyDestination,
+            .range = {.mipCount = MRHI_REMAINING, .layerCount = MRHI_REMAINING},
+        };
+    }
+    mrhiPassDef writeDef = mrhiDefaultPassDef();
+    writeDef.passClass = mrhi_passTransfer;
+    writeDef.accesses = accesses;
+    writeDef.accessCount = 2;
+    mrhiPassId write = {0};
+    CHECK(mrhiAddPass(device, &writeDef, &write) == mrhi_success, "a pass writing them");
+    accesses[0].kind = mrhi_accessIndirect;
+    accesses[1].kind = mrhi_accessIndirect;
+    mrhiPassDef drawDef = mrhiDefaultPassDef();
+    drawDef.colorTargets[0] = (mrhiColorTarget){.resource = target, .load = mrhi_loadClear};
+    drawDef.colorTargetCount = 1;
+    drawDef.accesses = accesses;
+    drawDef.accessCount = 2;
+    drawDef.neverCull = true;
+    mrhiPassId draws[2] = {{0}};
+    CHECK(mrhiAddPass(device, &drawDef, &draws[0]) == mrhi_success &&
+              mrhiAddPass(device, &drawDef, &draws[1]) == mrhi_success &&
+              mrhiDevice_CompileFrame(device) == mrhi_success,
+          "two passes drawing from them");
+    CHECK(mrhiPass_Begin(device, write) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, write, buffers[0], 0, kArguments, sizeof(kArguments)) ==
+                  mrhi_success &&
+              mrhiPass_WriteBuffer(device, write, buffers[1], 0, kArguments, sizeof(kArguments)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, write) == mrhi_success,
+          "written");
+    for (uint32_t p = 0; p < 2; ++p)
+    {
+        static const float kRed[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+        bool drawn = mrhiPass_Begin(device, draws[p]) == mrhi_success &&
+                     mrhiPass_SetGraphicsPipeline(device, draws[p], pipeline) == mrhi_success &&
+                     mrhiPass_SetRootBlock(device, draws[p], 0, kRed, sizeof(kRed)) == mrhi_success;
+        for (uint32_t i = 0; i < DRAWS; ++i)
+        {
+            uint64_t at = i * sizeof(kArguments[0]);
+            drawn = drawn &&
+                    mrhiPass_DrawIndirect(device, draws[p], buffers[i % 2], at) == mrhi_success;
+        }
+        drawn = drawn &&
+                mrhiPass_DrawIndirectCount(device, draws[p], buffers[0], 0, (mrhiResourceId){0}, 0,
+                                           DRAWS) == mrhi_success &&
+                mrhiPass_DrawIndirectCount(device, draws[p], buffers[1], 0, (mrhiResourceId){0}, 0,
+                                           DRAWS) == mrhi_success;
+        CHECK(drawn && mrhiPass_End(device, draws[p]) == mrhi_success, "drawn");
+    }
+    s_draws = 0;
+    s_since = 0;
+    s_between = 0;
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success &&
+              mrhiRequest_WaitFrame(device, token, UINT64_C(10000000000)) == mrhi_success,
+          "the frame finished");
+    mrhiDeviceNotification record;
+    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+    {
+        CHECK(record.outcome == mrhi_success, "an answer a success");
+    }
+    CHECK(s_draws == 2 * PASS_DRAWS, "every draw recorded");
+    if (s_between != 0)
+    {
+        printf("%u barriers, copies and dispatches between draws\n", s_between);
+        CHECK(false, "a pass's own work before its first draw");
+    }
+    CHECK(mrhiDestroyGraphicsPipeline(device, pipeline) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
 static mrhiDevice* OpenDevice(mrhiInstance* instance)
 {
     mrhiAdapterRequestDef request = mrhiDefaultAdapterRequestDef();
@@ -392,9 +581,13 @@ int main(void)
     {
         Hook(device);
         CheckBuffer(device);
+        CheckDraws(device);
         if (s_listTable != nullptr)
         {
-            Patch(s_barrier);
+            PATCH(ResourceBarrier, s_barrier);
+            PATCH(CopyBufferRegion, s_copy);
+            PATCH(Dispatch, s_dispatch);
+            PATCH(ExecuteIndirect, s_indirect);
         }
         mrhiDestroyDevice(device);
     }
