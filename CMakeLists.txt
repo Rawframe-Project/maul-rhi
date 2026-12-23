@@ -30,6 +30,9 @@ if(NOT MAUL_RHI_LABELS)
     # Labels are still checked, then dropped: every target here sees it.
     add_compile_definitions(MAUL_RHI_LABELS=0)
 endif()
+# A check of the library, never a release build's: nothing may trust the
+# contents of memory it did not write.
+option(MAUL_RHI_REUSE_MEMORY "Hand the C library's freed blocks out again as they are" OFF)
 option(MAUL_RHI_COVERAGE "Instrument for gcov coverage" OFF)
 option(MAUL_RHI_FUZZ "Build the libFuzzer targets (Clang)" OFF)
 option(MAUL_RHI_SEAM "Build the check against Maul Window, fetched for it (test only)" OFF)
@@ -172,6 +175,16 @@ endif()
 # layer counts them.
 if(MAUL_RHI_TEST_DRIVER OR MAUL_RHI_VALIDATION)
     target_sources(maul-rhi PRIVATE src/frame_walk.c)
+endif()
+if(MAUL_RHI_REUSE_MEMORY)
+    target_sources(maul-rhi PRIVATE test/reused_memory.c)
+    set(maul_rhi_reused "${PROJECT_SOURCE_DIR}/test/reused_memory.h")
+    if(MSVC)
+        set(maul_rhi_reused "/FI${maul_rhi_reused}")
+    else()
+        list(PREPEND maul_rhi_reused -include)
+    endif()
+    set_property(SOURCE src/allocator.c APPEND PROPERTY COMPILE_OPTIONS ${maul_rhi_reused})
 endif()
 if(MAUL_RHI_VULKAN_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_vulkan.c src/vulkan_adapter.c src/vulkan_api.c src/vulkan_clear.c
