@@ -5,6 +5,62 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.40.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.40.0...v0.40.1) (2026-12-23)
+
+This release mends wrong drawing. A pass that goes back to an earlier
+pipeline without setting its tables again could draw with wrong ones or
+hang the device, on Direct3D 12, Vulkan and WebGPU. Programs that do so
+should take it.
+
+Programs have to be compiled again, as for every release before 1.0, and
+need no other change; shader cooks need none. The driver interface stays
+at version 24, but drivers built outside the tree have one more conformance
+case to pass, named below.
+
+### Fixed
+
+- A pass's tables stay set while it sets pipelines of other containers. A
+  pass that set a pipeline and its tables, then a pipeline of another
+  container, then the first again, and drew without setting the tables
+  again, read wrong tables, and could hang the device: on Direct3D 12
+  always, on Vulkan and WebGPU in some orders. Metal was right. It was so
+  since v0.0.1 on Direct3D 12. A program that sets its tables after each
+  change of pipeline never met it. Drivers built outside the tree have to
+  pass the new case `binding.kept_tables` in
+  `conformance/mustpass/spi-24.txt`. The driver interface's version stays
+  24, so one with the same fault is not refused when it is opened: run the
+  case.
+  ([#721](https://github.com/Rawframe-Project/maul-rhi/pull/721),
+  closes [#720](https://github.com/Rawframe-Project/maul-rhi/issues/720))
+- An empty table that the pipeline's shader lacks can be set on every
+  driver and does nothing, as in WebGPU. One past the shader's last table
+  stopped a debug build on Vulkan and left a release build with a set
+  layout that does not exist; by reading, WebGPU failed too. The core now
+  hands no driver an empty table. A driver built outside the tree must not
+  count on that, as an older core of the same interface still does.
+  ([#718](https://github.com/Rawframe-Project/maul-rhi/pull/718),
+  closes [#717](https://github.com/Rawframe-Project/maul-rhi/issues/717))
+
+### Changed
+
+- Recording a table costs the CPU less where its bindings come in the
+  order of the shader's slots. On the test driver, so without any GPU, a
+  table of 29 took 1,097 to 1,392 ns a call and takes 814 to 1,101: the
+  middle of 120 rounds, from the least to the greatest of four runs, on a
+  busy PC. One given backwards takes up to a tenth longer than before.
+  ([#714](https://github.com/Rawframe-Project/maul-rhi/pull/714))
+- On Vulkan, a table that differs from the last one of its place in a few
+  bindings has only those looked up, and one that equals it takes no new
+  descriptor set. A frame of 1,512 draws in 189 passes, with 378 tables of
+  29 of which 4 changed, took 555 ns a draw to submit and takes 501, the
+  lowest of eight runs each on AMD's integrated graphics. A GeForce was
+  not measured.
+  ([#715](https://github.com/Rawframe-Project/maul-rhi/pull/715))
+- On Vulkan, a frame without queries is no longer searched for them. That
+  search was 7.9% of the samples of the same frame's submission. A device
+  with a query set for pipeline statistics still pays for it.
+  ([#719](https://github.com/Rawframe-Project/maul-rhi/pull/719))
+
 ## [0.40.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.7...v0.40.0) (2026-12-23)
 
 Drivers built outside the tree have to change for this release: the
