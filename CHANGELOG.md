@@ -7,16 +7,54 @@ may change the API, the ABI and every data format.
 
 ## [0.41.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.40.1...v0.41.0) (2026-12-23)
 
+This release adds an option that shows a program where it reads parts of a
+transient nobody wrote.
+
+**Drivers built outside the tree have to be built again:** the driver
+interface is at version 25, and one built for another version is refused
+when it is opened. What they have to change is named below. Programs have
+to be compiled again, as for every release before 1.0, and need no other
+change; shader cooks need none.
 
 ### Added
 
-* **graph:** fill transients so that a part nobody wrote shows ([#726](https://github.com/Rawframe-Project/maul-rhi/issues/726)) ([8123fae](https://github.com/Rawframe-Project/maul-rhi/commit/8123fae7c0de9e11291600a71d4b62b410a03f09)), closes [#687](https://github.com/Rawframe-Project/maul-rhi/issues/687)
-* **metal:** tell a lost device's reason ([#722](https://github.com/Rawframe-Project/maul-rhi/issues/722)) ([fdb21b0](https://github.com/Rawframe-Project/maul-rhi/commit/fdb21b0dadd6693c9fe73466554502800fb3803f))
-
+- `mrhiDeviceDef.fillTransients`, off by default: in every frame, just
+  before the first pass that uses a declared buffer or texture, the library
+  fills all of it with a value that shows. A part no pass wrote then reads
+  as NaN in a floating point texture, magenta in a normalized one, set bits
+  in an integer or compressed one and in a buffer, and a depth of 0.8.
+  Without it such a part holds what an earlier frame left there, which can
+  look right for a long time. Never time a frame with it. A buffer with
+  indirect arguments gets zeros, but a shader that takes a loop's bound from
+  an unwritten part of another buffer may hang the GPU. On WebGPU a
+  multisampled floating point texture holds 65504, as no clear takes NaN
+  there. `mrhiResource_GetPlan` says in its new `fill` what each resource
+  was filled with, and `troubleshooting.md` tells how to use it all.
+  For drivers built outside the tree: `mrhiCommandClearBuffer` and
+  `mrhiCommandClearTexture` say in `b` what they write (`mrhiClearKind`), a
+  texture's clear may name a declared texture, and
+  `conformance/mustpass/spi-25.txt` has the new case
+  `transfers.filled_transients`.
+  ([#726](https://github.com/Rawframe-Project/maul-rhi/pull/726),
+  closes [#687](https://github.com/Rawframe-Project/maul-rhi/issues/687))
+- On Metal a device lost to a hang says so: the loss report's reason is
+  `mrhi_lossHung` where Metal names a timeout, or access taken away after too
+  many. It was always unknown, and any other loss still is, with Metal's
+  text as the message. The call that finds the loss may wait up to a quarter
+  of a second for the other work to end, once, even
+  `mrhiDevice_WaitNotification` with a timeout of 0. No real hang was made to
+  test this; the errors were made up.
+  ([#722](https://github.com/Rawframe-Project/maul-rhi/pull/722))
 
 ### Fixed
 
-* **pipeline:** count no refused pipeline among the lost ones ([#725](https://github.com/Rawframe-Project/maul-rhi/issues/725)) ([5f0e7f9](https://github.com/Rawframe-Project/maul-rhi/commit/5f0e7f9a9a79fd1a2b3a0d119f253559ad218aec)), closes [#724](https://github.com/Rawframe-Project/maul-rhi/issues/724)
+- A device lost inside a pipeline's creation, while other pipelines
+  compile, answers exactly those others. It gave an answer for the refused
+  pipeline, whose request the program never received, and could leave one of
+  the others without any, so that a program waiting for every answer waited
+  for ever.
+  ([#725](https://github.com/Rawframe-Project/maul-rhi/pull/725),
+  closes [#724](https://github.com/Rawframe-Project/maul-rhi/issues/724))
 
 ## [0.40.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.40.0...v0.40.1) (2026-12-23)
 
