@@ -12,7 +12,8 @@
 // with a lane per class each lane's batches'. Each pass class's batches
 // go to the queue of its family where the adapter has one
 // (mrhiVulkanQueueFamilies), the frame's first and last to the graphics
-// queue; and a submission refused after others were taken refuses the
+// queue; passes that follow what their queue has waited for already share
+// its batch; and a submission refused after others were taken refuses the
 // frame, and the next one runs. Skipped where there is no Vulkan 1.3
 // adapter, unless MAUL_RHI_REQUIRE_VULKAN is set.
 
@@ -20,6 +21,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 
+#include "crossed_frame.h"
 #include "test_harness.h"
 #include "vulkan_adapter.h"
 #include "vulkan_api.h"
@@ -67,6 +69,8 @@ static uint32_t s_takenCount;
 // device did not take).
 static uint32_t s_submits;
 static uint32_t s_failSubmitAt;
+// The batches the submissions held since the count was cleared.
+static uint32_t s_batches;
 static uint32_t s_queueFamilies[16];
 
 static VKAPI_ATTR VkResult VKAPI_CALL Begin(VkCommandBuffer commands,
@@ -132,6 +136,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL Submit(VkQueue queue, uint32_t count,
     {
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
+    s_batches += count;
     uint32_t family = UINT32_MAX;
     for (uint32_t i = 0; i < s_takenCount; ++i)
     {
@@ -590,6 +595,60 @@ static void CheckQueues(mrhiDevice* device, VkInstance made)
     }
 }
 
+// Submits the frame recorded and checks its batches: as many as given, or
+// the one of a device whose classes all run on one lane.
+static void SubmitCrossed(mrhiDevice* device, CrossedFrame* crossed, bool own, uint32_t batches)
+{
+    s_batches = 0;
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success &&
+              mrhiRequest_WaitFrame(device, token, UINT64_C(10000000000)) == mrhi_success,
+          "a frame across queues");
+    mrhiDeviceNotification record;
+    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+    {
+    }
+    CHECK(batches == 0 || s_batches == batches || (!own && s_batches == 1),
+          "a batch only for a wait its queue has not had");
+    CHECK(CrossedRead(device, crossed), "each pass read the last word written");
+}
+
+// Passes that follow another queue's take a batch of their own only for a
+// wait their queue has not had. Beside the frame's first batch, the game's
+// frame of forty passes has six: the two first uploads', each later one's,
+// and the graphics queue's up to each upload it waits for and after the
+// last. On three queues a wait for the transfer queue meets none for the
+// compute queue, whose second pass is waited for anew; where transfer
+// passes run on the compute queue, the first two share a batch. Each frame
+// runs twice, with one refused between, as what one waited for says
+// nothing in the next.
+static void CheckMetWaits(mrhiDevice* device, VkInstance made)
+{
+    uint32_t families[MRHI_PASS_CLASSES];
+    bool own = ClassQueues(device, made, families);
+    bool shared = own && families[mrhi_passTransfer] == families[mrhi_passGraphics];
+    CrossedFrame crossed;
+    MakeCrossed(device, &crossed);
+    SubmitCrossed(device, &crossed, own, 0);
+    for (int run = 0; run < 2; ++run)
+    {
+        RecordCrossed(device, &crossed, kGameFrame, sizeof(kGameFrame) / sizeof(kGameFrame[0]));
+        SubmitCrossed(device, &crossed, own, 7);
+        if (run == 0)
+        {
+            s_submits = 0;
+            s_failSubmitAt = 1;
+            CHECK(SubmitFrame(device, (mrhiQuerySetId){0}) == mrhi_errorCapacity,
+                  "a frame refused between");
+            s_failSubmitAt = 0;
+        }
+        RecordCrossed(device, &crossed, kThreeQueues,
+                      sizeof(kThreeQueues) / sizeof(kThreeQueues[0]));
+        SubmitCrossed(device, &crossed, own, shared ? 6 : 7);
+    }
+    EndCrossed(device, &crossed);
+}
+
 int main(void)
 {
     VkInstance made = MakeInstance();
@@ -621,6 +680,7 @@ int main(void)
     {
         CheckFailedBegins(device, timestamps);
         CheckQueues(device, made);
+        CheckMetWaits(device, made);
         if (timestamps)
         {
             CheckTimedRuns(device, made);
