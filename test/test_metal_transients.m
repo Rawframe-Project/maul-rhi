@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // The Metal driver's transients, seen from Metal's side: the suite counts
-// the textures and buffers the device makes, wrapping the two methods of
-// its class in this process. Frames one after another make their
+// the textures and buffers the device makes and the bytes of those alive,
+// wrapping the two methods of its class in this process. Frames one after another make their
 // transients once, frames that overlap once for each that runs, and one
 // of another size its own; a size that comes back is found again, one
 // unused for long is not, and neither are the sets that only overlapping
@@ -23,6 +23,7 @@
 
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,8 +50,33 @@ static uint32_t s_made;
 // The first objects made, held by the suite.
 static id<MTLResource> s_objects[OWN];
 
+// The bytes of the counted objects that are alive.
+static atomic_ullong s_alive;
+
+// Goes with the object it is tied to, and takes its bytes off the count.
+@interface Tied : NSObject
+{
+  @public
+    NSUInteger bytes;
+}
+@end
+
+@implementation Tied
+- (void)dealloc
+{
+    atomic_fetch_sub(&s_alive, bytes);
+    [super dealloc];
+}
+@end
+
 static id Noted(id object)
 {
+    static char s_key;
+    Tied* tied = [[Tied alloc] init];
+    tied->bytes = [(id<MTLResource>)object allocatedSize];
+    atomic_fetch_add(&s_alive, tied->bytes);
+    objc_setAssociatedObject(object, &s_key, tied, OBJC_ASSOCIATION_RETAIN);
+    [tied release];
     if (s_made < OWN)
     {
         s_objects[s_made] = [object retain];
@@ -312,15 +338,27 @@ static void CheckKept(mrhiDevice* device)
           "targets unused for long are gone");
     // As while a window is dragged: another size each frame.
     CHECK(RunSome(device, 64, LONG, 1) == 0, "one size alone");
-    NSUInteger before = s_metal.currentAllocatedSize;
+    unsigned long long before = atomic_load(&s_alive);
     (void)RunSome(device, 512, 1, 1);
-    NSUInteger frame = s_metal.currentAllocatedSize - before;
+    unsigned long long frame = atomic_load(&s_alive) - before;
     for (uint32_t i = 1; i < 6; ++i)
     {
         CHECK(RunSome(device, 512 + i * 16, 1, 1) == TARGETS, "each size its own");
     }
-    CHECK(s_metal.currentAllocatedSize - before < 3 * frame,
-          "but not all of them kept: as much again as one frame uses");
+    // The bytes of the objects alive, not the device's allocated size, in
+    // which the system may still count an object that is gone. A command
+    // buffer may hold its objects a little past its frame's end.
+    for (uint32_t i = 0; i < 2000 && atomic_load(&s_alive) >= before + 3 * frame; ++i)
+    {
+        usleep(1000); // hygiene: Metal's release, which no call waits for
+    }
+    unsigned long long alive = atomic_load(&s_alive);
+    if (alive >= before + 3 * frame)
+    {
+        printf("bytes alive: %llu before, %llu more with a frame, %llu now; allocated: %llu\n",
+               before, frame, alive, (unsigned long long)s_metal.currentAllocatedSize);
+    }
+    CHECK(alive < before + 3 * frame, "but not all of them kept: as much again as one frame uses");
 }
 
 static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
