@@ -54,7 +54,7 @@ The test-only option `MAUL_RHI_VULKAN_SPLIT_LANES` gives every class its lane ev
 What checks the lanes, each for its own part:
 
 - The core's assertions check the `waitFor` edges themselves against every use in the frame ([frame-graph.md](frame-graph.md)).
-- An assertion before each submission, in Debug and sanitizer builds, works the edges between lanes out again from the frame view and the passes' lanes and finds each in the submissions themselves: the batch holding a pass waits on the followed lane's semaphore for at least the value that the batch holding the followed pass, submitted before it, signals. A wait dropped in the recording or in the submission traps there.
+- An assertion before each submission, in Debug and sanitizer builds, works the edges between lanes out again from the frame view and the passes' lanes and finds each in the submissions themselves: the batch holding a pass, or an earlier one of its lane, waits on the followed lane's semaphore for at least the value that the batch holding the followed pass, submitted before it, signals. A wait dropped in the recording or in the submission traps there.
 - The `linux-lanes` cell runs every suite in the split build with those assertions on, under synchronization validation, which checks every barrier in the queue's order and the timeline semaphores' use.
 - `test_vulkan_frame` checks that each class's batches reach its family's queue and the frame's first and last the graphics queue, or with one family that the frame is one submission, and fails each submission in turn.
 - `hazards.pass_classes` reads back wrong values when a pass lands in a batch submitted before one it follows.

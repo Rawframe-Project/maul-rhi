@@ -64,10 +64,14 @@ static const CrossedPass kGameFrame[] = {
     CROSSED_DRAW(1, 0), CROSSED_DRAW(4, 0), CROSSED_DRAW(4, 0), CROSSED_DRAW(4, 0),
 };
 
-// Three queues: a wait for one of them meets none for another.
+// Three queues: a wait for one of them meets none for another. The first
+// pass to read the first upload comes after the second compute pass ended
+// its queue's list, and its queue has waited for that upload's list: it
+// opens a list that waits for nothing.
 static const CrossedPass kThreeQueues[] = {
-    CROSSED_UP(1),      CROSSED_COMPUTE(2), CROSSED_DRAW(1, 2), CROSSED_DRAW(2, 0),
-    CROSSED_COMPUTE(2), CROSSED_DRAW(1, 0), CROSSED_DRAW(2, 0), CROSSED_DRAW(1, 2),
+    CROSSED_UP(3),      CROSSED_UP(1),      CROSSED_COMPUTE(2),
+    CROSSED_DRAW(1, 2), CROSSED_DRAW(2, 0), CROSSED_COMPUTE(2),
+    CROSSED_DRAW(3, 0), CROSSED_DRAW(2, 0), CROSSED_DRAW(1, 2),
 };
 
 static void MakeCrossed(mrhiDevice* device, CrossedFrame* crossed)
