@@ -11,7 +11,10 @@
 // before; a lane's second command buffer waits for its first; a frame of
 // graphics passes alone commits one command buffer; and a native pass's
 // command buffer comes after one that only waits for what it follows,
-// and signals an event that the graphics work after it waits for.
+// and signals an event that the graphics work after it waits for. A pass
+// that writes an unsealed buffer is in a command buffer of its own that
+// waits for its lane's before, whose passes may have read the buffer
+// through a heap Metal does not see.
 // Every check reads its words back. Skipped where there is no Metal
 // adapter, unless MAUL_RHI_REQUIRE_METAL is set.
 
@@ -386,7 +389,7 @@ static mrhiPassId AddPass(mrhiDevice* device, mrhiPassClass passClass, const mrh
     def.neverCull = true;
     def.native = native;
     def.accesses = access;
-    def.accessCount = 1;
+    def.accessCount = access != nullptr ? 1 : 0;
     mrhiPassId pass = {0};
     CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a pass");
     return pass;
@@ -654,10 +657,40 @@ static mrhiComputePipelineId NoopPipeline(mrhiDevice* device, mrhiShaderId* shad
     return pipeline;
 }
 
+// Two async compute passes, one that declares nothing and, once the frame
+// has unsealed the buffer, one that writes it.
+static void CheckUnsealed(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipelineId pipeline)
+{
+    mrhiResourceId b = Begin(device, buffer);
+    CHECK(mrhiResource_Seal(device, b) == mrhi_success, "sealed");
+    Finish(device);
+    b = Begin(device, buffer);
+    mrhiPassId reader = AddPass(device, mrhi_passAsyncCompute, nullptr, false);
+    CHECK(mrhiResource_Unseal(device, b) == mrhi_success, "unsealed");
+    mrhiAccess write = Whole(b, mrhi_accessStorageReadWrite);
+    mrhiPassId writer = AddPass(device, mrhi_passAsyncCompute, &write, false);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the frame compiled");
+    Dispatch(device, reader, pipeline);
+    Dispatch(device, writer, pipeline);
+    Hook(device);
+    Finish(device);
+    const Seen* first = nullptr;
+    const Seen* second = nullptr;
+    (void)Committed(LANE_COMPUTE, 0, &first);
+    (void)Committed(LANE_COMPUTE, 1, &second);
+    CHECK(Committed(LANE_COMPUTE, UINT32_MAX, nullptr) == 2 && Encoded(first) > 0 &&
+              Encoded(second) > 0 && LaneWaitsFor(second, first),
+          "the write in a second command buffer that waits for the first");
+    Unhook();
+}
+
 static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
     def.adapter = adapter;
+    mrhiFeatures features;
+    CHECK(mrhiAdapter_GetFeatures(instance, adapter, &features) == mrhi_success, "the features");
+    def.features.bindlessSampling = features.bindlessSampling;
     def.label = LABEL;
     def.labelLength = strlen(LABEL);
     mrhiDevice* device = nullptr;
@@ -681,6 +714,10 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     CheckLanes(device, buffer, pipeline);
     CheckGraphics(device, buffer);
     CheckNative(device, buffer);
+    if (features.bindlessSampling)
+    {
+        CheckUnsealed(device, buffer, pipeline);
+    }
     CHECK(mrhiDestroyBuffer(device, buffer) == mrhi_success &&
               mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
               mrhiDestroyShader(device, shader) == mrhi_success,

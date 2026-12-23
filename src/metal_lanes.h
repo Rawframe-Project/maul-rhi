@@ -125,6 +125,8 @@ typedef struct mrhiMetalLanes
     id<MTLCommandBuffer> commands[mrhiMetalLaneCount];
     bool started[mrhiMetalLaneCount];
     uint32_t lastOf[MRHI_PASS_CLASSES];
+    // The frame's barriers looked at so far, which are in the passes' order.
+    uint32_t barrierAt;
 } mrhiMetalLanes;
 
 // Makes the async compute and transfer queues beside the device's, each
@@ -150,9 +152,9 @@ id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriver
                                          mrhiMetalCommits* commits);
 
 // Before a pass records: returns its lane's command buffer, in a new
-// batch where it follows another lane's pass, waiting first for the
-// timestamps the frame wrote so far to be settled where the pass
-// resolves some.
+// batch where it follows another lane's pass or takes an object out of
+// the sealed state, waiting first for the timestamps the frame wrote so
+// far to be settled where the pass resolves some.
 id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass,
                                         bool resolvesTimestamps);
 
