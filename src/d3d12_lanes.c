@@ -224,9 +224,10 @@ void mrhiD3d12BeginLanes(mrhiD3d12Lanes* lanes, mrhiD3d12LaneSlot* slot,
 // Starts a part on a lane: its list begun, which has no root signature
 // until a pipeline sets its own, and on the direct and compute lanes the
 // slot's shader-visible heaps set. Buffers start the part in the common
-// state they decayed to. A sealed one needs no more, though a heap may
-// read it in any pass without it being declared: D3D12 takes it from
-// there to each read by itself.
+// state they decayed to. A sealed one is counted in every read a heap may
+// make of it on the lane, since a heap may read one in any pass without it
+// being declared: D3D12 promotes it to those reads without a barrier, and
+// a pass that writes it after the frame unseals it needs one from them.
 static void BeginPart(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
 {
     mrhiD3d12Recorder* recorder = lanes->recorder;
@@ -273,6 +274,14 @@ static void BeginPart(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
         return;
     }
     ID3D12GraphicsCommandList_SetDescriptorHeaps(recorder->list, 2, lanes->heaps);
+    for (uint32_t i = 0; i < frame->resourceCount; ++i)
+    {
+        if (frame->resources[i].sealed && recorder->table[i].resource != nullptr &&
+            recorder->table[i].texture == nullptr)
+        {
+            mrhiD3d12Use(recorder, i + 1, mrhiD3d12BufferState(mrhi_stateSealed));
+        }
+    }
 }
 
 // Ends a lane's part, if one is recording, and adds it, then a list of

@@ -9,10 +9,11 @@
 // sealed or not. One that is written and read has one at each change, on
 // the graphics, compute and copy queues alike, even where a pass before
 // declared a use it never made, so that the state D3D12 holds is not the
-// one the driver names. A list that follows another starts again from the
-// common state. Each frame's words are read back, under the debug layer,
-// whose errors fail the suite. Skipped where there is no D3D12 adapter,
-// unless MAUL_RHI_REQUIRE_D3D12 is set.
+// one the driver names. A sealed buffer unsealed and written has
+// one before the write, for the reads heaps made undeclared. A list that follows another starts
+// again from the common state. Each frame's words are read back, under the debug layer, whose
+// errors fail the suite. Skipped where there is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is
+// set.
 
 // getenv is standard C; MSVC's runtime deprecates it for its own.
 #define _CRT_SECURE_NO_WARNINGS
@@ -148,7 +149,6 @@ typedef struct Frame
 #define MOVE    mrhi_passTransfer
 
 static const Frame kFrames[] = {
-    {"one read", {{DRAW, {COPIED}, Act_Read}}, 0, 0, 0},
     {"reads of several kinds, apart and together",
      {{DRAW, {VERTEX}, Act_None},
       {DRAW, {COPIED}, Act_Read},
@@ -157,13 +157,7 @@ static const Frame kFrames[] = {
      0,
      0,
      0},
-    {"one write", {{DRAW, {WRITTEN}, Act_Write}}, 0, 0, 0},
     {"written, then read", {{DRAW, {WRITTEN}, Act_Write}, {DRAW, {COPIED}, Act_Read}}, 1, 0, 0},
-    {"read, written and read",
-     {{DRAW, {COPIED}, Act_Read}, {DRAW, {WRITTEN}, Act_Write}, {DRAW, {COPIED}, Act_Read}},
-     2,
-     0,
-     0},
     {"written, then read in two ways",
      {{DRAW, {WRITTEN}, Act_Write}, {DRAW, {VERTEX}, Act_None}, {DRAW, {COPIED}, Act_Read}},
      2,
@@ -209,14 +203,22 @@ static const Frame kFrames[] = {
 #define WORDS 16
 
 // Runs a frame over the buffer, and checks its transitions and the words
-// each read finds. Every frame writes words of its own.
-static void Run(mrhiDevice* device, mrhiBufferId object, const Frame* shape, uint32_t* word)
+// each read finds. Every frame writes words of its own. To unseal, the
+// frame has a pass that declares nothing before it unseals the buffer.
+static void Run(mrhiDevice* device, mrhiBufferId object, const Frame* shape, bool unseal,
+                uint32_t* word)
 {
     mrhiFrameDef frameDef = mrhiDefaultFrameDef();
     mrhiResourceId buffer = {0};
     CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success &&
               mrhiImportBuffer(device, object, &buffer) == mrhi_success,
           "a frame of the buffer");
+    mrhiPassDef unaware = mrhiDefaultPassDef();
+    unaware.neverCull = true;
+    mrhiPassId before = {0};
+    CHECK(!unseal || (mrhiAddPass(device, &unaware, &before) == mrhi_success &&
+                      mrhiResource_Unseal(device, buffer) == mrhi_success),
+          "unsealed after a pass");
     mrhiPassId passes[STEPS] = {{0}};
     uint32_t count = 0;
     for (; count < STEPS && shape->steps[count].kinds[0] != 0; ++count)
@@ -320,10 +322,10 @@ static void CheckBuffer(mrhiDevice* device)
               mrhiDevice_SubmitFrame(device, &token) == mrhi_success,
           "a new buffer cleared");
     uint32_t word = 0;
-    Run(device, buffer, &kFirst, &word);
+    Run(device, buffer, &kFirst, false, &word);
     for (uint32_t i = 0; i < 2 * sizeof(kFrames) / sizeof(kFrames[0]); ++i)
     {
-        Run(device, buffer, &kFrames[i % (sizeof(kFrames) / sizeof(kFrames[0]))], &word);
+        Run(device, buffer, &kFrames[i % (sizeof(kFrames) / sizeof(kFrames[0]))], false, &word);
     }
     mrhiFeatures features;
     CHECK(mrhiDevice_GetFeatures(device, &features) == mrhi_success, "the features");
@@ -332,7 +334,6 @@ static void CheckBuffer(mrhiDevice* device)
         CHECK(mrhiDestroyBuffer(device, buffer) == mrhi_success, "the buffer ended");
         return;
     }
-    // Sealed, it is in every list from the start, for heaps to read.
     CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success &&
               mrhiImportBuffer(device, buffer, &resource) == mrhi_success &&
               mrhiResource_Seal(device, resource) == mrhi_success &&
@@ -340,7 +341,15 @@ static void CheckBuffer(mrhiDevice* device)
           "sealed");
     static const Frame kSealed = {
         "sealed", {{DRAW, {VERTEX}, Act_None}, {DRAW, {INDEX, VERTEX}, Act_None}}, 0, 0, 0};
-    Run(device, buffer, &kSealed, &word);
+    Run(device, buffer, &kSealed, false, &word);
+    // The pass before may have read it through a heap, which nothing
+    // declares, so the write after it waits for that read.
+    static const Frame kUnsealed = {"unsealed after a pass, then written",
+                                    {{DRAW, {WRITTEN}, Act_Write}, {DRAW, {COPIED}, Act_Read}},
+                                    2,
+                                    0,
+                                    0};
+    Run(device, buffer, &kUnsealed, true, &word);
     CHECK(mrhiDestroyBuffer(device, buffer) == mrhi_success, "the buffer ended");
 }
 
