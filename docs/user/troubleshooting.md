@@ -36,7 +36,7 @@ A part of a transient that no pass wrote holds whatever its memory held, often w
 
 A black, magenta or flickering place in the image then names a pass that reads what nobody wrote. Three kinds of transient are left alone, as nothing in them could be read unwritten: one whose first pass clears it whole and keeps that, a texture the plan calls `transient`, and one no kept pass uses.
 
-- **Never time a frame with it.** It adds a pass before many of the program's, writes memory the program does not, and makes the device's tables larger. Without it, none of that happens.
+- **Never time a frame with it.** It adds a pass before many of the program's, writes memory the program does not, and makes the device's tables larger. Without it, none of that happens. A normalized texture is also made as a render target, which its fill needs, so the driver may give it another size or alignment; apart from that, transients share memory as they do without the option.
 - **A loop can run very long.** A shader that takes a loop's bound or a count from an unwritten part of a buffer reads the greatest integer, and may hang the GPU. Only buffers with indirect arguments are kept from that, by their zeros: where one of them reads as zeros, nobody may have written it.
 - **On WebGPU** a multisampled floating point texture holds 65504 instead of NaN, which no clear takes there.
 

@@ -283,7 +283,7 @@ static void TestRoom(void)
 
 // What a frame of random passes came to on one device.
 #define RANDOM_PASSES    12u
-#define RANDOM_RESOURCES 6u
+#define RANDOM_RESOURCES 9u
 typedef struct Outcome
 {
     mrhiResult compiled;
@@ -299,8 +299,9 @@ static uint32_t Next(uint32_t* state)
     return *state >> 16;
 }
 
-// Random passes over buffers and textures, compiled twice where the first
-// is refused, as a program may.
+// Random passes over buffers, textures and targets whose first pass clears
+// them whole, which are not filled; compiled twice where the first is
+// refused, as a program may.
 static Outcome Try(mrhiDevice* device, uint32_t seed)
 {
     static const mrhiAccessKind kWrites[] = {mrhi_accessStorageWrite, mrhi_accessCopyDestination};
@@ -314,24 +315,45 @@ static Outcome Try(mrhiDevice* device, uint32_t seed)
     Begin(device);
     for (uint32_t r = 0; r < RANDOM_RESOURCES; ++r)
     {
-        resources[r] = r % 2 == 0 ? Buffer(device, 256 * (1 + Next(&state) % 4))
-                                  : Texture(device, mrhi_formatR32Float, 1 + Next(&state) % 3, 1);
+        uint32_t size = Next(&state);
+        resources[r] = r % 3 == 0   ? Buffer(device, 256 * (1 + size % 4))
+                       : r % 3 == 1 ? Texture(device, mrhi_formatR32Float, 1 + size % 3, 1)
+                                    : Texture(device, mrhi_formatRgba16Float, 1, 1);
     }
     for (uint32_t p = 0; p < RANDOM_PASSES; ++p)
     {
         uint32_t r = Next(&state) % RANDOM_RESOURCES;
-        uint32_t other = (r + 1 + Next(&state) % (RANDOM_RESOURCES - 1)) % RANDOM_RESOURCES;
-        const mrhiResourceId used[2] = {resources[r], resources[other]};
-        mrhiAccessKind kinds[2];
-        const uint32_t slots[2] = {r, other};
+        const uint32_t slots[2] = {r, (r + 1 + Next(&state) % (RANDOM_RESOURCES - 1)) %
+                                          RANDOM_RESOURCES};
+        mrhiAccess accesses[2] = {0};
+        mrhiPassDef def = mrhiDefaultPassDef();
+        def.accesses = accesses;
+        def.neverCull = Next(&state) % 3 == 0;
         for (int i = 0; i < 2; ++i)
         {
-            // A texture is read and written in one state by few formats.
-            bool read = written[slots[i]] && Next(&state) % 2 == 0;
-            kinds[i] = read ? kReads[Next(&state) % 3] : kWrites[Next(&state) % 2];
-            written[slots[i]] = true;
+            uint32_t slot = slots[i];
+            bool read = written[slot] && Next(&state) % 2 == 0;
+            uint32_t kind = Next(&state);
+            if (slot % 3 == 2 && !read)
+            {
+                def.colorTargets[def.colorTargetCount++] = (mrhiColorTarget){
+                    .resource = resources[slot],
+                    .load = written[slot] ? mrhi_loadKeep : mrhi_loadClear,
+                };
+            }
+            else
+            {
+                accesses[def.accessCount++] = (mrhiAccess){
+                    .resource = resources[slot],
+                    .kind = slot % 3 == 2 ? mrhi_accessSampled
+                            : read        ? kReads[kind % 3]
+                                          : kWrites[kind % 2],
+                    .range = {.mipCount = MRHI_REMAINING, .layerCount = MRHI_REMAINING},
+                };
+            }
+            written[slot] = true;
         }
-        passes[p] = Use(device, used, kinds, 2, Next(&state) % 3 == 0);
+        CHECK(mrhiAddPass(device, &def, &passes[p]) == mrhi_success, "a pass");
     }
     outcome.compiled = mrhiDevice_CompileFrame(device);
     if (outcome.compiled != mrhi_success)

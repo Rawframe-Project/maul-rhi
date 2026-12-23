@@ -130,9 +130,10 @@ MRHI_NODISCARD static bool PlaceOne(mrhiDevice* device, mrhiFrameResource* resou
     return true;
 }
 
-// Lists the declared resources kept passes use, unplaced, by first pass
-// and then by slot: a list for each first pass, filled from the last slot
-// back, then joined from the last pass back.
+// Lists the declared resources kept passes use, unplaced, by the program's
+// first pass and then by slot, so that fills change no order: a list for
+// each first pass, filled from the last slot back, then joined from the
+// last pass back.
 static void ListDeclared(mrhiDevice* device)
 {
     uint32_t* heads = device->frameCounts;
@@ -149,8 +150,11 @@ static void ListDeclared(mrhiDevice* device)
         bool declared = resource->kind == mrhiFrameTexture || resource->kind == mrhiFrameBuffer;
         if (declared && resource->firstPass != 0)
         {
-            resource->nextPlaced = heads[resource->firstPass];
-            heads[resource->firstPass] = slot;
+            // A filled one is used first by the library's pass before the
+            // program's, which must not put it before the others of that.
+            uint32_t first = resource->firstPass + (resource->fill != mrhi_transientFillNone);
+            resource->nextPlaced = heads[first];
+            heads[first] = slot;
         }
     }
     device->framePlaced = 0;
