@@ -2,10 +2,13 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // Passes of many indirect dispatches on a native driver, for a suite that
-// counts what the driver records between two of them: each writes a range
+// counts what the driver records between two of them: each writes a part
 // of its own, every third has too many workgroups and writes nothing, and
-// what they wrote is read back. Their counts lie in two buffers, which
-// take memory a smaller one held earlier in the frame, past its end.
+// what they wrote is read back. In the first pass each binds its part, so
+// that none waits for another. In the second each binds the next one's too,
+// so that every one waits for the one before it. Their counts lie in two
+// buffers, which take memory a smaller one held earlier in the frame, past
+// its end.
 
 #ifndef MAUL_RHI_TEST_GUARDED_RUN_H
 #define MAUL_RHI_TEST_GUARDED_RUN_H
@@ -23,6 +26,13 @@
 #define RUN_PASSES     2
 #define RUN_DISPATCHES 8
 #define RUN_APART      256
+
+// The barriers between the dispatches of both passes: one before each but
+// the first of the second.
+#define RUN_WAITS (RUN_DISPATCHES - 1)
+
+// The bytes the passes write.
+#define RUN_OUTPUT (RUN_PASSES * RUN_DISPATCHES * RUN_APART)
 
 // The place of a dispatch's counts in its buffer, past the small buffer.
 #define RUN_SMALL     256
@@ -75,7 +85,7 @@ static void CheckGuardedRun(mrhiDevice* device, void (*clear)(void))
     mrhiBufferDef countsDef = mrhiDefaultBufferDef();
     countsDef.size = RUN_BYTES;
     mrhiBufferDef outputDef = mrhiDefaultBufferDef();
-    outputDef.size = RUN_PASSES * RUN_DISPATCHES * RUN_APART;
+    outputDef.size = RUN_OUTPUT + RUN_APART;
     mrhiResourceId small[2] = {{0}};
     mrhiResourceId counts[2] = {{0}};
     mrhiResourceId output = {0};
@@ -132,7 +142,7 @@ static void CheckGuardedRun(mrhiDevice* device, void (*clear)(void))
                 .slot = 0,
                 .resource = output,
                 .offset = (p * RUN_DISPATCHES + i) * (uint64_t)RUN_APART,
-                .size = 32,
+                .size = p == 0 ? 32 : RUN_APART + 32,
             };
             dispatched = dispatched &&
                          mrhiPass_SetBindings(device, passes[p], 0, &binding, 1) == mrhi_success &&
@@ -143,8 +153,7 @@ static void CheckGuardedRun(mrhiDevice* device, void (*clear)(void))
     }
     mrhiRequestId result = {0};
     CHECK(mrhiPass_Begin(device, read) == mrhi_success &&
-              mrhiPass_ReadBuffer(device, read, output, 0, outputDef.size, &result) ==
-                  mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, output, 0, RUN_OUTPUT, &result) == mrhi_success &&
               mrhiPass_End(device, read) == mrhi_success,
           "the output read");
     clear();

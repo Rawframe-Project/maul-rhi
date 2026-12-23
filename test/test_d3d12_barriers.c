@@ -14,9 +14,9 @@
 // again from the common state. Each frame's words are read back. A pass of
 // indirect draws that read the vertex's number has no barrier, copy or
 // dispatch between two draws, seen through the lists' other methods, and
-// neither has one of indirect dispatches that share nothing written. All
-// under the debug layer, whose errors fail the suite. Skipped where there
-// is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
+// neither has one of indirect dispatches that share nothing written, while
+// one whose dispatches do has a barrier before each. All under the debug layer, whose errors fail
+// the suite. Skipped where there is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
 
 // getenv is standard C; MSVC's runtime deprecates it for its own.
 #define _CRT_SECURE_NO_WARNINGS
@@ -451,17 +451,18 @@ static void ClearCounts(void)
     s_between = 0;
 }
 
-// Two passes of indirect dispatches that each write a range of their own:
-// none waits for another, and the driver's own work comes before the first.
+// Two passes of indirect dispatches: those of the first share nothing and
+// take no barrier, those of the second each wait for the one before by one,
+// and the driver's own work comes before a pass's first.
 static void CheckDispatches(mrhiDevice* device)
 {
     s_perPass = RUN_DISPATCHES;
     CheckGuardedRun(device, ClearCounts);
     CHECK(s_draws == RUN_PASSES * RUN_DISPATCHES, "every dispatch recorded");
-    if (s_between != 0)
+    if (s_between != RUN_WAITS)
     {
         printf("%u barriers, copies and dispatches between dispatches\n", s_between);
-        CHECK(false, "nothing between two dispatches");
+        CHECK(false, "one barrier before each dispatch that waits, and nothing else");
     }
 }
 
