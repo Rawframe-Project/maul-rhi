@@ -14,7 +14,8 @@
 // without running anything, and the next runs; and a frame whose last
 // signal fails, its work held behind a fence of the suite's, is waited
 // for before its device goes, so nothing the GPU still reads is
-// released. A transfer pass that clears runs on the compute queue, and
+// released. Passes that follow what their queue has waited for already
+// share its list. A transfer pass that clears runs on the compute queue, and
 // clears past a slot's views zero their words too. Under the debug layer,
 // whose errors fail the suite; the checks holding a queue behind a
 // fence the suite signals from the CPU run apart, as main says. Skipped
@@ -25,6 +26,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 
+#include "crossed_frame.h"
 #include "d3d12_debug.h"
 #include "test_harness.h"
 
@@ -585,6 +587,57 @@ static void CheckClassOrder(mrhiDevice* device, mrhiBufferId buffer, mrhiTexture
     Unhook();
 }
 
+// The waits a kind of queue took since the hooks went in.
+static uint32_t WaitCount(D3D12_COMMAND_LIST_TYPE queue)
+{
+    uint32_t waits = 0;
+    for (uint32_t i = 0; i < s_callCount; ++i)
+    {
+        waits += s_calls[i].kind == CALL_WAIT && s_calls[i].queue == queue ? 1 : 0;
+    }
+    return waits;
+}
+
+// Passes that follow another queue's take a list of their own only for a
+// wait their queue has not had. The game's frame of forty passes runs six
+// lists: the two first uploads', each later one's, and the direct queue's
+// up to each upload it waits for and after the last. On three queues a
+// wait for the copy queue meets none for the compute queue, whose second
+// pass is waited for anew. Each frame runs twice, as what one waited for
+// says nothing in the next.
+static void CheckMetWaits(mrhiDevice* device)
+{
+    CrossedFrame crossed;
+    MakeCrossed(device, &crossed);
+    Finish(device);
+    for (int run = 0; run < 2; ++run)
+    {
+        RecordCrossed(device, &crossed, kGameFrame, sizeof(kGameFrame) / sizeof(kGameFrame[0]));
+        Hook(device);
+        Finish(device);
+        CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 3 &&
+                  Runs(D3D12_COMMAND_LIST_TYPE_COMPUTE) == 0 &&
+                  Runs(D3D12_COMMAND_LIST_TYPE_DIRECT) == 3,
+              "six lists for forty passes");
+        CHECK(WaitCount(D3D12_COMMAND_LIST_TYPE_DIRECT) == 3, "a wait for each upload it needs");
+        Unhook();
+        CHECK(CrossedRead(device, &crossed), "each pass read the last word written");
+        RecordCrossed(device, &crossed, kThreeQueues,
+                      sizeof(kThreeQueues) / sizeof(kThreeQueues[0]));
+        Hook(device);
+        Finish(device);
+        CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 1 &&
+                  Runs(D3D12_COMMAND_LIST_TYPE_COMPUTE) == 2 &&
+                  Runs(D3D12_COMMAND_LIST_TYPE_DIRECT) == 3,
+              "six lists on three queues");
+        CHECK(WaitCount(D3D12_COMMAND_LIST_TYPE_DIRECT) == 3,
+              "the copy queue waited for once and the compute queue twice");
+        Unhook();
+        CHECK(CrossedRead(device, &crossed), "each pass read the last word written");
+    }
+    EndCrossed(device, &crossed);
+}
+
 // A frame whose compute list D3D12 makes not fails with nothing run, and
 // the same frame then runs.
 static void CheckFailedList(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipelineId pipeline)
@@ -751,6 +804,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, bool fail
     if (failing)
     {
         CheckFailedList(device, buffer, pipeline);
+        CheckMetWaits(device);
     }
     else
     {
@@ -758,6 +812,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, bool fail
         CheckLanes(device, buffer, pipeline);
         CheckTextures(device, texture);
         CheckClassOrder(device, buffer, texture, pipeline);
+        CheckMetWaits(device);
     }
     CHECK(mrhiDestroyTexture(device, texture) == mrhi_success &&
               mrhiDestroyBuffer(device, buffer) == mrhi_success &&

@@ -485,8 +485,9 @@ MRHI_NODISCARD [[maybe_unused]] static bool WaitsOn(const VkSubmitInfo2* info,
 
 // Whether the submissions hold every edge of the frame view between
 // lanes: a pass that follows a pass of another lane, by its waitFor or as
-// the pass of its class before it, is in a batch that waits for the value
-// the followed pass's batch, submitted before it, signals. Worked out
+// the pass of its class before it, is in a batch that waits, or follows one
+// of its lane that waits, for the value the followed pass's batch,
+// submitted before that one, signals. Worked out
 // again from the passes' waitFor, their lanes and the submissions
 // themselves, apart from the batches' own waits; only an assertion calls
 // it.
@@ -510,7 +511,13 @@ MRHI_NODISCARD [[maybe_unused]] static bool HoldsFollows(const mrhiVulkanFrames*
             VkSemaphore lane = frames->lanes[frames->passLanes[followed]];
             uint32_t earlier = frames->passBatches[followed];
             uint64_t value = earlier == 0 ? 0 : SignalOn(&slot->infos[earlier - 1], lane);
-            if (earlier >= held || value == 0 || !WaitsOn(&slot->infos[held - 1], lane, value))
+            bool waits = false;
+            for (uint32_t b = earlier; b < held; ++b)
+            {
+                waits = waits || (slot->batches[b].lane == slot->batches[held - 1].lane &&
+                                  WaitsOn(&slot->infos[b], lane, value));
+            }
+            if (earlier >= held || value == 0 || !waits)
             {
                 return false;
             }
