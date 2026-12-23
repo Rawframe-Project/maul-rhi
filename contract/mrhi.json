@@ -20460,7 +20460,7 @@
           "kind": "function",
           "name": "pass_set_bindings",
           "object": "pass",
-          "doc": "Sets every slot of one binding table for later draws or dispatches, checked against the pass's pipeline and its declared accesses.",
+          "doc": "Sets every slot of one binding table for later draws or dispatches, checked against the pass's pipeline and its declared accesses. The table stays set for the pass's pipelines of the same container until the pass sets it again, also while it sets pipelines of other containers.",
           "returns": {
             "type": "result",
             "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device or bindings with a count, a pass that copies, bindings that are not exactly the table's slots in the shader, a binding its slot's kind does not take (a range out of bounds, a view invalid for its texture or of another kind, format or sample type, a sampler of another kind), or a resource the pass declares no covering access of the needed kind for; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource or sampler that is not live; `mrhi_errorState` for a pass that is not recording or has no pipeline set; `mrhi_errorUnsupported` for a table past the adapter's bindingTables, or a range off the adapter's offset alignment or past its binding size; `mrhi_errorCapacity` for a table or a range past the device's limits within the adapter's, or when the frame's commands are full."

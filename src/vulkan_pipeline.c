@@ -161,6 +161,7 @@ mrhiResult mrhiVulkanMakeLayout(mrhiVulkanPipelines* pipelines, const mrhiReflec
                                 VkShaderStageFlags rootStages, mrhiVulkanPipeline* pipelineOut)
 {
     *pipelineOut = (mrhiVulkanPipeline){0};
+    memcpy(pipelineOut->digest, reflection->digest, MRHI_DIGEST_BYTES);
     // A container reading heaps has the heap's set after every table's,
     // empty layouts standing for the tables it lacks.
     bool heap = reflection->heapUses != 0;

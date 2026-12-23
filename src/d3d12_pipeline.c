@@ -138,6 +138,7 @@ mrhiResult mrhiD3d12CreateShader(mrhiD3d12Pipelines* pipelines, const mrhiShader
         .constantCount = container->constantCount,
         .bindings = (const mrhiD3d12Binding*)(block + room.bindings),
     };
+    memcpy(shader->digest, container->digest, MRHI_DIGEST_BYTES);
     FillShader(shader, &room, container);
     mrhiResult status = mrhiD3d12MakeRoot(
         pipelines->allocator, pipelines->api, pipelines->device, container, &shader->layout,
@@ -247,6 +248,7 @@ static uint32_t NewPipeline(mrhiD3d12Pipelines* pipelines, const mrhiD3d12Shader
         .bindings = (const mrhiD3d12Binding*)block,
         .constants = block != nullptr ? (uint32_t*)(block + bindingBytes) : nullptr,
     };
+    memcpy(pipelines->pipelines[handle - 1].digest, shader->digest, MRHI_DIGEST_BYTES);
     return handle;
 }
 

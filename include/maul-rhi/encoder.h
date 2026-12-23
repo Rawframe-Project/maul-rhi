@@ -214,7 +214,9 @@ extern "C"
                                                                    mrhiComputePipelineId pipeline);
 
     /// Sets every slot of one binding table for later draws or dispatches,
-    /// checked against the pass's pipeline and its declared accesses.
+    /// checked against the pass's pipeline and its declared accesses. The table
+    /// stays set for the pass's pipelines of the same container until the pass
+    /// sets it again, also while it sets pipelines of other containers.
     ///
     /// @param device    The device.
     /// @param pass      The pass, recording, with a pipeline set.

@@ -25,6 +25,7 @@ typedef struct mrhiD3d12Shader
 {
     ID3D12RootSignature* root;
     mrhiD3d12Layout layout;
+    uint8_t digest[MRHI_DIGEST_BYTES];
     size_t bytes;
     unsigned char* block;
     uint32_t entryCount;
@@ -49,6 +50,9 @@ typedef struct mrhiD3d12Pipeline
     ID3D12CommandSignature* draw;
     ID3D12CommandSignature* drawIndexed;
     mrhiD3d12Layout layout;
+    // Its container's: pipelines of one have the same layout, though each
+    // shader made from it has a root signature of its own.
+    uint8_t digest[MRHI_DIGEST_BYTES];
     bool compute;
     bool vertexInfo;
     D3D_PRIMITIVE_TOPOLOGY topology;

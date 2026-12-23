@@ -31,6 +31,7 @@ binding.compute_split
 binding.constants
 binding.names
 binding.many_tables
+binding.kept_tables
 binding.heaps
 binding.dispatch_past_limit
 hazards.aliasing

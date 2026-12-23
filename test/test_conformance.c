@@ -35,6 +35,7 @@
 #include "shaders/f16_container.h"
 #include "shaders/instanced_container.h"
 #include "shaders/int64_container.h"
+#include "shaders/lone_table_container.h"
 #include "shaders/multiview_container.h"
 #include "shaders/names_container.h"
 #include "shaders/split_tables_container.h"
@@ -626,6 +627,7 @@ static Case s_cases[] = {
     {"binding.constants", 0, 0},
     {"binding.names", 0, 0},
     {"binding.many_tables", 0, 0},
+    {"binding.kept_tables", 0, 0},
     {"binding.heaps", 0, 0},
     {"binding.dispatch_past_limit", 0, 0},
     {"hazards.aliasing", 0, 0},
@@ -2450,13 +2452,13 @@ static void CheckStorageBindings(mrhiDevice* device, bool readBack)
           "destroyed");
 }
 
-// The split_tables container's pipeline, which writes the word its first
-// table reads, plus one, to its third's.
-static mrhiComputePipelineId MakeSplitTables(mrhiDevice* device, mrhiShaderId* shaderOut)
+// A pipeline of a container's compute entry "cs", with its shader.
+static mrhiComputePipelineId MakeTables(mrhiDevice* device, const uint8_t* container, size_t bytes,
+                                        mrhiShaderId* shaderOut)
 {
     mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
-    shaderDef.bytes = s_split_tablesContainer;
-    shaderDef.byteCount = sizeof(s_split_tablesContainer);
+    shaderDef.bytes = container;
+    shaderDef.byteCount = bytes;
     CHECK(mrhiCreateShader(device, &shaderDef, shaderOut) == mrhi_success, "the shader");
     mrhiComputePipelineDef pipelineDef = mrhiDefaultComputePipelineDef();
     pipelineDef.shader = *shaderOut;
@@ -2468,6 +2470,13 @@ static mrhiComputePipelineId MakeSplitTables(mrhiDevice* device, mrhiShaderId* s
           "its pipeline");
     AwaitPipelines(device, 1, 0);
     return pipeline;
+}
+
+// The split_tables container's pipeline, which writes the word its first
+// table reads, plus one, to its third's.
+static mrhiComputePipelineId MakeSplitTables(mrhiDevice* device, mrhiShaderId* shaderOut)
+{
+    return MakeTables(device, s_split_tablesContainer, sizeof(s_split_tablesContainer), shaderOut);
 }
 
 // The ranges of a buffer that CheckManyTables binds, more in both of its
@@ -4071,6 +4080,182 @@ static void CheckCulledDraw(Scene* scene)
           "destroyed");
 }
 
+// How a pass of CheckKeptTables sets another pipeline between the setting
+// of a pipeline's tables and its dispatch.
+typedef enum Between
+{
+    // One that reads table 1, where the first reads 0 and 2: set only, or
+    // with its table and a dispatch, whose table lies between those two.
+    BETWEEN_SET,
+    BETWEEN_LOWER,
+    // One that reads tables 0 and 2 and lacks the first's, 1: the same two.
+    BETWEEN_GAP,
+    BETWEEN_AROUND,
+    // One of another shader of the first's own container, which the last
+    // dispatch then goes by, with the tables set for the first.
+    BETWEEN_TWIN,
+    BETWEENS,
+} Between;
+
+// A pipeline's tables stay set while pipelines of other tables are set, as
+// in WebGPU: in each pass a pipeline has its tables set, another follows,
+// and the first dispatches with none of its tables set again. A word of a
+// range of its own shows each dispatch.
+static void CheckKeptTables(mrhiDevice* device)
+{
+    mrhiShaderId shaders[3] = {{0}};
+    const mrhiComputePipelineId split = MakeSplitTables(device, &shaders[0]);
+    const mrhiComputePipelineId twin = MakeSplitTables(device, &shaders[1]);
+    const mrhiComputePipelineId lone =
+        MakeTables(device, s_lone_tableContainer, sizeof(s_lone_tableContainer), &shaders[2]);
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
+    mrhiResourceId input = Declared(device, RANGE);
+    mrhiResourceId output = Declared(device, 2 * BETWEENS * RANGE);
+    const mrhiAccess fills[2] = {Whole(input, mrhi_accessCopyDestination),
+                                 Whole(output, mrhi_accessCopyDestination)};
+    mrhiPassId fill = CopyPass(device, fills, 2);
+    const mrhiAccess uses[2] = {Whole(input, mrhi_accessStorageRead),
+                                Whole(output, mrhi_accessStorageReadWrite)};
+    mrhiPassId passes[BETWEENS];
+    for (uint32_t b = 0; b < BETWEENS; ++b)
+    {
+        passes[b] = CopyPass(device, uses, 2);
+    }
+    const mrhiAccess reads = Whole(output, mrhi_accessCopySource);
+    mrhiPassId read = CopyPass(device, &reads, 1);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    const uint32_t value = 41;
+    CHECK(mrhiPass_Begin(device, fill) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, fill, input, 0, &value, sizeof(value)) == mrhi_success &&
+              mrhiPass_ClearBuffer(device, fill, output, 0, MRHI_WHOLE_SIZE) == mrhi_success &&
+              mrhiPass_End(device, fill) == mrhi_success,
+          "the input written, the output cleared");
+    const mrhiBinding from = {.resource = input, .size = 4};
+    for (uint32_t b = 0; b < BETWEENS; ++b)
+    {
+        mrhiPassId pass = passes[b];
+        bool gap = b == BETWEEN_GAP || b == BETWEEN_AROUND;
+        // Where the first pipeline writes, and the one between.
+        const mrhiBinding first = {
+            .resource = output, .offset = UINT64_C(2) * b * RANGE, .size = 4};
+        const mrhiBinding other = {
+            .resource = output, .offset = (UINT64_C(2) * b + 1) * RANGE, .size = 4};
+        mrhiComputePipelineId between = b == BETWEEN_TWIN ? twin : gap ? split : lone;
+        CHECK(mrhiPass_Begin(device, pass) == mrhi_success &&
+                  mrhiPass_SetComputePipeline(device, pass, gap ? lone : split) == mrhi_success &&
+                  (gap ? mrhiPass_SetBindings(device, pass, 1, &first, 1) == mrhi_success
+                       : mrhiPass_SetBindings(device, pass, 0, &from, 1) == mrhi_success &&
+                             mrhiPass_SetBindings(device, pass, 2, &first, 1) == mrhi_success) &&
+                  mrhiPass_SetComputePipeline(device, pass, between) == mrhi_success,
+              "a pipeline's tables, then another pipeline");
+        CHECK(b != BETWEEN_LOWER ||
+                  (mrhiPass_SetBindings(device, pass, 1, &other, 1) == mrhi_success &&
+                   mrhiPass_Dispatch(device, pass, 1, 1, 1) == mrhi_success),
+              "its table between the first's");
+        CHECK(b != BETWEEN_AROUND ||
+                  (mrhiPass_SetBindings(device, pass, 0, &from, 1) == mrhi_success &&
+                   mrhiPass_SetBindings(device, pass, 2, &other, 1) == mrhi_success &&
+                   mrhiPass_Dispatch(device, pass, 1, 1, 1) == mrhi_success),
+              "its tables around the first's");
+        CHECK((b == BETWEEN_TWIN ||
+               mrhiPass_SetComputePipeline(device, pass, gap ? lone : split) == mrhi_success) &&
+                  mrhiPass_Dispatch(device, pass, 1, 1, 1) == mrhi_success &&
+                  mrhiPass_End(device, pass) == mrhi_success,
+              "a dispatch by the first's tables");
+    }
+    mrhiRequestId request = {0};
+    CHECK(mrhiPass_Begin(device, read) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, output, 0, UINT64_C(2) * BETWEENS * RANGE,
+                                  &request) == mrhi_success &&
+              mrhiPass_End(device, read) == mrhi_success,
+          "read");
+    Finish(device, 1);
+    static uint32_t words[2 * BETWEENS * RANGE / 4];
+    size_t taken = 0;
+    CHECK(mrhiRequest_TakeReadback(device, request, words, sizeof(words), &taken) == mrhi_success &&
+              taken == sizeof(words),
+          "the words");
+    static const uint32_t wanted[2 * BETWEENS] = {42, 0, 42, 1, 1, 0, 1, 42, 42, 0};
+    for (uint32_t i = 0; s_runs && i < 2 * BETWEENS; ++i)
+    {
+        if (words[i * (RANGE / 4)] != wanted[i])
+        {
+            printf("word %u is %u, not %u\n", i, words[i * (RANGE / 4)], wanted[i]);
+            CHECK(false, "each dispatch by its own tables");
+        }
+    }
+    CHECK(mrhiDestroyComputePipeline(device, split) == mrhi_success &&
+              mrhiDestroyComputePipeline(device, twin) == mrhi_success &&
+              mrhiDestroyComputePipeline(device, lone) == mrhi_success,
+          "the pipelines destroyed");
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        CHECK(mrhiDestroyShader(device, shaders[i]) == mrhi_success, "a shader destroyed");
+    }
+}
+
+// The same for a draw: the scene's triangle, with another container's
+// pipeline set after its tables, and its own again.
+static void CheckKeptScene(Scene* scene)
+{
+    mrhiDevice* device = scene->device;
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_culledContainer;
+    shaderDef.byteCount = sizeof(s_culledContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "another shader");
+    mrhiGraphicsPipelineDef pipelineDef = GraphicsDef(shader);
+    mrhiGraphicsPipelineId other = {0};
+    mrhiRequestId request = {0};
+    CHECK(mrhiCreateGraphicsPipeline(device, &pipelineDef, &other, &request) == mrhi_success,
+          "its pipeline");
+    AwaitPipelines(device, 1, 0);
+    BeginScene(scene);
+    const mrhiAccess uploads[2] = {Whole(scene->u, mrhi_accessCopyDestination),
+                                   Whole(scene->w, mrhi_accessCopyDestination)};
+    mrhiPassId copy = CopyPass(device, uploads, 2);
+    const mrhiAccess draws[3] = {Whole(scene->u, mrhi_accessUniform),
+                                 Whole(scene->d, mrhi_accessStorageReadWrite),
+                                 Whole(scene->w, mrhi_accessSampled)};
+    mrhiPassId draw = DrawPass(scene, draws);
+    const mrhiAccess reads = Whole(scene->t, mrhi_accessCopySource);
+    mrhiPassId read = CopyPass(device, &reads, 1);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    const float tint[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    const uint8_t white[4] = {255, 255, 255, 255};
+    const mrhiTexelLayout layout = {.bytesPerRow = 4, .rowsPerImage = 1};
+    CHECK(mrhiPass_Begin(device, copy) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, copy, scene->u, 0, kColor, sizeof(kColor)) ==
+                  mrhi_success &&
+              mrhiPass_WriteTexture(device, copy, &(mrhiTextureCopy){.resource = scene->w}, white,
+                                    4, &layout, &(mrhiExtent3d){1, 1, 1}) == mrhi_success &&
+              mrhiPass_End(device, copy) == mrhi_success &&
+              mrhiPass_Begin(device, draw) == mrhi_success &&
+              mrhiPass_SetGraphicsPipeline(device, draw, scene->draw) == mrhi_success &&
+              mrhiPass_SetRootBlock(device, draw, 0, tint, sizeof(tint)) == mrhi_success,
+          "the scene's pipeline");
+    BindScene(scene, draw);
+    CHECK(mrhiPass_SetGraphicsPipeline(device, draw, other) == mrhi_success &&
+              mrhiPass_SetGraphicsPipeline(device, draw, scene->draw) == mrhi_success &&
+              mrhiPass_Draw(device, draw, 3, 1, 2, 0) == mrhi_success &&
+              mrhiPass_End(device, draw) == mrhi_success &&
+              mrhiPass_Begin(device, read) == mrhi_success,
+          "drawn by the tables set before");
+    request = ReadTarget(scene, read);
+    CHECK(mrhiPass_End(device, read) == mrhi_success, "read");
+    Finish(device, 1);
+    uint8_t image[256];
+    size_t taken = 0;
+    CHECK(mrhiRequest_TakeReadback(device, request, image, sizeof(image), &taken) == mrhi_success &&
+              taken == sizeof(image),
+          "the pixels");
+    CHECK(!s_runs || (IsColor(&image[4]) && IsBlack(&image[(7 * 8 + 6) * 4])), "the triangle");
+    CHECK(mrhiDestroyGraphicsPipeline(device, other) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
 // Dual-source blending (dualSourceBlending): over white, the first
 // source (0.25, 0.5, 0.75) plus white weighed by the second (0.5, 0.25,
 // 0.25) gives (0.75, 0.75, 1) over the target.
@@ -4792,6 +4977,10 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     RUN("binding.constants", CheckConstants(device));
     RUN("binding.names", CheckNames(device));
     RUN("binding.many_tables", CheckManyTables(device));
+    RUN("binding.kept_tables", {
+        CheckKeptTables(device);
+        CheckKeptScene(&scene);
+    });
     RUN("hazards.pass_classes", CheckPassClasses(&scene));
     if (features.pipelineStatisticsQuery)
     {
