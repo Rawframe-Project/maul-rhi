@@ -59,6 +59,16 @@
       }
     },
     {
+      "name": "linux-reused-memory",
+      "displayName": "Clang 20, freed blocks of memory handed out again as they are, the validation layer, assertions on",
+      "inherits": ["linux", "clang"],
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "MAUL_RHI_VALIDATION": "ON",
+        "MAUL_RHI_REUSE_MEMORY": "ON"
+      }
+    },
+    {
       "name": "linux-clang-20-tsan",
       "displayName": "Clang 20, ThreadSanitizer, assertions on",
       "inherits": ["linux", "clang"],
@@ -138,6 +148,12 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "MAUL_RHI_SEAM": "ON" }
     },
     {
+      "name": "macos-reused-memory",
+      "displayName": "Apple Clang, Debug, freed blocks of memory handed out again as they are",
+      "inherits": "macos",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "MAUL_RHI_REUSE_MEMORY": "ON" }
+    },
+    {
       "name": "ios-simulator",
       "displayName": "Apple Clang for the iOS simulator, Release",
       "inherits": "macos",
@@ -161,6 +177,15 @@
       }
     },
     {
+      "name": "windows-reused-memory",
+      "displayName": "clang-cl, D3D12, freed blocks of memory handed out again as they are",
+      "inherits": "windows",
+      "cacheVariables": {
+        "MAUL_RHI_REUSE_MEMORY": "ON",
+        "MAUL_RHI_D3D12_AGILITY": "${sourceDir}/out/agility/build/native/bin/x64"
+      }
+    },
+    {
       "name": "windows-vulkan",
       "displayName": "clang-cl, the Vulkan driver instead of D3D12",
       "inherits": "windows",
@@ -172,6 +197,7 @@
     { "name": "linux-clang-20", "configurePreset": "linux-clang-20" },
     { "name": "linux-clang-20-asan", "configurePreset": "linux-clang-20-asan" },
     { "name": "linux-lanes", "configurePreset": "linux-lanes" },
+    { "name": "linux-reused-memory", "configurePreset": "linux-reused-memory" },
     { "name": "linux-clang-20-tsan", "configurePreset": "linux-clang-20-tsan" },
     { "name": "linux-shared", "configurePreset": "linux-shared" },
     { "name": "linux-seam-x11", "configurePreset": "linux-seam-x11", "targets": ["test_seam"] },
@@ -183,8 +209,10 @@
     { "name": "web-wasi", "configurePreset": "web-wasi" },
     { "name": "macos-clang", "configurePreset": "macos-clang" },
     { "name": "macos-clang-debug", "configurePreset": "macos-clang-debug" },
+    { "name": "macos-reused-memory", "configurePreset": "macos-reused-memory" },
     { "name": "ios-simulator", "configurePreset": "ios-simulator" },
     { "name": "windows-d3d12", "configurePreset": "windows-d3d12", "configuration": "Debug" },
+    { "name": "windows-reused-memory", "configurePreset": "windows-reused-memory", "configuration": "Debug" },
     { "name": "windows-vulkan", "configurePreset": "windows-vulkan", "configuration": "Release" }
   ],
   "testPresets": [
@@ -216,6 +244,7 @@
     { "name": "linux-clang-20", "inherits": "lavapipe", "configurePreset": "linux-clang-20" },
     { "name": "linux-clang-20-asan", "inherits": "lavapipe", "configurePreset": "linux-clang-20-asan" },
     { "name": "linux-lanes", "inherits": "lavapipe", "configurePreset": "linux-lanes" },
+    { "name": "linux-reused-memory", "inherits": "lavapipe", "configurePreset": "linux-reused-memory" },
     { "name": "linux-clang-20-tsan", "inherits": "lavapipe", "configurePreset": "linux-clang-20-tsan" },
     { "name": "linux-shared", "inherits": "lavapipe", "configurePreset": "linux-shared" },
     {
@@ -267,6 +296,7 @@
     },
     { "name": "macos-clang", "inherits": "metal", "configurePreset": "macos-clang" },
     { "name": "macos-clang-debug", "inherits": "metal", "configurePreset": "macos-clang-debug" },
+    { "name": "macos-reused-memory", "inherits": "metal", "configurePreset": "macos-reused-memory" },
     {
       "name": "ios-simulator",
       "inherits": "base",
@@ -290,6 +320,11 @@
         "MAUL_RHI_REQUIRE_TIMESTAMPS": "1",
         "MAUL_RHI_D3D12_DEBUG": "1"
       }
+    },
+    {
+      "name": "windows-reused-memory",
+      "inherits": "windows-d3d12",
+      "configurePreset": "windows-reused-memory"
     },
     {
       "name": "windows-vulkan",

@@ -625,6 +625,27 @@ jobs:
           echo "d3d12_uav_check 20 8: $failed of 100 runs failed" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$failed" = 0 ]
 
+  # Every test on each native driver with the C library's freed blocks
+  # handed out again as they are (test/reused_memory.h): what trusts memory
+  # it never wrote passes on new memory, and fails here. Nightly and by
+  # hand only, as only a change of what the library allocates can break it.
+  reused-memory:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { preset: linux-reused-memory, setup: tools/ci_display.sh x11 }
+          - { preset: macos-reused-memory, runner: macos-26, setup: tools/ci_metal.sh }
+          - { preset: windows-reused-memory, runner: windows-2025, setup: tools/ci_agility.sh }
+    uses: Rawframe-Project/.github/.github/workflows/cpp.yml@ef02237a814935727577e0854a58554434f11f6c # v0.0.72
+    permissions:
+      contents: read
+    with:
+      preset: ${{ matrix.preset }}
+      runner: ${{ matrix.runner || 'ubuntu-24.04' }}
+      setup: ${{ matrix.setup }}
+
   # The windows-d3d12 cell's quarantined tests, which the required runs
   # leave out: a failed one is a known flake and a warning, anything else
   # fails the step (tools/run_quarantine.sh). ctest runs them by build
@@ -783,7 +804,7 @@ jobs:
   # fuzz-nightly's corpora, keyed by the run. Main's runs only, after
   # every job that saves a cache.
   prune-caches:
-    needs: [build, fuzz-nightly]
+    needs: [build, reused-memory, fuzz-nightly]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@ef02237a814935727577e0854a58554434f11f6c # v0.0.72
     permissions:
@@ -796,8 +817,8 @@ jobs:
   required:
     if: always()
     needs: [changes, docs, zizmor, checks, build, msvc-headers, android-32-bit, windows-x86,
-            web-emscripten, fuzz, fuzz-targets, fuzz-nightly, windows-d3d12-canary, quarantine-d3d12,
-            android-emulator, ios-simulator, prune-caches]
+            web-emscripten, fuzz, fuzz-targets, fuzz-nightly, windows-d3d12-canary, reused-memory,
+            quarantine-d3d12, android-emulator, ios-simulator, prune-caches]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
