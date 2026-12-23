@@ -10,6 +10,24 @@
 #include "command.h"
 #include "vulkan_frame.h"
 
+// What a binding's descriptor is written from.
+typedef union mrhiVulkanInfo
+{
+    VkDescriptorBufferInfo buffer;
+    VkDescriptorImageInfo image;
+} mrhiVulkanInfo;
+
+// The last table a frame set at a place: its command (NULL for none), whose
+// bindings the infos are of, one each, and the set written from them, of a
+// pipeline's set layout.
+typedef struct mrhiVulkanTable
+{
+    const mrhiCommand* command;
+    VkDescriptorSetLayout layout;
+    VkDescriptorSet set;
+    mrhiVulkanInfo infos[MRHI_MAX_TABLE_BINDINGS];
+} mrhiVulkanTable;
+
 typedef struct mrhiVulkanRecording
 {
     mrhiVulkanFrames* frames;
@@ -32,6 +50,11 @@ typedef struct mrhiVulkanRecording
     // empty layout the current one has for a table it lacks.
     VkDescriptorSet tables[MRHI_VULKAN_TABLES];
     uint32_t tablesBound;
+    // The frame's last table at each place, kept over its passes, and the
+    // depth target they were set under where it is only read, 0 for any
+    // other: a texture sampled beside such a target is in another layout.
+    mrhiVulkanTable lastTables[MRHI_VULKAN_TABLES];
+    uint32_t depthRead;
     // Whether the pass has dispatched, so that its next dispatch waits for
     // what that one wrote.
     bool dispatched;
