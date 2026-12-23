@@ -5,6 +5,23 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.40.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.7...v0.40.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **pipeline:** the driver interface is version 24. A driver built outside the tree is refused until it is built against this release's headers. It must fill in `buildPipeline`: compile there a pipeline that a creation gave with `byProgram`, on any thread, or go on compiling in the creation and return `mrhi_empty`. It must let `exportPipelineCache` run beside that call, and pass `conformance/mustpass/spi-24.txt`. A program sees one new field at the end of both pipeline defs, `build`, whose default keeps what it had, and has to be compiled again, as for every release before 1.0. A cook sees nothing.
+
+### Added
+
+* **pipeline:** build a pipeline on a thread the program chooses ([#709](https://github.com/Rawframe-Project/maul-rhi/issues/709)) ([b00ab69](https://github.com/Rawframe-Project/maul-rhi/commit/b00ab69c56fa3f2bf0c16d8879ba29396ac585ca)), closes [#708](https://github.com/Rawframe-Project/maul-rhi/issues/708)
+
+
+### Changed
+
+* **metal:** compile an entry's source when the first pipeline needs it ([#713](https://github.com/Rawframe-Project/maul-rhi/issues/713)) ([2ee259b](https://github.com/Rawframe-Project/maul-rhi/commit/2ee259b93b0f641d16388b26329d6be1bb26be40)), closes [#712](https://github.com/Rawframe-Project/maul-rhi/issues/712)
+* **metal:** open no command buffer for a wait already met ([#710](https://github.com/Rawframe-Project/maul-rhi/issues/710)) ([73994f2](https://github.com/Rawframe-Project/maul-rhi/commit/73994f29afe8e7e0fd6b139b201d41810231ff2f)), closes [#704](https://github.com/Rawframe-Project/maul-rhi/issues/704)
+
 ## [0.39.7](https://github.com/Rawframe-Project/maul-rhi/compare/v0.39.6...v0.39.7) (2026-12-23)
 
 Programs, shader cooks and drivers built outside the tree need no change
