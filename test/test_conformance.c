@@ -35,6 +35,7 @@
 #include "shaders/f16_container.h"
 #include "shaders/instanced_container.h"
 #include "shaders/int64_container.h"
+#include "shaders/late_loads_container.h"
 #include "shaders/lone_table_container.h"
 #include "shaders/multiview_container.h"
 #include "shaders/names_container.h"
@@ -627,6 +628,7 @@ static Case s_cases[] = {
     {"binding.compute_split", 0, 0},
     {"binding.constants", 0, 0},
     {"binding.names", 0, 0},
+    {"binding.late_loads", 0, 0},
     {"binding.many_tables", 0, 0},
     {"binding.kept_tables", 0, 0},
     {"binding.heaps", 0, 0},
@@ -3809,16 +3811,19 @@ static void CheckIndirectFirstInstance(Scene* scene)
           "destroyed");
 }
 
-// A shader's own functions run where the driver's language has others of
-// their names: with 0.25 and the like, each of the container's gives a
-// value its namesake in HLSL or Metal does not.
-static void CheckNames(mrhiDevice* device)
+// The words a container's compute entry "cs" writes at most.
+#define MOST_WORDS 8
+
+// Dispatches one workgroup of the entry "cs" of a container, and checks the
+// words it writes to its one buffer against those wanted.
+static void CheckWords(mrhiDevice* device, const uint8_t* container, size_t containerBytes,
+                       const uint32_t* wanted, uint32_t count, const char* what)
 {
     mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
-    shaderDef.bytes = s_namesContainer;
-    shaderDef.byteCount = sizeof(s_namesContainer);
+    shaderDef.bytes = container;
+    shaderDef.byteCount = containerBytes;
     mrhiShaderId shader = {0};
-    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "the names shader");
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "a shader of words");
     mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
     def.shader = shader;
     def.entry = "cs";
@@ -3826,15 +3831,12 @@ static void CheckNames(mrhiDevice* device)
     mrhiComputePipelineId pipeline = {0};
     mrhiRequestId request = {0};
     CHECK(mrhiCreateComputePipeline(device, &def, &pipeline, &request) == mrhi_success,
-          "a pipeline of names");
+          "a pipeline of words");
     AwaitPipelines(device, 1, 0);
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
-    // The bits of 0.25 * 12, of 0.25 - 1 * 2 and of 0.25 - 2 * 3, then
-    // 9 - 2, 7 * 10, the bits of 0.25 and four times 0.25 * 20.
-    static const uint32_t kWanted[7] = {0x40400000u, 0xBFE00000u, 0xC0B80000u, 7,
-                                        70,          0x3E800000u, 20};
-    mrhiResourceId output = Declared(device, sizeof(kWanted));
+    size_t bytes = count * sizeof(uint32_t);
+    mrhiResourceId output = Declared(device, bytes);
     const mrhiAccess write = Whole(output, mrhi_accessStorageWrite);
     mrhiPassId dispatch = CopyPass(device, &write, 1);
     const mrhiAccess source = Whole(output, mrhi_accessCopySource);
@@ -3848,27 +3850,52 @@ static void CheckNames(mrhiDevice* device)
               mrhiPass_Dispatch(device, dispatch, 1, 1, 1) == mrhi_success &&
               mrhiPass_End(device, dispatch) == mrhi_success &&
               mrhiPass_Begin(device, read) == mrhi_success &&
-              mrhiPass_ReadBuffer(device, read, output, 0, sizeof(kWanted), &result) ==
-                  mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, output, 0, bytes, &result) == mrhi_success &&
               mrhiPass_End(device, read) == mrhi_success,
           "dispatched and read");
     Finish(device, 1);
-    uint32_t got[7] = {0};
+    uint32_t got[MOST_WORDS] = {0};
     size_t taken = 0;
-    CHECK(mrhiRequest_TakeReadback(device, result, got, sizeof(got), &taken) == mrhi_success &&
-              taken == sizeof(got),
+    CHECK(count <= MOST_WORDS &&
+              mrhiRequest_TakeReadback(device, result, got, sizeof(got), &taken) == mrhi_success &&
+              taken == bytes,
           "read back");
-    for (uint32_t i = 0; s_runs && i < 7; ++i)
+    for (uint32_t i = 0; s_runs && i < count; ++i)
     {
-        if (got[i] != kWanted[i])
+        if (got[i] != wanted[i])
         {
-            printf("word %u: %#x, wanted %#x\n", i, got[i], kWanted[i]);
+            printf("word %u: %#x, wanted %#x\n", i, got[i], wanted[i]);
         }
-        CHECK(got[i] == kWanted[i], "the shader's own function");
+        CHECK(got[i] == wanted[i], what);
     }
     CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
               mrhiDestroyShader(device, shader) == mrhi_success,
           "destroyed");
+}
+
+// A shader's own functions run where the driver's language has others of
+// their names: with 0.25 and the like, each of the container's gives a
+// value its namesake in HLSL or Metal does not.
+static void CheckNames(mrhiDevice* device)
+{
+    // The bits of 0.25 * 12, of 0.25 - 1 * 2 and of 0.25 - 2 * 3, then
+    // 9 - 2, 7 * 10, the bits of 0.25 and four times 0.25 * 20.
+    static const uint32_t kWanted[7] = {0x40400000u, 0xBFE00000u, 0xC0B80000u, 7,
+                                        70,          0x3E800000u, 20};
+    CheckWords(device, s_namesContainer, sizeof(s_namesContainer), kWanted, 7,
+               "the shader's own function");
+}
+
+// A value read from a private or a workgroup variable stays what it was
+// when a function the shader calls changes the variable: each word is a
+// hundred times the value from before the call, and the 1 the call gives.
+static void CheckLateLoads(mrhiDevice* device)
+{
+    // The private variable is 3 at first, the workgroup's 4 and 5, and each
+    // word's call adds 5 to all three.
+    static const uint32_t kWanted[8] = {301, 901, 1501, 1801, 2301, 2901, 3301, 4001};
+    CheckWords(device, s_late_loadsContainer, sizeof(s_late_loadsContainer), kWanted, 8,
+               "a value from before the call");
 }
 
 // The cells of the culled draw: 4 by 4 of 2 by 2 pixels, and which of
@@ -5190,6 +5217,7 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     });
     RUN("binding.constants", CheckConstants(device));
     RUN("binding.names", CheckNames(device));
+    RUN("binding.late_loads", CheckLateLoads(device));
     RUN("binding.many_tables", CheckManyTables(device));
     RUN("binding.kept_tables", {
         CheckKeptTables(device);

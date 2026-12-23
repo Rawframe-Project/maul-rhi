@@ -18,6 +18,7 @@
 # test/shaders/linear.*, two compute entries reading WGSL's flattened
 # indices, test/shaders/constants.*, a constant of each type,
 # test/shaders/names.*, names HLSL and Metal have too,
+# test/shaders/late_loads.*, values read before a call that changes them,
 # test/shaders/scene.*, a table of 29 bindings for the frame benchmark,
 # and each sample's samples/shaders/NAME.*. glslangValidator compiles each stage
 # under its entry name, spirv-link joins them into one module, spirv-val
@@ -78,6 +79,7 @@ CONTAINERS = (
     ("test/shaders", "split_tables", (("comp", "cs"),), True),
     ("test/shaders", "constants", (("comp", "cs"),), True),
     ("test/shaders", "names", (("comp", "cs"),), True),
+    ("test/shaders", "late_loads", (("comp", "cs"),), True),
     ("test/shaders", "linear", (("comp", "wi"), ("gi.comp", "gi")), True),
     ("test/shaders", "flat", (("comp", "wi"), ("gi.comp", "gi")), True),
     ("test/shaders", "f16", (("comp", "cs"),), True),
