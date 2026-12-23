@@ -137,6 +137,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/notify.c
     src/pass.c
     src/pipeline.c
+    src/pipeline_build.c
     src/plan.c
     src/pool.c
     src/present_time.c
@@ -384,6 +385,13 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(shader WHITEBOX)
         maul_add_test(container_d3d12 WHITEBOX)
         maul_add_test(pipeline WHITEBOX)
+        if(NOT maul_rhi_web)
+            maul_add_test(pipeline_build WHITEBOX)
+            # No target where the library hides what the suite looks into.
+            if(TARGET test_pipeline_build AND NOT WIN32)
+                target_link_libraries(test_pipeline_build PRIVATE Threads::Threads)
+            endif()
+        endif()
         maul_add_test(pipeline_walk WHITEBOX)
         maul_add_test(graphics WHITEBOX)
         maul_add_test(cache WHITEBOX)

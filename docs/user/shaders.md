@@ -36,6 +36,23 @@ The writer applies the reader's rules and refuses code that disagrees with the r
 
 **Pipeline caches.** `mrhiDevice_GetPipelineCache` writes the driver's compiled pipelines in an envelope that names the ABI version, the driver and the adapter. A later device's def may give the bytes back (`pipelineCache`); they are checked as hostile input and never fail the device. `mrhiDevice_GetPipelineCacheOutcome` says whether the driver took the cache, or why not: another ABI version (`mrhi_errorVersion`), another driver or adapter (`mrhi_errorStale`), or damage (`mrhi_errorFormat`); [devices.md](devices.md#opening-a-device) says what survives an upgrade. Only the Vulkan driver fills a cache; Direct3D 12, Metal and WebGPU write an empty one, take back only that, and report any other as stale. Metal and the browser keep caches of their own.
 
+### Pipelines compiled on your own thread
+
+Compiling a pipeline takes from a millisecond to seconds, and on the native drivers the creation does it inside the call. To keep that out of a frame, set the def's `build` to `mrhi_buildByProgram`. The creation then checks the def and returns without compiling. Hand the id to a worker of yours, which calls `mrhiComputePipeline_Build` or `mrhiGraphicsPipeline_Build`: that call compiles, while your other threads use the device as they like. The answer comes in the device's queue, as for any pipeline.
+
+- **You give the order.** Start with what the picture needs next. Each worker builds one pipeline at a time, and as many build at once as you start.
+- **You keep the threads.** A build cannot be stopped, also not by destroying its pipeline, and the device refuses to be destroyed until it has returned. A program that ends lets its workers finish first.
+- **Storing the cache meanwhile.** `mrhiDevice_GetPipelineCache` may run while your workers build. The cache can grow between the call that asks its size and the one that writes it, which then answers `mrhi_errorCapacity` with the new size: ask again, or give it room to spare.
+- **Room for the answers.** Each pipeline that waits for its build holds one of the device's `pipelines` and one of its `notifications`.
+- **No threads, as on the web?** Make the same calls in a frame. In a browser they return at once, as the browser compiles by itself.
+
+**A pass that needs a pipeline not ready yet.** Setting it is refused with `mrhi_errorState`. The library neither waits nor leaves anything out by itself, so check that status:
+
+- **The pass had a pipeline before.** It keeps that one, and a draw or dispatch after the refused call runs with it. Leave out the draws meant for the new one.
+- **The pass had none.** Every draw and dispatch in it is refused with `mrhi_errorState` too, and the pass does nothing but its loads, clears and copies. That is a valid pass: end it and submit the frame.
+
+What to show meanwhile is yours to choose: nothing, as for a new effect; a simpler pipeline made at the start, as for a material; or a loading screen, until `mrhi_devicePipelineReady` has come for every pipeline the first picture needs.
+
 ## Binding tables and the root block
 
 A pipeline reads its resources through up to four binding tables, set per pass with `mrhiPass_SetBindings`, and through the root block, a few bytes of constants set with `mrhiPass_SetRootBlock` (the limit `rootBlockBytes`, 64 bytes on every adapter and more where one grants it).

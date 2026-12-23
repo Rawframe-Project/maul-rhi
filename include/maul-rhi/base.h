@@ -746,6 +746,9 @@ extern "C"
         mrhi_diagnosticPresentTarget = 168,
         // A target time more than a second past the host's clock.
         mrhi_diagnosticPresentTargetHorizon = 169,
+        // A pipeline def's build is none the library knows, or a device was
+        // destroyed while a pipeline of it was being built.
+        mrhi_diagnosticPipelineBuild = 170,
     };
 
     // A record from an instance's or a device's diagnostic queue.

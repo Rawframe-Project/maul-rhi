@@ -7,8 +7,11 @@
 // refuse (shorter than Vulkan's header, a header size out of range,
 // another header version, vendor, device or cache UUID) leaves the
 // device ready, answers stale, and keeps the device's own cache, which
-// then takes a pipeline and exports. Skipped where there is no Vulkan
-// adapter, unless MAUL_RHI_REQUIRE_VULKAN is set.
+// then takes a pipeline and exports. Before them, on a stand-in for
+// Vulkan's call, a cache that grows from one call to the next, as a build
+// on another thread has it: written whole where it fits, and else a size
+// past the room. The rest is skipped where there is no Vulkan adapter,
+// unless MAUL_RHI_REQUIRE_VULKAN is set.
 
 #ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
@@ -17,6 +20,7 @@
 #include "bytes.h"
 #include "sha256.h"
 #include "test_harness.h"
+#include "vulkan_pipeline.h"
 
 #include "maul-rhi/instance.h"
 #include "maul-rhi/pipeline.h"
@@ -168,6 +172,41 @@ static void CheckRefused(const char* what)
     mrhiDestroyDevice(device);
 }
 
+// Vulkan's call on a cache that has grown by a byte at each: writes what
+// fits, says how much that is, and whether it was all.
+static size_t s_grown;
+
+static VKAPI_ATTR VkResult VKAPI_CALL Growing(VkDevice device, VkPipelineCache cache, size_t* size,
+                                              void* bytes)
+{
+    (void)device;
+    (void)cache;
+    size_t whole = ++s_grown;
+    size_t fits = bytes == nullptr || *size > whole ? whole : *size;
+    if (bytes != nullptr)
+    {
+        memset(bytes, 0xA5, fits);
+    }
+    *size = fits;
+    return fits < whole ? VK_INCOMPLETE : VK_SUCCESS;
+}
+
+static void TestGrown(void)
+{
+    static mrhiVulkanDevice api;
+    api.vkGetPipelineCacheData = Growing;
+    mrhiVulkanPipelines pipelines = {.api = &api};
+    uint8_t bytes[128] = {0};
+    s_grown = 99;
+    CHECK(mrhiVulkanExportCache(&pipelines, nullptr, 0) == 100, "its size");
+    size_t written = mrhiVulkanExportCache(&pipelines, bytes, sizeof(bytes));
+    CHECK(written == 101 && bytes[100] == 0xA5 && bytes[101] == 0,
+          "grown since and still within the room: written whole");
+    memset(bytes, 0, sizeof(bytes));
+    written = mrhiVulkanExportCache(&pipelines, bytes, 100);
+    CHECK(written > 100 && bytes[100] == 0, "past the room: a greater size, and nothing past it");
+}
+
 static void TestRefusals(void)
 {
     mrhiDevice* device = Open(nullptr, 0);
@@ -212,6 +251,7 @@ static void TestRefusals(void)
 
 int main(void)
 {
+    TestGrown();
     mrhiInstanceDef def = mrhiDefaultInstanceDef();
     CHECK(mrhiCreateInstance(&def, &s_instance) == mrhi_success, "an instance");
     mrhiAdapterRequestDef request = mrhiDefaultAdapterRequestDef();

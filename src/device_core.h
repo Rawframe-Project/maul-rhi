@@ -507,6 +507,13 @@ typedef struct mrhiPipelineSlot
     uint32_t vertexBufferCount;
     bool strip;
     mrhiIndexFormat stripIndexFormat;
+    // Whether the program has it built (pipeline_build.h), what that build
+    // is given until it has ended, and the answer of a driver that compiles
+    // by itself, held until the build is asked for.
+    bool byProgram;
+    bool arrived;
+    mrhiResult arrivedOutcome;
+    struct mrhiKeptPipeline* kept;
 } mrhiPipelineSlot;
 
 // What a draw needs of one of a graphics pipeline's vertex buffers: its
@@ -573,6 +580,11 @@ struct mrhiDevice
     mrhiShaderSlot* shaderSlots;
     mrhiPool pipelines;
     mrhiPipelineSlot* pipelineSlots;
+    // By slot, where a build the program asks for stands
+    // (pipeline_build.c), the only state another thread reads or writes,
+    // and how many the device still has to end.
+    _Atomic uint64_t* pipelineBuilds;
+    uint32_t buildsOwed;
     // Each graphics pipeline's vertex buffers, vertexBuffers per slot.
     mrhiVertexFacts* pipelineVertex;
     // Pipelines whose creation the driver has not answered; each has room
