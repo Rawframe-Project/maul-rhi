@@ -41,7 +41,8 @@ void mrhiD3d12UseShared(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)
 void mrhiD3d12RecordBarriers(mrhiD3d12Recorder* recorder, mrhiPassId pass);
 
 // Moves a frame's buffer, by slot plus one, to a state a use needs: to
-// that state, or to the read states it holds and that one together.
+// that state, or to the read states it holds and that one together. From
+// the common state it queues no barrier, as D3D12 moves it by itself.
 void mrhiD3d12Use(mrhiD3d12Recorder* recorder, uint32_t object, D3D12_RESOURCE_STATES needed);
 
 // Queues a transition of a resource's subresource, and records the

@@ -10,6 +10,8 @@
 // use's, gathering read states together. A plan's barrier between two
 // reads of a buffer does nothing, and one between storage writes on a
 // buffer in the unordered access state is a UAV barrier. A buffer's
+// first use in a list, and the other reads that follow a first read,
+// take no transition: D3D12 promotes it from the common state. A buffer's
 // state is kept for each lane, and its reads take only the states the
 // lane's lists take: on the compute queue no pixel shader or index
 // buffer state, on the copy queue only the copy states.
@@ -407,6 +409,18 @@ void mrhiD3d12Use(mrhiD3d12Recorder* recorder, uint32_t object, D3D12_RESOURCE_S
         return;
     }
     D3D12_RESOURCE_STATES next = gather ? current | needed : needed;
+    // D3D12 promotes a buffer from the common state to its first use, and
+    // from there to other reads, without a barrier. It does so for the
+    // uses a list makes, and the state kept here also holds those a pass
+    // only declares. So a later barrier may leave more states than the
+    // buffer is in, which D3D12 allows, but never fewer.
+    bool* promoted = &buffer->promoted[recorder->lane];
+    *promoted = current == D3D12_RESOURCE_STATE_COMMON || (*promoted && gather);
+    if (*promoted)
+    {
+        *state = next;
+        return;
+    }
     mrhiD3d12Transition(recorder, buffer->resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
                         current, next);
     *state = next;
