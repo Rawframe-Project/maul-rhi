@@ -57,7 +57,7 @@ What to show meanwhile is yours to choose: nothing, as for a new effect; a simpl
 
 A pipeline reads its resources through up to four binding tables, set per pass with `mrhiPass_SetBindings`, and through the root block, a few bytes of constants set with `mrhiPass_SetRootBlock` (the limit `rootBlockBytes`, 64 bytes on every adapter and more where one grants it).
 
-- `mrhiPass_SetBindings` sets one whole table: exactly the slots the pass's pipeline's reflection lists for it, at most `MRHI_MAX_TABLE_BINDINGS`. A binding is a buffer range, a texture of the frame seen through an inline view, or a sampler, each checked as WebGPU checks a bind group entry.
+- `mrhiPass_SetBindings` sets one whole table: exactly the slots the pass's pipeline's reflection lists for it, at most `MRHI_MAX_TABLE_BINDINGS`. A table the shader lacks takes none, and setting it does nothing, as WebGPU ignores a bind group past the layout's last. A binding is a buffer range, a texture of the frame seen through an inline view, or a sampler, each checked as WebGPU checks a bind group entry.
 - Every bound resource needs an access the pass declares, of the kind the slot needs, so the frame's barriers always cover it.
 - A draw or dispatch needs every table its pipeline's container declares to be set, whichever entry reads it, under a container with the same digest; identical containers are compatible. So cook a culling pass and the draw it feeds as separate containers: in one, the culling pass would have to bind the draw's tables, which read what it writes.
 - Each pass starts with its root block zeroed. Bytes written before the pass sets a pipeline are kept for it.

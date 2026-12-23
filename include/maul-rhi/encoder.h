@@ -218,7 +218,8 @@ extern "C"
     ///
     /// @param device    The device.
     /// @param pass      The pass, recording, with a pipeline set.
-    /// @param table     The table, one the pipeline's shader declares.
+    /// @param table     The table. One the pipeline's shader lacks takes no
+    ///                  bindings, and setting it does nothing.
     /// @param bindings  The bindings, one per slot of the table in any order;
     ///                  NULL when count is 0. Only read during the call.
     /// @param count     How many.

@@ -326,7 +326,7 @@ static void TestTables(void)
     CHECK(mrhiPass_SetBindings(s_device, s_pass, 2, nullptr, 0) == mrhi_success &&
               mrhiPass_SetBindings(s_device, s_pass, 3, nullptr, 0) == mrhi_success,
           "the empty tables");
-    CHECK(Nth(s_pass, 10) != nullptr && Nth(s_pass, 11) == nullptr, "one record each");
+    CHECK(Nth(s_pass, 9) == nullptr, "of which a driver hears nothing");
     CHECK(mrhiDevice_GetMisuse(s_device) == 0, "no misuse");
     CHECK(mrhiPass_SetBindings(s_device, s_pass, 4, nullptr, 0) == mrhi_errorUnsupported,
           "past the adapter's tables");
@@ -342,7 +342,7 @@ static void TestTables(void)
     CHECK(mrhiPass_SetBindings(s_device, s_copy, 2, nullptr, 0) == mrhi_errorInvalid,
           "a pass that copies");
     CHECK(mrhiDevice_GetMisuse(s_device) == 6, "each counted");
-    CHECK(Nth(s_pass, 11) == nullptr, "nothing recorded");
+    CHECK(Nth(s_pass, 9) == nullptr, "nothing recorded");
     CHECK(mrhiPass_SetBindings(nullptr, s_pass, 2, nullptr, 0) == mrhi_errorInvalid, "no device");
     CHECK(mrhiPass_End(s_device, s_pass) == mrhi_success, "ended");
     CHECK(mrhiPass_SetBindings(s_device, s_pass, 2, nullptr, 0) == mrhi_errorState,
@@ -942,8 +942,8 @@ static void TestArena(void)
         CHECK(mrhiPass_SetBindings(s_device, s_pass, 0, bindings, 4) == mrhi_success, "fits");
     }
     CHECK(mrhiPass_SetBindings(s_device, s_pass, 0, bindings, 4) == mrhi_errorCapacity, "full");
-    CHECK(mrhiPass_SetBindings(s_device, s_pass, 2, nullptr, 0) == mrhi_errorCapacity,
-          "nothing more");
+    CHECK(mrhiPass_SetBindings(s_device, s_pass, 2, nullptr, 0) == mrhi_success,
+          "an empty table takes no room");
     bindings[0].slot = 9;
     CHECK(mrhiPass_SetBindings(s_device, s_pass, 0, bindings, 4) == mrhi_errorInvalid,
           "checked before room is sought");

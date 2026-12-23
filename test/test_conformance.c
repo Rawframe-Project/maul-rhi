@@ -2673,8 +2673,12 @@ static void CheckDispatchPastLimit(mrhiDevice* device)
               mrhiPass_DispatchIndirect(device, dispatch, arguments, 0) == mrhi_success &&
               mrhiPass_DispatchIndirect(device, dispatch, arguments, 12) == mrhi_success,
           "dispatched past the limit in x and in z");
+    // The tables the shader lacks, one between its two and one past them,
+    // set empty: nothing comes of it.
     outputBinding.resource = written;
     CHECK(mrhiPass_SetBindings(device, dispatch, 2, &outputBinding, 1) == mrhi_success &&
+              mrhiPass_SetBindings(device, dispatch, 1, nullptr, 0) == mrhi_success &&
+              mrhiPass_SetBindings(device, dispatch, 3, nullptr, 0) == mrhi_success &&
               mrhiPass_DispatchIndirect(device, dispatch, arguments, 24) == mrhi_success &&
               mrhiPass_End(device, dispatch) == mrhi_success,
           "dispatched within it");
