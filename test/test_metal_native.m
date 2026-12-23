@@ -31,6 +31,7 @@
 #include "shaders/conformance_container.h"
 #include "shaders/noop_container.h"
 
+#include <CommonCrypto/CommonDigest.h>
 #include <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
 #include <mach/mach.h>
@@ -481,6 +482,113 @@ static void CheckCompiles(mrhiDevice* device, id<MTLDevice> native)
     method_setImplementation(method, (IMP)s_newLibrary);
 }
 
+// The bytes the library holds of the program's allocator.
+static size_t s_held;
+
+static void* Allocate(size_t size, size_t alignment, void* context)
+{
+    (void)context;
+    void* memory = nullptr;
+    size_t least = alignment < sizeof(void*) ? sizeof(void*) : alignment;
+    if (posix_memalign(&memory, least, size) != 0)
+    {
+        return nullptr;
+    }
+    s_held += size;
+    return memory;
+}
+
+static void Release(void* memory, size_t size, size_t alignment, void* context)
+{
+    (void)alignment;
+    (void)context;
+    s_held -= size;
+    free(memory);
+}
+
+// A container's section by its type, as shader-container-format.md lays its
+// table out: where it starts, with its size.
+static size_t SectionOf(const uint8_t* bytes, uint32_t type, size_t* sizeOut)
+{
+    uint32_t count = 0;
+    memcpy(&count, bytes + 48, sizeof(count));
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const uint8_t* record = bytes + 64 + (size_t)i * 24;
+        uint32_t found = 0;
+        uint64_t range[2];
+        memcpy(&found, record, sizeof(found));
+        memcpy(range, record + 8, sizeof(range));
+        if (found == type)
+        {
+            *sizeOut = (size_t)range[1];
+            return (size_t)range[0];
+        }
+    }
+    *sizeOut = 0;
+    return 0;
+}
+
+// A container whose entries all name one range of its MSL, as a hostile one
+// may by the thousand. The shader holds the MSL once, of the program's
+// allocator. The entry the range is of makes its pipeline, and another finds
+// no function of its name there.
+static void CheckSharedRange(mrhiDevice* device)
+{
+    alignas(8) static uint8_t bytes[sizeof(s_conformanceContainer)];
+    memcpy(bytes, s_conformanceContainer, sizeof(bytes));
+    size_t entryBytes = 0;
+    size_t mapBytes = 0;
+    size_t mslBytes = 0;
+    (void)SectionOf(bytes, 3, &entryBytes);
+    uint8_t* map = bytes + SectionOf(bytes, 11, &mapBytes);
+    const uint8_t* msl = bytes + SectionOf(bytes, 12, &mslBytes);
+    CHECK(entryBytes > 0 && mapBytes > 0 && mslBytes > 0, "entries, a Metal map and MSL");
+    static const char wanted[] = "kernel void ca(";
+    const uint32_t entries = (uint32_t)(entryBytes / 48);
+    uint32_t range[2] = {0};
+    for (uint32_t i = 0; i < entries; ++i)
+    {
+        uint32_t one[2];
+        memcpy(one, map + 8 + (size_t)i * 16, sizeof(one));
+        if (memmem(msl + one[0], one[1], wanted, sizeof(wanted) - 1) != nullptr)
+        {
+            memcpy(range, one, sizeof(range));
+        }
+    }
+    CHECK(range[1] != 0, "the adding entry's source");
+    for (uint32_t i = 0; i < entries; ++i)
+    {
+        memcpy(map + 8 + (size_t)i * 16, range, sizeof(range));
+    }
+    CC_SHA256(bytes + 48, (CC_LONG)(sizeof(bytes) - 48), bytes + 16);
+    size_t before = s_held;
+    mrhiShaderId shader = MslShader(device, bytes, sizeof(bytes));
+    size_t taken = s_held - before;
+    CHECK(taken >= mslBytes && taken < 2 * mslBytes, "the MSL held once");
+    mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
+    def.shader = shader;
+    def.entry = "ca";
+    def.entryLength = 2;
+    mrhiComputePipelineId pipeline = {0};
+    mrhiRequestId request = {0};
+    mrhiDeviceNotification record = {0};
+    CHECK(mrhiCreateComputePipeline(device, &def, &pipeline, &request) == mrhi_success &&
+              mrhiDevice_TakeNotification(device, &record) == mrhi_success &&
+              record.outcome == mrhi_success &&
+              mrhiDestroyComputePipeline(device, pipeline) == mrhi_success,
+          "the range's own entry");
+    const mrhiConstantValue scale = {.id = 0, .value = 3.0};
+    def.entry = "cs";
+    def.constants = &scale;
+    def.constantCount = 1;
+    CHECK(mrhiCreateComputePipeline(device, &def, &pipeline, &request) == mrhi_errorPlatform,
+          "another entry on it");
+    size_t held = s_held;
+    CHECK(mrhiDestroyShader(device, shader) == mrhi_success && held - s_held >= mslBytes,
+          "given back with the shader");
+}
+
 #if TARGET_OS_OSX
 // Opens an exported description with its memory port swapped for a new
 // surface of the given pixel format, rows and planes: the status.
@@ -583,6 +691,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     deviceDef.features.textureCompressionEtc2 = granted.textureCompressionEtc2;
     deviceDef.features.textureCompressionAstc = granted.textureCompressionAstc;
     deviceDef.features.sharedTextures = granted.sharedTextures;
+    deviceDef.allocator = (mrhiAllocator){.alloc = Allocate, .free = Release};
     mrhiDevice* device = nullptr;
     mrhiRequestId opened = {0};
     mrhiInstanceNotification record;
@@ -629,6 +738,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
         CheckDirtyTextures(device, (id<MTLDevice>)native, (id<MTLCommandQueue>)queue,
                            &deviceDef.features);
         CheckCompiles(device, (id<MTLDevice>)native);
+        CheckSharedRange(device);
     }
 #if TARGET_OS_OSX
     if (granted.sharedTextures)

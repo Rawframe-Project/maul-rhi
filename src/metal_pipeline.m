@@ -21,18 +21,23 @@
 #include <stdalign.h>
 #include <string.h>
 
-// An entry's code: its library, or its MSL until the first pipeline has it
-// compiled, and neither once Metal has refused it. The lock is held for the
-// compile, so that threads that need the entry at once compile it once.
+// An entry's code: where its MSL lies in the shader's, and its library, once
+// the first pipeline has had it compiled, or nil for one Metal refused. The
+// lock is held for the compile, so that threads that need the entry at once
+// compile it once.
 typedef struct MetalEntry
 {
     os_unfair_lock lock;
+    bool compiled;
+    uint32_t mslOffset;
+    uint32_t mslLength;
     id<MTLLibrary> library;
-    NSString* source;
 } MetalEntry;
 
-// A shader: its label, its entries' code, the root block's buffer index,
-// each entry's buffer sizes index and each binding's index in its class.
+// A shader: its label, its container's MSL, which is one copy however many
+// entries name a part of it (NULL with a metallib), its entries' code, the
+// root block's buffer index, each entry's buffer sizes index and each
+// binding's index in its class.
 typedef struct MetalShader
 {
     size_t bytes;
@@ -41,6 +46,7 @@ typedef struct MetalShader
     uint8_t root;
     mrhiMetalHeaps heaps;
     NSString* label;
+    const uint8_t* msl;
     MetalEntry* entries;
     uint8_t* sizes;
     uint8_t* indices;
@@ -98,24 +104,10 @@ static bool TakeMetallib(id<MTLDevice> device, const mrhiContainer* container,
     for (uint32_t i = 0; i < container->entryCount; ++i)
     {
         shader->entries[i].library = [library retain];
+        shader->entries[i].compiled = true;
     }
     [library release];
     return true;
-}
-
-// Keeps each entry's MSL: false when one makes no string.
-static bool KeepMsl(const mrhiContainer* container, const MetalShader* shader)
-{
-    bool kept = true;
-    for (uint32_t i = 0; i < container->entryCount; ++i)
-    {
-        mrhiMetalEntry entry = mrhiContainerMetalEntry(container, i);
-        shader->entries[i].source = [[NSString alloc] initWithBytes:container->msl + entry.mslOffset
-                                                             length:entry.mslLength
-                                                           encoding:NSUTF8StringEncoding];
-        kept = kept && shader->entries[i].source != nil;
-    }
-    return kept;
 }
 
 // An entry's library, compiled by the first to ask, while others that need
@@ -124,18 +116,22 @@ static id<MTLLibrary> LibraryOf(id<MTLDevice> device, const MetalShader* shader,
 {
     MetalEntry* entry = &shader->entries[index];
     os_unfair_lock_lock(&entry->lock);
-    if (entry->source != nil)
+    if (!entry->compiled)
     {
+        NSString* source = [[NSString alloc] initWithBytes:shader->msl + entry->mslOffset
+                                                    length:entry->mslLength
+                                                  encoding:NSUTF8StringEncoding];
         NSError* error = nil;
-        entry->library = [device newLibraryWithSource:entry->source
-                                              options:mrhiMetalCompileOptions()
-                                                error:&error];
+        entry->library = source == nil ? nil
+                                       : [device newLibraryWithSource:source
+                                                              options:mrhiMetalCompileOptions()
+                                                                error:&error];
+        [source release];
         if (shader->label != nil)
         {
             entry->library.label = shader->label;
         }
-        [entry->source release];
-        entry->source = nil;
+        entry->compiled = true;
     }
     id<MTLLibrary> library = entry->library;
     os_unfair_lock_unlock(&entry->lock);
@@ -147,7 +143,6 @@ static void FreeShader(const mrhiMetalPipelines* pipelines, MetalShader* shader)
     for (uint32_t i = 0; i < shader->entryCount; ++i)
     {
         [shader->entries[i].library release];
-        [shader->entries[i].source release];
     }
     [shader->label release];
     mrhiRelease(pipelines->allocator, shader, shader->bytes, alignof(MetalShader));
@@ -163,6 +158,8 @@ mrhiResult mrhiMetalCreateShader(const mrhiMetalPipelines* pipelines, const mrhi
     mrhiLayout layout = {.size = sizeof(MetalShader)};
     size_t entriesAt =
         mrhiLayoutAdd(&layout, container->entryCount, sizeof(MetalEntry), alignof(MetalEntry));
+    size_t mslBytes = container->metallib == nullptr ? container->mslBytes : 0;
+    size_t mslAt = mrhiLayoutAdd(&layout, mslBytes, 1, 1);
     size_t sizesAt = mrhiLayoutAdd(&layout, container->entryCount, 1, 1);
     size_t indicesAt = mrhiLayoutAdd(&layout, container->bindingCount, 1, 1);
     MetalShader* shader =
@@ -179,25 +176,34 @@ mrhiResult mrhiMetalCreateShader(const mrhiMetalPipelines* pipelines, const mrhi
         .bindingCount = container->bindingCount,
         .root = mrhiContainerMetalRoot(container),
         .heaps = mrhiContainerMetalHeaps(container),
+        .msl = mslBytes != 0 ? block + mslAt : nullptr,
         .entries = (MetalEntry*)(void*)(block + entriesAt),
         .sizes = block + sizesAt,
         .indices = block + indicesAt,
     };
     for (uint32_t i = 0; i < container->entryCount; ++i)
     {
-        shader->sizes[i] = mrhiContainerMetalEntry(container, i).sizesIndex;
-        shader->entries[i] = (MetalEntry){.lock = OS_UNFAIR_LOCK_INIT};
+        mrhiMetalEntry entry = mrhiContainerMetalEntry(container, i);
+        shader->sizes[i] = entry.sizesIndex;
+        shader->entries[i] = (MetalEntry){
+            .lock = OS_UNFAIR_LOCK_INIT,
+            .mslOffset = entry.mslOffset,
+            .mslLength = entry.mslLength,
+        };
     }
     for (uint32_t i = 0; i < container->bindingCount; ++i)
     {
         shader->indices[i] = mrhiContainerMetalIndex(container, i);
     }
+    if (mslBytes != 0)
+    {
+        memcpy(block + mslAt, container->msl, mslBytes);
+    }
     bool made = false;
     @autoreleasepool
     {
         shader->label = [mrhiMetalLabel(def->label, def->labelLength) retain];
-        made = container->metallib != nullptr ? TakeMetallib(pipelines->device, container, shader)
-                                              : KeepMsl(container, shader);
+        made = container->metallib == nullptr || TakeMetallib(pipelines->device, container, shader);
     }
     if (!made)
     {
