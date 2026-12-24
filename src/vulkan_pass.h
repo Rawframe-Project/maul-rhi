@@ -9,6 +9,7 @@
 
 #include "command.h"
 #include "vulkan_frame.h"
+#include "vulkan_writes.h"
 
 // What a binding's descriptor is written from.
 typedef union mrhiVulkanInfo
@@ -55,6 +56,9 @@ typedef struct mrhiVulkanRecording
     // Whether the pass has dispatched, so that a later dispatch may have to
     // wait for what that one wrote.
     bool dispatched;
+    // What the pass's copies have written, which later ones may have to
+    // follow.
+    mrhiVulkanWrites writes;
     // Where in the slot's guard buffer the counts of the pass's next
     // indirect dispatch lie (vulkan_guard.c).
     VkDeviceSize guardedAt;
@@ -100,6 +104,12 @@ typedef struct mrhiVulkanFrameTexture
 
 mrhiVulkanFrameTexture mrhiVulkanFrameImage(const mrhiVulkanRecording* recording, uint32_t index1);
 VkBuffer mrhiVulkanFrameBuffer(const mrhiVulkanRecording* recording, uint32_t index1);
+
+// Orders a transfer command's write after those of the pass it meets:
+// bytes of a buffer, or any box of a frame resource.
+void mrhiVulkanOrderWrite(mrhiVulkanRecording* recording, const mrhiVulkanWrite* write);
+void mrhiVulkanOrderBytes(mrhiVulkanRecording* recording, uint32_t object, uint64_t offset,
+                          uint64_t bytes);
 
 // The Vulkan aspects of a contract aspect on a format.
 VkImageAspectFlags mrhiVulkanAspect(mrhiTextureAspect aspect, mrhiFormat format);
