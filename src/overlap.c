@@ -52,13 +52,6 @@ static uint32_t Capped(uint64_t words, uint32_t most)
     return words < most ? (uint32_t)words : most;
 }
 
-// Whether a shader may write through a binding.
-MRHI_NODISCARD static bool Writes(const mrhiShaderBinding* slot)
-{
-    return slot->kind == mrhi_bindingStorageBuffer ||
-           (slot->kind == mrhi_bindingStorageTexture && slot->access != mrhi_storageReadOnly);
-}
-
 // Finds what the pass's tables let a pipeline of a reflection touch: how
 // much.
 static uint32_t FindTouches(const mrhiDevice* device, const mrhiFramePass* pass,
@@ -92,7 +85,7 @@ static uint32_t FindTouches(const mrhiDevice* device, const mrhiFramePass* pass,
                 .buffer = buffer,
                 .from = buffer ? Capped(binding.offset / 4, UINT32_MAX - 1) : 0,
                 .to = buffer ? Capped((binding.offset + binding.size + 3) / 4, UINT32_MAX) : 1,
-                .writes = Writes(slot),
+                .writes = mrhiSlotWrites(slot),
             };
         }
     }

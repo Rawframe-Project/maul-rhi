@@ -51,10 +51,13 @@ void mrhiPutBinding(mrhiCommand* record, const mrhiCommandBinding* binding);
 // The access kinds as bits, for the kinds a command accepts.
 #define MRHI_KIND(kind) (1u << (kind))
 
-// Whether the pass declares a use of a frame resource (its slot plus
-// one) of one of the kinds, covering a part of it: the part's planes,
+// The use the pass declares, its place in the pass plus one or 0, or
+// whether it declares one, of a frame resource (its slot plus one) of one
+// of the kinds, covering a part of it: the part's planes,
 // mips and layers, or any use for a buffer (part NULL). Target uses are
 // of no access kind.
+MRHI_NODISCARD uint32_t mrhiDeclaredUse(const mrhiDevice* device, const mrhiFramePass* pass,
+                                        uint32_t object, uint32_t kinds, const mrhiFrameUse* part);
 MRHI_NODISCARD bool mrhiPassDeclares(const mrhiDevice* device, const mrhiFramePass* pass,
                                      uint32_t object, uint32_t kinds, const mrhiFrameUse* part);
 
@@ -68,6 +71,29 @@ MRHI_NODISCARD uint32_t mrhiFirstUsePlace(const mrhiDevice* device, const mrhiFr
 // most often gives a table's bindings in their order.
 MRHI_NODISCARD uint32_t mrhiFindSlot(const mrhiReflection* reflection, uint32_t table,
                                      uint32_t slot, uint32_t expected);
+
+// Whether a shader may write through a slot.
+MRHI_NODISCARD bool mrhiSlotWrites(const mrhiShaderBinding* slot);
+
+// A binding of a table: the use of the pass that covers it, its place plus
+// one, where the pass declares that for reading and writing, or 0; and
+// whether a shader may write through it.
+typedef struct mrhiPassBinding
+{
+    uint32_t use;
+    bool writes;
+} mrhiPassBinding;
+
+// Whether a pass may set a table of these bindings: in one with targets no
+// use it declares is bound to be written by one binding and to be only
+// read by another (scope.c). Notes the bindings of a table it takes.
+MRHI_NODISCARD bool mrhiPassTakes(const mrhiDevice* device, mrhiFramePass* pass,
+                                  const mrhiPassBinding* bindings, uint32_t count);
+
+// Whether the bindings that the pass's tables, all set, give a pipeline of
+// a reflection may stand in one draw or dispatch (scope.c). Notes it in the
+// pass, so it is asked only when a table or the pipeline changed.
+MRHI_NODISCARD bool mrhiBindingsAgree(mrhiFramePass* pass, const mrhiReflection* reflection);
 
 // Whether the dispatch being recorded, with the pass's tables and a
 // pipeline ready to run, may overlap every dispatch since the pass's last

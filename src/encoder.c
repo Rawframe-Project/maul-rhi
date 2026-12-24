@@ -55,8 +55,8 @@ uint32_t mrhiFirstUsePlace(const mrhiDevice* device, const mrhiFramePass* pass, 
     return first;
 }
 
-bool mrhiPassDeclares(const mrhiDevice* device, const mrhiFramePass* pass, uint32_t object,
-                      uint32_t kinds, const mrhiFrameUse* part)
+uint32_t mrhiDeclaredUse(const mrhiDevice* device, const mrhiFramePass* pass, uint32_t object,
+                         uint32_t kinds, const mrhiFrameUse* part)
 {
     const mrhiFrameUse* uses = &device->frameUses[pass->firstUse];
     const mrhiUsePlace* places = &device->frameUsePlaces[pass->firstUse];
@@ -64,7 +64,7 @@ bool mrhiPassDeclares(const mrhiDevice* device, const mrhiFramePass* pass, uint3
     {
         if (places[i].resource != object)
         {
-            return false;
+            return 0;
         }
         const mrhiFrameUse* use = &uses[places[i].use];
         if ((kinds & MRHI_KIND(use->use)) == 0)
@@ -78,10 +78,16 @@ bool mrhiPassDeclares(const mrhiDevice* device, const mrhiFramePass* pass, uint3
              (uint64_t)part->baseLayer + part->layerCount <=
                  (uint64_t)use->baseLayer + use->layerCount))
         {
-            return true;
+            return places[i].use + 1;
         }
     }
-    return false;
+    return 0;
+}
+
+bool mrhiPassDeclares(const mrhiDevice* device, const mrhiFramePass* pass, uint32_t object,
+                      uint32_t kinds, const mrhiFrameUse* part)
+{
+    return mrhiDeclaredUse(device, pass, object, kinds, part) != 0;
 }
 
 uint64_t mrhiBufferBytesOf(const mrhiFrameResource* resource)
@@ -344,6 +350,7 @@ mrhiResult mrhiPass_SetGraphicsPipeline(mrhiDevice* device, mrhiPassId id,
     }
     pass->pipeline = pipeline.index1;
     pass->pipelineGeneration = pipeline.generation;
+    pass->tablesAgree = false;
     mrhiCommand command = {.type = mrhiCommandGraphicsPipeline, .b = slot->handle};
     return Record(device, pass, command, nullptr, 0);
 }
@@ -378,6 +385,7 @@ mrhiResult mrhiPass_SetComputePipeline(mrhiDevice* device, mrhiPassId id,
     }
     pass->pipeline = pipeline.index1;
     pass->pipelineGeneration = pipeline.generation;
+    pass->tablesAgree = false;
     mrhiCommand command = {.type = mrhiCommandComputePipeline, .b = slot->handle};
     return Record(device, pass, command, nullptr, 0);
 }

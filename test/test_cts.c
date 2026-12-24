@@ -1269,6 +1269,150 @@ static void TestUnusedTables(void)
           "the split pipeline, its shader and buffers destroyed");
 }
 
+// A pipeline of up to two tables of one storage buffer each, for a use of
+// a buffer case: 's' for one that writes, 'r' for one that only reads, or
+// '\0' for a table the shader lacks.
+typedef struct UsagePipeline
+{
+    mrhiGraphicsPipelineId graphics;
+    mrhiComputePipelineId compute;
+} UsagePipeline;
+
+static UsagePipeline MakeUsagePipeline(const char usages[2], bool render)
+{
+    Reset();
+    s_sections[INPUTS].size = 0;
+    s_sections[VARIABLES].size = 0;
+    Put16(Record(ENTRIES, 0, 48) + 26, 0);
+    Put16(Record(ENTRIES, 0, 48) + 34, 0);
+    Put16(Record(ENTRIES, 1, 48) + 32, 0);
+    Put16(Record(ENTRIES, 1, 48) + 34, 0);
+    s_sections[BINDINGS].size = 0;
+    for (uint32_t i = 0, count = 0; i < 2; ++i)
+    {
+        if (usages[i] != '\0')
+        {
+            // The record may hold a default binding's fields.
+            memset(Record(BINDINGS, count, 24), 0, 24);
+            Binding(count++, (uint8_t)i, 0,
+                    usages[i] == 's' ? mrhi_bindingStorageBuffer
+                                     : mrhi_bindingReadOnlyStorageBuffer,
+                    render ? mrhi_stageFragment : mrhi_stageCompute);
+        }
+    }
+    Assemble();
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_container;
+    shaderDef.byteCount = s_size;
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(s_device, &shaderDef, &shader) == mrhi_success, "a usage shader");
+    UsagePipeline made = {{0}, {0}};
+    mrhiRequestId request;
+    if (render)
+    {
+        mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
+        def.shader = shader;
+        def.vertexEntry = "vs";
+        def.vertexEntryLength = 2;
+        def.fragmentEntry = "fs";
+        def.fragmentEntryLength = 2;
+        def.colorTargets[0].format = mrhi_formatRgba8Unorm;
+        def.colorTargetCount = 1;
+        CHECK(mrhiCreateGraphicsPipeline(s_device, &def, &made.graphics, &request) == mrhi_success,
+              "a usage pipeline");
+    }
+    else
+    {
+        mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
+        def.shader = shader;
+        def.entry = "cs";
+        def.entryLength = 2;
+        CHECK(mrhiCreateComputePipeline(s_device, &def, &made.compute, &request) == mrhi_success,
+              "a usage pipeline");
+    }
+    Answered(request);
+    CHECK(mrhiDestroyShader(s_device, shader) == mrhi_success, "its shader destroyed");
+    return made;
+}
+
+static mrhiResult UsePipeline(mrhiPassId pass, UsagePipeline pipeline, bool render)
+{
+    return render ? mrhiPass_SetGraphicsPipeline(s_device, pass, pipeline.graphics)
+                  : mrhiPass_SetComputePipeline(s_device, pass, pipeline.compute);
+}
+
+static mrhiResult RunUsage(mrhiPassId pass, bool render)
+{
+    return render ? mrhiPass_Draw(s_device, pass, 1, 1, 0, 0)
+                  : mrhiPass_Dispatch(s_device, pass, 1, 1, 1);
+}
+
+static mrhiResult UseBuffer(const CasePass* c, uint32_t table, uint64_t offset)
+{
+    const mrhiBinding binding = {.resource = c->buffer, .offset = offset, .size = 256};
+    return mrhiPass_SetBindings(s_device, c->pass, table, &binding, 1);
+}
+
+// api,validation,resource_usages,buffer,in_pass_encoder: one buffer used
+// twice in one compute or render pass, at one range or at two apart, as
+// storage and as read-only storage. A compute pass refuses the two in one
+// dispatch and takes them in two; a render pass refuses them however they
+// are drawn with, also without a draw. The other usages of the CTS cannot
+// stand beside storage in a pass's accesses, which TestRenderPasses and the
+// accesses' own cases hold. The CTS leaves two writable bindings of one
+// draw or dispatch out, as cts#2232 says: here they follow the
+// specification's "Encoder bind groups alias a writable resource".
+static void TestBufferUsages(void)
+{
+    static const char kUsages[2] = {'s', 'r'};
+    // Set in one draw or dispatch, the second only set, or each run by
+    // itself.
+    static const char* const kWays[] = {"both in one", "the second only set", "one after another"};
+    mrhiBufferId buffer = MakeBuffer(512, mrhi_bufferStorage);
+    for (uint32_t i = 0; i < 2 * 2 * 2 * 2 * 3; ++i)
+    {
+        bool render = i % 2 == 1;
+        bool overlap = i / 2 % 2 == 1;
+        const char usages[2] = {kUsages[i / 4 % 2], kUsages[i / 8 % 2]};
+        uint32_t way = i / 16;
+        const char first[2] = {usages[0], '\0'};
+        const char second[2] = {usages[1], '\0'};
+        UsagePipeline pipelines[2] = {MakeUsagePipeline(way == 0 ? usages : first, render),
+                                      MakeUsagePipeline(way == 2 ? second : usages, render)};
+        CasePass c = {0};
+        CHECK(BeginCase(buffer, mrhi_accessStorageReadWrite, render, &c) == mrhi_success,
+              "a pass of a usage case");
+        uint64_t offset = overlap ? 0 : 256;
+        mrhiResult status = UsePipeline(c.pass, pipelines[0], render);
+        status = status == mrhi_success ? UseBuffer(&c, 0, 0) : status;
+        if (way > 0)
+        {
+            status = status == mrhi_success ? RunUsage(c.pass, render) : status;
+            status = status == mrhi_success ? UsePipeline(c.pass, pipelines[1], render) : status;
+        }
+        status = status == mrhi_success ? UseBuffer(&c, way == 2 ? 0 : 1, offset) : status;
+        status = status == mrhi_success && way != 1 ? RunUsage(c.pass, render) : status;
+        bool mixed = usages[0] != usages[1];
+        bool aliased = way == 0 && usages[0] == 's' && usages[1] == 's' && overlap;
+        bool fails = mixed ? render || way == 0 : aliased;
+        char name[160];
+        snprintf(name, sizeof(name), "resource_usages,buffer,in_pass_encoder %s, %s and %s%s, %s",
+                 render ? "render" : "compute", usages[0] == 's' ? "storage" : "read-only-storage",
+                 usages[1] == 's' ? "storage" : "read-only-storage", overlap ? ", overlapping" : "",
+                 kWays[way]);
+        Expect(name, status, !fails);
+        CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+        for (uint32_t p = 0; p < 2; ++p)
+        {
+            CHECK((render ? mrhiDestroyGraphicsPipeline(s_device, pipelines[p].graphics)
+                          : mrhiDestroyComputePipeline(s_device, pipelines[p].compute)) ==
+                      mrhi_success,
+                  "a usage pipeline destroyed");
+        }
+    }
+    CHECK(mrhiDestroyBuffer(s_device, buffer) == mrhi_success, "the usage buffer destroyed");
+}
+
 // limits,maxBindGroupsPlusVertexBuffers:draw,at_over, preferring
 // vertex buffers, on a device of 32 vertex buffers: one vertex buffer
 // set at the slot that brings the slots used to the limit or one past
@@ -10059,6 +10203,7 @@ int main(void)
     TestDispatches();
     TestLinearIndexing();
     TestUnusedTables();
+    TestBufferUsages();
     TestVertexIndexBuffers();
     CHECK(s_differs == 878 && s_inexpressible == 0, "the draw cases set aside");
     TestRenderPasses();
