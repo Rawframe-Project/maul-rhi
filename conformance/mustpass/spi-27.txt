@@ -43,6 +43,7 @@ hazards.transient_twin
 hazards.frame_memory
 hazards.read_states
 hazards.dispatches
+hazards.depth_reads
 transfers.round_trip
 transfers.clear
 transfers.zeroed_buffers
