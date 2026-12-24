@@ -5,6 +5,34 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.43.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.43.0...v0.43.1) (2026-12-24)
+
+This release mends a fault that 0.43.0 brought to Vulkan and makes submitting a
+frame on Direct3D 12 a little cheaper. A program changes nothing.
+
+**Take it if you use 0.43.0 on Vulkan** and sample a depth texture you never
+render to, one that is uploaded or cleared for example. 0.43.0 moved such a
+texture to a layout Vulkan does not allow for it, which the validation layer
+reports as `VUID-VkImageMemoryBarrier2-oldLayout-01210`.
+
+**Containers need not be cooked again**, and the version of the driver
+interface stays 28. A driver built outside the tree has one more conformance
+case to pass, `hazards.lone_usages`.
+
+### Fixed
+
+* **vulkan:** a depth texture that is only sampled is made with the usage its
+  layout needs, `VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`. The layouts are
+  as in 0.43.0, also those a native pass finds
+  ([#767](https://github.com/Rawframe-Project/maul-rhi/issues/767)) ([3155c46](https://github.com/Rawframe-Project/maul-rhi/commit/3155c464cc50abc09084399bc686328bd9c11818)), closes [#766](https://github.com/Rawframe-Project/maul-rhi/issues/766)
+
+### Changed
+
+* **d3d12:** submitting a frame no longer looks through the commands of a pass
+  for clears and indirect draws the pass cannot hold. In our benchmark that
+  search was about 7 % of a submission
+  ([#763](https://github.com/Rawframe-Project/maul-rhi/issues/763)) ([1c82c0b](https://github.com/Rawframe-Project/maul-rhi/commit/1c82c0b83de32a9e8dae734193f6af0fd73608ed))
+
 ## [0.43.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.42.0...v0.43.0) (2026-12-24)
 
 This release mends how depth is read on Vulkan while a pass also tests it, and
