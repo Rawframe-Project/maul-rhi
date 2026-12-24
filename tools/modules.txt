@@ -125,6 +125,7 @@ encoder_core: device_core
 binding: capabilities_core encoder_core
 draw: encoder_core
 overlap: encoder_core invariant
+scope: encoder_core invariant
 copy: copy_core
 upload: copy_core
 query: device_core encoder_core invariant label

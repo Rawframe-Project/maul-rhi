@@ -90,6 +90,8 @@ static bool DrawAndRead(mrhiDevice* device, mrhiGraphicsPipelineId pipeline, con
 
 **Recording.** Between `mrhiPass_Begin` and `mrhiPass_End`, the encoder calls record a kept pass: pipelines, bindings, the root block, dynamic state, draws, dispatches, copies, debug groups and queries. Passes may record on several threads at once, each pass on one. Every call is checked against WebGPU's rules and against the pass's declarations, on every driver: a binding, copy or draw that touches a resource the pass did not declare is refused. A kept pass that is never begun records nothing, but still loads and stores its targets.
 
+**Written or only read.** An access declared `mrhi_accessStorageReadWrite` lets a pass bind a buffer or texture both to storage a shader writes and to storage it only reads. As in WebGPU, one dispatch does one of the two with a buffer, also where the ranges lie apart, and so does a whole pass with targets. No two bindings of one draw or dispatch overlap where one of them may be written. What breaks this is refused as `mrhi_errorInvalid`, with `mrhi_diagnosticBindingScope`. A shader that reads and writes one buffer binds it once, to a slot that may be written.
+
 **Dispatches of one pass.** Each sees what those before it wrote, and those that share nothing written run at the same time. The library finds them by what they bind, so three habits make a pass of many dispatches faster:
 
 - Bind the range of a buffer a dispatch uses, not all of it: two that write different ranges of one buffer overlap, and two that bind it whole do not. A texture counts whole.

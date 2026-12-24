@@ -440,6 +440,9 @@ typedef struct mrhiFramePass
     uint32_t pipeline;
     uint32_t pipelineGeneration;
     uint8_t tablesSet;
+    // Whether the tables' bindings were found to agree for the pipeline
+    // since either was last set (scope.c).
+    bool tablesAgree;
     uint8_t tableDigests[MRHI_TABLES][MRHI_DIGEST_BYTES];
     // The tables' commands, whose payloads are their bindings. Then of the
     // group its last dispatch is in (overlap.c): its number, 0 before the

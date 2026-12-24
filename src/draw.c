@@ -156,8 +156,9 @@ MRHI_NODISCARD static bool IndicesFit(const mrhiFramePass* pass, const mrhiPipel
 }
 
 // The pass's pipeline, of a kind, with every table its reflection reads
-// set under a container of the same digest: or NULL with the refusal.
-static const mrhiPipelineSlot* ReadyToRun(const mrhiDevice* device, const mrhiFramePass* pass,
+// set under a container of the same digest, and bindings that may stand
+// together: or NULL with the refusal.
+static const mrhiPipelineSlot* ReadyToRun(mrhiDevice* device, mrhiFramePass* pass,
                                           mrhiResult* statusOut)
 {
     if (pass->pipeline == 0)
@@ -181,6 +182,11 @@ static const mrhiPipelineSlot* ReadyToRun(const mrhiDevice* device, const mrhiFr
             *statusOut = mrhi_errorState;
             return nullptr;
         }
+    }
+    if (!mrhiBindingsAgree(pass, reflection))
+    {
+        *statusOut = mrhiDeviceMisuse(device, mrhi_diagnosticBindingScope);
+        return nullptr;
     }
     return slot;
 }
