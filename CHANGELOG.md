@@ -7,18 +7,44 @@ may change the API, the ABI and every data format.
 
 ## [0.43.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.43.1...v0.43.2) (2026-12-24)
 
+This release mends four faults, three of which could draw or copy wrong data
+without a word. A program changes nothing.
+
+**Take it if you use Vulkan** and write the same bytes of a buffer or the same
+texels of a texture twice in one pass, for example a clear and then a write.
+The second write could be lost, and on an AMD card it was.
+
+**Containers need not be cooked again**, and the version of the driver
+interface stays 28. A driver built outside the tree has two more conformance
+cases to pass, `transfers.order` and `binding.vertex_slots`, and ranges that
+end short of a stride in `binding.vertex_sets`.
 
 ### Fixed
 
-* **encoder:** read a vertex buffer's short last element on AMD ([#769](https://github.com/Rawframe-Project/maul-rhi/issues/769)) ([8aefa47](https://github.com/Rawframe-Project/maul-rhi/commit/8aefa47259281369689cb023856c2fec2591e22b)), closes [#765](https://github.com/Rawframe-Project/maul-rhi/issues/765)
-* **metal:** place the vertex buffers a pipeline reads last ([#771](https://github.com/Rawframe-Project/maul-rhi/issues/771)) ([66722a1](https://github.com/Rawframe-Project/maul-rhi/commit/66722a1cc3c73817cd4ccbf10bebd580bfe47ac9)), closes [#770](https://github.com/Rawframe-Project/maul-rhi/issues/770)
-* **vulkan:** order the writes of a pass's copies ([#774](https://github.com/Rawframe-Project/maul-rhi/issues/774)) ([f6d1c40](https://github.com/Rawframe-Project/maul-rhi/commit/f6d1c401b5093d29bd5313e58f325db91ecbc60c)), closes [#773](https://github.com/Rawframe-Project/maul-rhi/issues/773)
-* **vulkan:** report the usage a texture's image was made with ([#775](https://github.com/Rawframe-Project/maul-rhi/issues/775)) ([3163a43](https://github.com/Rawframe-Project/maul-rhi/commit/3163a43d6f442c4293d100ca090fe9319e9fe4f6))
-
+* **vulkan:** the copies, buffer clears and query resolves of a pass take
+  effect in the order they are recorded, as in WebGPU. Copies that write apart
+  still run beside each other
+  ([#774](https://github.com/Rawframe-Project/maul-rhi/issues/774)) ([f6d1c40](https://github.com/Rawframe-Project/maul-rhi/commit/f6d1c401b5093d29bd5313e58f325db91ecbc60c)), closes [#773](https://github.com/Rawframe-Project/maul-rhi/issues/773)
+* **metal:** a draw no longer reads wrong data when the pass has more vertex
+  buffers set than the pipeline reads
+  ([#771](https://github.com/Rawframe-Project/maul-rhi/issues/771)) ([66722a1](https://github.com/Rawframe-Project/maul-rhi/commit/66722a1cc3c73817cd4ccbf10bebd580bfe47ac9)), closes [#770](https://github.com/Rawframe-Project/maul-rhi/issues/770)
+* **encoder:** on AMD cards, with Vulkan and Direct3D 12, a vertex buffer's
+  last element reads right when the buffer or the range set ends before the
+  element's whole stride. It read as zeros. A vertex buffer takes up to 2 KiB
+  more memory on Metal and on AMD cards, which can round up to 64 KiB on
+  Direct3D 12
+  ([#769](https://github.com/Rawframe-Project/maul-rhi/issues/769)) ([8aefa47](https://github.com/Rawframe-Project/maul-rhi/commit/8aefa47259281369689cb023856c2fec2591e22b)), closes [#765](https://github.com/Rawframe-Project/maul-rhi/issues/765)
+* **vulkan:** `mrhiTexture_GetVulkanTexture` reports every usage the image was
+  made with, also those the library adds. It left them out
+  ([#775](https://github.com/Rawframe-Project/maul-rhi/issues/775)) ([3163a43](https://github.com/Rawframe-Project/maul-rhi/commit/3163a43d6f442c4293d100ca090fe9319e9fe4f6))
 
 ### Changed
 
-* **encoder:** do not record a vertex or index buffer set already ([#768](https://github.com/Rawframe-Project/maul-rhi/issues/768)) ([02939fd](https://github.com/Rawframe-Project/maul-rhi/commit/02939fdb5166382553a06d5366eb81c4ca31f179)), closes [#749](https://github.com/Rawframe-Project/maul-rhi/issues/749)
+* **encoder:** setting a vertex or index buffer that the pass has set already
+  records nothing. In our benchmark, a submission on Direct3D 12 spends 6.5 %
+  of its time on these buffers where it spent 9.0 %, with other buffers set at
+  every draw as a game does
+  ([#768](https://github.com/Rawframe-Project/maul-rhi/issues/768)) ([02939fd](https://github.com/Rawframe-Project/maul-rhi/commit/02939fdb5166382553a06d5366eb81c4ca31f179))
 
 ## [0.43.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.43.0...v0.43.1) (2026-12-24)
 
