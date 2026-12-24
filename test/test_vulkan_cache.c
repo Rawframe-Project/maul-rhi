@@ -191,6 +191,39 @@ static VKAPI_ATTR VkResult VKAPI_CALL Growing(VkDevice device, VkPipelineCache c
     return fits < whole ? VK_INCOMPLETE : VK_SUCCESS;
 }
 
+// Vulkan's call on a cache of 100 bytes that takes no room but the exact
+// one, as the Android emulator's does, or no room at all.
+static bool s_refusing;
+
+static VKAPI_ATTR VkResult VKAPI_CALL Exact(VkDevice device, VkPipelineCache cache, size_t* size,
+                                            void* bytes)
+{
+    (void)device;
+    (void)cache;
+    size_t room = *size;
+    *size = 100;
+    if (bytes != nullptr)
+    {
+        memset(bytes, 0xA5, room < 100 ? room : 100);
+    }
+    return bytes == nullptr || (room == 100 && !s_refusing) ? VK_SUCCESS : VK_INCOMPLETE;
+}
+
+static void TestExact(void)
+{
+    static mrhiVulkanDevice api;
+    api.vkGetPipelineCacheData = Exact;
+    mrhiVulkanPipelines pipelines = {.api = &api};
+    uint8_t bytes[128] = {0};
+    CHECK(mrhiVulkanExportCache(&pipelines, bytes, sizeof(bytes)) == 100 && bytes[99] == 0xA5 &&
+              bytes[100] == 0,
+          "written whole into more room than it needs");
+    CHECK(mrhiVulkanExportCache(&pipelines, bytes, 99) == 100, "its size, past the room");
+    s_refusing = true;
+    CHECK(mrhiVulkanExportCache(&pipelines, bytes, sizeof(bytes)) == 0,
+          "refused in the room it asks for: failed, and not asked for ever");
+}
+
 static void TestGrown(void)
 {
     static mrhiVulkanDevice api;
@@ -200,7 +233,7 @@ static void TestGrown(void)
     s_grown = 99;
     CHECK(mrhiVulkanExportCache(&pipelines, nullptr, 0) == 100, "its size");
     size_t written = mrhiVulkanExportCache(&pipelines, bytes, sizeof(bytes));
-    CHECK(written == 101 && bytes[100] == 0xA5 && bytes[101] == 0,
+    CHECK(written == 103 && bytes[102] == 0xA5 && bytes[103] == 0,
           "grown since and still within the room: written whole");
     memset(bytes, 0, sizeof(bytes));
     written = mrhiVulkanExportCache(&pipelines, bytes, 100);
@@ -215,11 +248,19 @@ static void TestRefusals(void)
         return;
     }
     CHECK(MakePipeline(device), "a pipeline to cache");
-    CHECK(mrhiDevice_GetPipelineCache(device, s_written, sizeof(s_written), &s_writtenSize) ==
-                  mrhi_success &&
-              s_writtenSize >= ENVELOPE_BYTES + HEADER_BYTES && HeaderSize() >= HEADER_BYTES,
-          "the cache written, with Vulkan's header");
+    size_t needed = 0;
+    CHECK(mrhiDevice_GetPipelineCache(device, nullptr, 0, &needed) == mrhi_success, "its size");
+    bool written = mrhiDevice_GetPipelineCache(device, s_written, sizeof(s_written),
+                                               &s_writtenSize) == mrhi_success &&
+                   s_writtenSize == needed && s_writtenSize >= ENVELOPE_BYTES + HEADER_BYTES &&
+                   HeaderSize() >= HEADER_BYTES;
+    CHECK(written, "the cache written as large as it is, with Vulkan's header");
     mrhiDestroyDevice(device);
+    if (!written)
+    {
+        // Its size is then what it needs, not what is there.
+        return;
+    }
     Restore();
     device = Open(s_cache, s_cacheSize);
     CHECK(device != nullptr && mrhiDevice_GetPipelineCacheOutcome(device) == mrhi_success,
@@ -252,6 +293,7 @@ static void TestRefusals(void)
 int main(void)
 {
     TestGrown();
+    TestExact();
     mrhiInstanceDef def = mrhiDefaultInstanceDef();
     CHECK(mrhiCreateInstance(&def, &s_instance) == mrhi_success, "an instance");
     mrhiAdapterRequestDef request = mrhiDefaultAdapterRequestDef();

@@ -6053,6 +6053,11 @@ static void ExportCache(mrhiInstance* instance, mrhiAdapterId adapter)
 static void CheckCacheImport(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     ExportCache(instance, adapter);
+    if (s_cacheBytes > sizeof(s_cache))
+    {
+        // Not exported, which has failed already: its size is what it needs.
+        return;
+    }
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
     def.adapter = adapter;
     def.pipelineCache = s_cache;
