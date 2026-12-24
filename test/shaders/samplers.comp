@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sirac Ozmen
+//
+// The samplers container's compute entry "cs": reads a texture of two
+// texels past its right edge through each of the four samplers of table 1,
+// and writes which texel each gave, a bit a sampler, to the word of a
+// storage buffer that the root block names.
+
+#version 450
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform Root
+{
+    uint word;
+} root;
+
+layout(set = 0, binding = 0) buffer Outputs
+{
+    uint values[];
+} outputs;
+
+layout(set = 0, binding = 1) uniform texture2D texels;
+
+layout(set = 1, binding = 0) uniform sampler first;
+layout(set = 1, binding = 1) uniform sampler second;
+layout(set = 1, binding = 2) uniform sampler third;
+layout(set = 1, binding = 3) uniform sampler fourth;
+
+void main()
+{
+    // The middle of the first texel, a texture's width further on: a
+    // repeating sampler reads the first texel, a clamping one the last.
+    vec2 at = vec2(1.25, 0.5);
+    uint seen = textureLod(sampler2D(texels, first), at, 0.0).r > 0.5 ? 1u : 0u;
+    seen |= textureLod(sampler2D(texels, second), at, 0.0).r > 0.5 ? 2u : 0u;
+    seen |= textureLod(sampler2D(texels, third), at, 0.0).r > 0.5 ? 4u : 0u;
+    seen |= textureLod(sampler2D(texels, fourth), at, 0.0).r > 0.5 ? 8u : 0u;
+    outputs.values[root.word] = seen;
+}

@@ -60,12 +60,13 @@ d3d12_draw: command d3d12_barrier d3d12_bind d3d12_copy d3d12_expand d3d12_state
 d3d12_expand: command d3d12_barrier d3d12_resource d3d12_state invariant
 d3d12_copy: capabilities_core d3d12_barrier d3d12_names d3d12_state invariant
 d3d12_barrier: capabilities_core d3d12_state invariant
-d3d12_state: d3d12_pipeline d3d12_resource driver
+d3d12_state: d3d12_pipeline d3d12_resource d3d12_samplers driver
 d3d12_pipeline: allocator container d3d12_api d3d12_graphics d3d12_names d3d12_root d3d12_slots driver invariant reflection
 d3d12_root: allocator container d3d12_api driver invariant
 d3d12_graphics: d3d12_api d3d12_names driver invariant
 d3d12_resource: allocator d3d12_api d3d12_kept d3d12_names d3d12_slots driver invariant
 d3d12_kept: command d3d12_api invariant
+d3d12_samplers: invariant
 d3d12_shared: d3d12_names d3d12_resource d3d12_slots driver invariant
 d3d12_slots: invariant
 d3d12_view: d3d12_names d3d12_resource d3d12_slots driver invariant
