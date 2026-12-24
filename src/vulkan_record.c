@@ -110,6 +110,18 @@ static const Use* BufferUse(mrhiResourceState state)
     return state == mrhi_stateSealed ? &s_sealedBuffer : &s_uses[state];
 }
 
+// What a state is to Vulkan for a texture of a format, whose layout tells
+// a depth texture that is only sampled from another.
+static Use TextureUse(mrhiResourceState state, mrhiFormat format)
+{
+    Use use = s_uses[state];
+    if (state == mrhi_stateSampled || state == mrhi_stateSealed)
+    {
+        use.layout = mrhiVulkanSampledLayout(format);
+    }
+    return use;
+}
+
 // The barriers gathered for one vkCmdPipelineBarrier2.
 typedef struct Batch
 {
@@ -230,15 +242,12 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
                        bool native, Batch* batch)
 {
     bool aliased = mrhiVulkanAliases(&recording->slot->transients, barrier);
-    const Use* before = aliased ? &s_aliased : &s_uses[barrier->before];
-    Use into = NativeUse(&s_uses[barrier->after]);
-    const Use* after = native ? &into : &s_uses[barrier->after];
     uint32_t index1 = barrier->resource.index1;
     if (!IsTexture(recording->frame, index1))
     {
-        before = aliased ? &s_aliased : BufferUse(barrier->before);
-        into = NativeUse(BufferUse(barrier->after));
-        after = native ? &into : BufferUse(barrier->after);
+        const Use* before = aliased ? &s_aliased : BufferUse(barrier->before);
+        Use into = NativeUse(BufferUse(barrier->after));
+        const Use* after = native ? &into : BufferUse(barrier->after);
         Use from = Fit(recording, before);
         Use to = Fit(recording, after);
         batch->buffers[batch->bufferCount++] = (VkBufferMemoryBarrier2){
@@ -257,8 +266,12 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
     {
         const mrhiTextureRange* range = &barrier->range;
         mrhiVulkanFrameTexture texture = mrhiVulkanFrameImage(recording, index1);
-        Use from = Fit(recording, before);
-        Use to = Fit(recording, after);
+        const mrhiFormat format = texture.def->format;
+        Use before = aliased ? s_aliased : TextureUse(barrier->before, format);
+        Use after = TextureUse(barrier->after, format);
+        after = native ? NativeUse(&after) : after;
+        Use from = Fit(recording, &before);
+        Use to = Fit(recording, &after);
         // An image's first transition follows the frame's semaphore waits, a
         // surface image's acquire and the slot's last frame, which may have
         // used the same transient, only through a stage it waits for itself.
@@ -269,14 +282,13 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
             .srcAccessMask = from.access,
             .dstStageMask = to.stages,
             .dstAccessMask = to.access,
-            .oldLayout = before->layout,
-            .newLayout = after->layout,
+            .oldLayout = before.layout,
+            .newLayout = after.layout,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .image = texture.image,
-            .subresourceRange = {mrhiVulkanAspect(range->aspect, texture.def->format),
-                                 range->baseMip, range->mipCount, range->baseLayer,
-                                 range->layerCount},
+            .subresourceRange = {mrhiVulkanAspect(range->aspect, format), range->baseMip,
+                                 range->mipCount, range->baseLayer, range->layerCount},
         };
     }
     if (batch->imageCount == BATCH || batch->bufferCount == BATCH)

@@ -1,0 +1,11 @@
+{
+  "root_block_bytes": 16,
+  "entries": [
+    {"name": "vs", "stage": "vertex", "variables": []},
+    {"name": "fs", "stage": "fragment", "variables": [],
+     "outputs": [{"location": 0, "type": "float32", "components": 4}],
+     "heap_uses": ["sampled_textures"]}
+  ],
+  "bindings": [],
+  "constants": []
+}

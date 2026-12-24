@@ -6,11 +6,12 @@
 // random set tables that are often those before them, whole or but for a few
 // bindings, under several pipelines and in passes of which some only read
 // their depth target: every set bound holds what its table names, in the
-// layout its pass has the texture in, and none is written once bound. A
-// table equal to the last one of its place under the same pipeline takes no
-// new set.
+// layout of the texture's format, and none is written once bound. A table
+// equal to the last one of its place under the same pipeline takes no new
+// set. A heap's entries (src/vulkan_heap.c) name the same layouts.
 
 #include "test_harness.h"
+#include "vulkan_heap.h"
 #include "vulkan_pass.h"
 
 #include <string.h>
@@ -213,7 +214,14 @@ static const mrhiVulkanDevice s_api = {
     .vkCmdSetStencilReference = SetStencil,
 };
 
-// A binding for a slot: a buffer's range, a sampler, or a mip of a depth
+// The format of the texture of a frame's index plus one: every second one a
+// depth texture.
+static mrhiFormat FormatOf(uint32_t object)
+{
+    return object % 2 == 0 ? mrhi_formatDepth32Float : mrhi_formatRgba8Unorm;
+}
+
+// A binding for a slot: a buffer's range, a sampler, or a mip of a
 // texture. A slot's kind never changes, as a layout's does not.
 static mrhiCommandBinding BindingOf(uint32_t slot)
 {
@@ -237,16 +245,16 @@ static mrhiCommandBinding BindingOf(uint32_t slot)
     binding.kind = mrhi_bindingSampledTexture;
     binding.object = 1 + BUFFERS + Random(TEXTURES);
     binding.viewKind = mrhi_texture2d;
-    binding.viewFormat = mrhi_formatDepth32Float;
+    binding.viewFormat = FormatOf(binding.object);
     binding.baseMip = (uint8_t)Random(2);
     binding.mipCount = 1;
     binding.size = 1;
     return binding;
 }
 
-// Whether a set holds what a binding names, in a pass that only reads the
-// depth target of an index plus one, 0 for none.
-static bool Holds(const Set* set, const mrhiCommandBinding* binding, uint32_t depthRead)
+// Whether a set holds what a binding names: a depth texture in the layout
+// of a read-only target, whatever the pass tests.
+static bool Holds(const Set* set, const mrhiCommandBinding* binding)
 {
     uint32_t slot = binding->slot;
     const mrhiVulkanInfo* info = &set->infos[slot];
@@ -273,7 +281,7 @@ static bool Holds(const Set* set, const mrhiCommandBinding* binding, uint32_t de
     return set->types[slot] == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && view != 0 &&
            NUMBER(s_views[view - 1].image) == 0x200 + binding->object &&
            s_views[view - 1].mip == binding->baseMip &&
-           info->image.imageLayout == (binding->object == depthRead
+           info->image.imageLayout == (FormatOf(binding->object) == mrhi_formatDepth32Float
                                            ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                                            : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
@@ -303,13 +311,41 @@ static void CheckRefused(mrhiVulkanFrames* frames, const mrhiDriverFrame* frame,
     CHECK(recording.status != mrhi_success && s_boundSet == 0, "nor for the empty one again");
 }
 
+// A heap's entries are written once for whatever pass reads them: a depth
+// texture's in the layout of a read-only target, as a table's.
+static void CheckHeapEntries(void)
+{
+    mrhiVulkanObjectView views[3] = {
+        {HANDLE(VkImageView, 0x701), mrhi_formatRgba8Unorm},
+        {HANDLE(VkImageView, 0x702), mrhi_formatDepth32Float},
+        {HANDLE(VkImageView, 0x703), mrhi_formatDepthStencil},
+    };
+    mrhiVulkanObjects objects = {.views = views};
+    s_setCount = 1;
+    s_sets[0].written = 0;
+    mrhiVulkanHeap heap = {.set = HANDLE(VkDescriptorSet, 1)};
+    const mrhiVulkanHeaps heaps = {
+        .api = &s_api, .objects = &objects, .entries = 1, .heaps = &heap};
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        const mrhiDriverHeapEntry entry = {.kind = mrhi_heapSampledTexture, .handle = i + 1};
+        mrhiVulkanWriteHeapEntry(&heaps, 1, 0, &entry);
+        const VkDescriptorImageInfo* image = &s_sets[0].infos[0].image;
+        CHECK(NUMBER(image->imageView) == 0x701 + i &&
+                  image->imageLayout == (i == 0 ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                                                : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL),
+              "a heap's entry in its format's layout");
+    }
+}
+
 int main(void)
 {
+    CheckHeapEntries();
     mrhiVulkanBuffer buffers[BUFFERS] = {0};
     mrhiVulkanTexture textures[TEXTURES] = {0};
     VkSampler samplers[SAMPLERS];
     mrhiDriverResource resources[BUFFERS + TEXTURES] = {0};
-    const mrhiTextureDef def = {.format = mrhi_formatDepth32Float};
+    mrhiTextureDef defs[TEXTURES] = {0};
     for (uint32_t i = 0; i < BUFFERS; ++i)
     {
         buffers[i].buffer = HANDLE(VkBuffer, 0x101 + i);
@@ -319,8 +355,9 @@ int main(void)
     {
         textures[i].image = HANDLE(VkImage, 0x201 + BUFFERS + i);
         textures[i].number = i + 1;
-        resources[BUFFERS + i] =
-            (mrhiDriverResource){.kind = mrhiDriverDeviceTexture, .handle = i + 1, .texture = &def};
+        resources[BUFFERS + i] = (mrhiDriverResource){
+            .kind = mrhiDriverDeviceTexture, .handle = i + 1, .texture = &defs[i]};
+        defs[i].format = FormatOf(BUFFERS + i + 1);
     }
     for (uint32_t i = 0; i < SAMPLERS; ++i)
     {
@@ -369,7 +406,6 @@ int main(void)
                 recording.pass = &pass;
                 mrhiVulkanBeginPass(&recording);
             }
-            uint32_t depthRead = recording.depthRead;
             uint32_t table = Random(2);
             const mrhiVulkanPipeline* pipeline = &pipelines[Random(4) == 0 ? 1 : 0];
             recording.pipeline = pipeline;
@@ -406,8 +442,11 @@ int main(void)
             {
                 mrhiCommandBinding binding;
                 memcpy(&binding, &command[1 + i], sizeof(binding));
-                s_wrong += Holds(set, &binding, depthRead) ? 0 : 1;
-                besideDepth += binding.object != 0 && binding.object == depthRead ? 1 : 0;
+                s_wrong += Holds(set, &binding) ? 0 : 1;
+                besideDepth += binding.object != 0 && pass.depthTarget.readOnly &&
+                                       binding.object == pass.depthTarget.resource.index1
+                                   ? 1
+                                   : 0;
             }
         }
         ++frames.submitted;

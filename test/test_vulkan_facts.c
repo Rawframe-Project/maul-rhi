@@ -31,6 +31,7 @@ static mrhiVulkanFacts Full(void)
     f11->multiview = VK_TRUE;
     VkPhysicalDeviceVulkan12Features* f12 = &facts.features12;
     f12->timelineSemaphore = f12->bufferDeviceAddress = f12->descriptorIndexing = VK_TRUE;
+    f12->separateDepthStencilLayouts = VK_TRUE;
     f12->shaderFloat16 = f12->drawIndirectCount = VK_TRUE;
     f12->runtimeDescriptorArray = f12->descriptorBindingPartiallyBound = VK_TRUE;
     f12->descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
@@ -125,6 +126,7 @@ static const Taken s_taken[] = {
     TAKEN(F12(timelineSemaphore), Floor),
     TAKEN(F12(bufferDeviceAddress), Floor),
     TAKEN(F12(descriptorIndexing), Floor),
+    TAKEN(F12(separateDepthStencilLayouts), Floor),
     TAKEN(F12(shaderFloat16), F16),
     TAKEN(F11(storageBuffer16BitAccess), F16),
     TAKEN(F11(uniformAndStorageBuffer16BitAccess), F16),

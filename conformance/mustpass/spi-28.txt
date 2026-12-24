@@ -36,6 +36,7 @@ binding.kept_tables
 binding.sampler_tables
 binding.sampler_tables_full
 binding.heaps
+binding.heap_depth
 binding.dispatch_past_limit
 hazards.aliasing
 hazards.pass_classes

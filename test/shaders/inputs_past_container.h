@@ -5,7 +5,7 @@
 // from test/shaders/inputs_past.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:6c2f47d25403a0bc5beb99c81e9fd6299e10a23cd12c24dd73a5daa7215002b9
+// inputs sha256:311ed32101038af82982e2e3e077d6ef84f72a52685e59ee855f46ac88ca44cf
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

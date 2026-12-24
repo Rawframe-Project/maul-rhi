@@ -4,7 +4,7 @@ What each platform's driver needs at run time, and what differs between them. Ev
 
 ## Linux and the BSDs
 
-The Vulkan driver opens the loader at run time (`libvulkan.so.1`) and lists a physical device that reports Vulkan 1.3 with a queue family that does graphics and compute, dynamic rendering, synchronization2, timeline semaphores, buffer device addresses and descriptor indexing, and the few Vulkan 1.0 features the floor uses (cube arrays, independent blending, anisotropy among them). Without a loader, or without such a device, the instance has no adapters. No Vulkan SDK is needed to build: the Khronos headers are part of the source.
+The Vulkan driver opens the loader at run time (`libvulkan.so.1`) and lists a physical device that reports Vulkan 1.3 with a queue family that does graphics and compute, dynamic rendering, synchronization2, timeline semaphores, buffer device addresses, descriptor indexing and separate depth and stencil layouts, and the few Vulkan 1.0 features the floor uses (cube arrays, independent blending, anisotropy among them). Without a loader, or without such a device, the instance has no adapters. No Vulkan SDK is needed to build: the Khronos headers are part of the source.
 
 Surfaces come from XCB or Wayland. Software rasterizers such as lavapipe are listed when a request allows software adapters.
 
