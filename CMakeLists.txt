@@ -117,6 +117,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/device.c
     src/diagnostics.c
     src/binding.c
+    src/block_plan.c
     src/copy.c
     src/upload.c
     src/heap.c
@@ -140,6 +141,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/instance.c
     src/label.c
     src/memory.c
+    src/gpu_memory.c
     src/notify.c
     src/pass.c
     src/pipeline.c
@@ -271,6 +273,7 @@ if(MAUL_RHI_BUILD_TESTS)
     maul_add_test(label WHITEBOX)
     maul_add_test(sha256 WHITEBOX)
     maul_add_test(tlsf WHITEBOX)
+    maul_add_test(block_plan WHITEBOX)
     maul_add_test(stage_limits WHITEBOX)
     if(MAUL_RHI_VULKAN_DRIVER)
         maul_add_test(vulkan_label WHITEBOX)

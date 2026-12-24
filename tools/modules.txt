@@ -38,7 +38,7 @@ vulkan_writes:
 vulkan_pipeline: allocator container driver invariant reflection vertex_range vulkan_api vulkan_facts vulkan_label vulkan_object
 vulkan_graphics: capabilities_core container invariant reflection vulkan_adapter vulkan_label vulkan_pipeline
 vulkan_view: driver invariant vulkan_adapter vulkan_api
-vulkan_memory: allocator invariant tlsf vulkan_api
+vulkan_memory: allocator block_plan invariant tlsf vulkan_api
 vulkan_object: capabilities_core chain invariant vulkan_adapter vulkan_api vulkan_label vulkan_memory vulkan_resource vulkan_view
 vulkan_resource: capabilities_core driver vertex_range vulkan_adapter vulkan_api
 vulkan_adapter: allocator capabilities_core driver invariant vulkan_api vulkan_facts
@@ -68,7 +68,7 @@ d3d12_root: allocator container d3d12_api driver invariant
 d3d12_graphics: d3d12_api d3d12_names driver invariant
 d3d12_resource: allocator d3d12_api d3d12_kept d3d12_memory d3d12_names d3d12_slots driver invariant vertex_range
 d3d12_kept: command d3d12_api invariant
-d3d12_memory: allocator d3d12_api invariant tlsf
+d3d12_memory: allocator block_plan d3d12_api invariant tlsf
 d3d12_samplers: invariant
 d3d12_shared: d3d12_names d3d12_resource d3d12_slots driver invariant
 d3d12_slots: invariant
@@ -118,10 +118,12 @@ compile: capabilities_core device_core encoder_core invariant label outputs
 fill: capabilities_core device_core invariant label
 plan: device_core invariant outputs
 memory: device_core invariant outputs
+gpu_memory: device_core outputs
 sha256:
 spirv_caps: bytes
 stage_limits:
 tlsf: invariant
+block_plan: invariant
 command:
 encoder: encoder_core invariant label
 encoder_core: device_core

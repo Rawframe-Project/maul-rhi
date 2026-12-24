@@ -80,6 +80,7 @@ typedef struct Filled
     mrhiFeatures deviceFeatures;
     mrhiLimits deviceLimits;
     mrhiDeviceBudgets budgets;
+    mrhiDeviceMemory memory;
     mrhiDiagnostic deviceDiagnostic;
     mrhiShaderInfo shader;
     mrhiBarrier barriers[4];
@@ -153,7 +154,8 @@ static mrhiDevice* Device(mrhiInstance* instance, mrhiAdapterId adapter, Filled*
           "the device ready");
     CHECK(OVER_PATTERN(mrhiDevice_GetFeatures(device, &filled->deviceFeatures)) &&
               OVER_PATTERN(mrhiDevice_GetLimits(device, &filled->deviceLimits)) &&
-              OVER_PATTERN(mrhiDevice_GetBudgets(device, &filled->budgets)),
+              OVER_PATTERN(mrhiDevice_GetBudgets(device, &filled->budgets)) &&
+              OVER_PATTERN(mrhiDevice_GetMemory(device, &filled->memory)),
           "the device's facts");
     CHECK(mrhiDevice_GetFeatures(device, nullptr) == mrhi_errorInvalid &&
               OVER_PATTERN(mrhiDevice_TakeDiagnostic(device, &filled->deviceDiagnostic)),
