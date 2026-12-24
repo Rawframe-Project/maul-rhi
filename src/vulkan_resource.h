@@ -39,6 +39,10 @@ void mrhiVulkanImageOf(const mrhiTextureDef* def, VkFormat depthStencil,
 // The image usage a texture usage is for a format.
 VkImageUsageFlags mrhiVulkanImageUsage(mrhiTextureUsage usage, mrhiFormat format);
 
+// The usage an image must have been made with to be in a layout, 0 where
+// any will do.
+VkImageUsageFlags mrhiVulkanLayoutUsage(VkImageLayout layout);
+
 // A buffer's create info from a buffer def, shared by the device's
 // families; it points into the sharing.
 VkBufferCreateInfo mrhiVulkanBufferOf(const mrhiBufferDef* def, const mrhiVulkanSharing* sharing);

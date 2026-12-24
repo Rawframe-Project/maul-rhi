@@ -33,6 +33,8 @@ typedef struct mrhiVulkanTexture
     VkImage image;
     // Its number among the images views are taken of (vulkan_view.h).
     uint64_t number;
+    // The usage it was made with.
+    VkImageUsageFlags usage;
     mrhiVulkanAllocation allocation;
     // A shared texture's timeline (vulkan_shared.h), VK_NULL_HANDLE for
     // another texture.
