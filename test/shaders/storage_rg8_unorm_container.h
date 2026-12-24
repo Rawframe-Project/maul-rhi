@@ -5,7 +5,7 @@
 // from test/shaders/storage_rg8_unorm.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:642cf54c64f555e6ca67566e0c8840819e0d9a61d85b9dc86419dd8ef09c41ab
+// inputs sha256:be2be4cf2cec424ab0da4bc66d090d37c300f05e5bb45d2aea06d12e60a5f309
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

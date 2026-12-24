@@ -33,6 +33,8 @@ binding.names
 binding.late_loads
 binding.many_tables
 binding.kept_tables
+binding.sampler_tables
+binding.sampler_tables_full
 binding.heaps
 binding.dispatch_past_limit
 hazards.aliasing

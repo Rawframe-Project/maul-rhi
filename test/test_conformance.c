@@ -41,6 +41,7 @@
 #include "shaders/names_container.h"
 #include "shaders/noop_container.h"
 #include "shaders/relay_container.h"
+#include "shaders/samplers_container.h"
 #include "shaders/split_tables_container.h"
 #include "shaders/storage_container.h"
 #include "shaders/subgroups_container.h"
@@ -606,12 +607,10 @@ static mrhiAccess Whole(mrhiResourceId resource, mrhiAccessKind kind)
     };
 }
 
-// Submits the open frame, waits for it, and takes the device's
-// notifications: the frame done and its readbacks answered.
-static void Finish(mrhiDevice* device, uint32_t readbacks)
+// Waits for a frame submitted, and takes the device's notifications: the
+// frame done and its readbacks answered.
+static void Settle(mrhiDevice* device, mrhiRequestId token, uint32_t readbacks)
 {
-    mrhiRequestId token = {0};
-    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success, "submitted");
     CHECK(WaitFor(device, token) == mrhi_success, "finished");
     mrhiDeviceNotification record;
     uint32_t done = 0;
@@ -623,6 +622,14 @@ static void Finish(mrhiDevice* device, uint32_t readbacks)
         answered += record.kind == mrhi_deviceReadbackReady ? 1 : 0;
     }
     CHECK(done == 1 && answered == readbacks, "the frame and its readbacks answered");
+}
+
+// Submits the open frame and settles it.
+static void Finish(mrhiDevice* device, uint32_t readbacks)
+{
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success, "submitted");
+    Settle(device, token, readbacks);
 }
 
 // Whether the device's driver runs work: the test driver moves no
@@ -674,6 +681,8 @@ static Case s_cases[] = {
     {"binding.late_loads", 0, 0},
     {"binding.many_tables", 0, 0},
     {"binding.kept_tables", 0, 0},
+    {"binding.sampler_tables", 0, 0},
+    {"binding.sampler_tables_full", 0, 0},
     {"binding.heaps", 0, 0},
     {"binding.dispatch_past_limit", 0, 0},
     {"hazards.aliasing", 0, 0},
@@ -2525,6 +2534,211 @@ static mrhiComputePipelineId MakeTables(mrhiDevice* device, const uint8_t* conta
 static mrhiComputePipelineId MakeSplitTables(mrhiDevice* device, mrhiShaderId* shaderOut)
 {
     return MakeTables(device, s_split_tablesContainer, sizeof(s_split_tablesContainer), shaderOut);
+}
+
+// The dispatches of a frame of CheckSamplerTables, each with a table of
+// SAMPLERS samplers: far more in all than the 2,048 samplers Direct3D 12
+// lets a list see.
+#define SAMPLED  2500u
+#define SAMPLERS 4u
+
+static mrhiSamplerId MakeAddressing(mrhiDevice* device, bool clamps, float lodMax)
+{
+    mrhiSamplerDef def = mrhiDefaultSamplerDef();
+    def.addressU = clamps ? mrhi_addressClampToEdge : mrhi_addressRepeat;
+    def.lodMax = lodMax;
+    mrhiSamplerId sampler = {0};
+    CHECK(mrhiCreateSampler(device, &def, &sampler) == mrhi_success, "a sampler");
+    return sampler;
+}
+
+// A frame of count dispatches of the samplers container, the table of each
+// by its picks among the samplers, and what each saw: how many saw other
+// texels than their samplers give, a bit for each that clamps. The status
+// of the submission, which closes the frame whatever it is.
+static mrhiResult Sample(mrhiDevice* device, mrhiComputePipelineId pipeline,
+                         const mrhiSamplerId* samplers, uint32_t clamping,
+                         const uint8_t picks[][SAMPLERS], uint32_t count, uint32_t* wrongOut)
+{
+    static uint32_t seen[SAMPLED];
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+    bufferDef.size = count * sizeof(uint32_t);
+    mrhiTextureDef textureDef = mrhiDefaultTextureDef();
+    textureDef.format = mrhi_formatRgba8Unorm;
+    textureDef.width = 2;
+    textureDef.height = 1;
+    mrhiResourceId output = {0};
+    mrhiResourceId texture = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiDeclareBuffer(device, &bufferDef, &output) == mrhi_success &&
+              mrhiDeclareTexture(device, &textureDef, &texture) == mrhi_success,
+          "a frame of tables");
+    const mrhiAccess filled = Whole(texture, mrhi_accessCopyDestination);
+    mrhiPassId fill = CopyPass(device, &filled, 1);
+    const mrhiAccess uses[2] = {Whole(output, mrhi_accessStorageWrite),
+                                Whole(texture, mrhi_accessSampled)};
+    mrhiPassId dispatch = CopyPass(device, uses, 2);
+    const mrhiAccess copied = Whole(output, mrhi_accessCopySource);
+    mrhiPassId read = CopyPass(device, &copied, 1);
+    static const uint8_t texels[8] = {0, 0, 0, 255, 255, 0, 0, 255};
+    const mrhiBinding resources[2] = {
+        {.slot = 0, .resource = output, .size = MRHI_WHOLE_SIZE},
+        {.slot = 1, .resource = texture, .range = {.mipCount = 1, .layerCount = 1}},
+    };
+    bool dispatched =
+        mrhiDevice_CompileFrame(device) == mrhi_success &&
+        mrhiPass_Begin(device, fill) == mrhi_success &&
+        mrhiPass_WriteTexture(device, fill, &(mrhiTextureCopy){.resource = texture}, texels,
+                              sizeof(texels), &(mrhiTexelLayout){.bytesPerRow = 8},
+                              &(mrhiExtent3d){2, 1, 1}) == mrhi_success &&
+        mrhiPass_End(device, fill) == mrhi_success &&
+        mrhiPass_Begin(device, dispatch) == mrhi_success &&
+        mrhiPass_SetComputePipeline(device, dispatch, pipeline) == mrhi_success &&
+        mrhiPass_SetBindings(device, dispatch, 0, resources, 2) == mrhi_success;
+    for (uint32_t i = 0; i < count && dispatched; ++i)
+    {
+        mrhiBinding table[SAMPLERS];
+        for (uint32_t s = 0; s < SAMPLERS; ++s)
+        {
+            table[s] = (mrhiBinding){.slot = s, .sampler = samplers[picks[i][s]]};
+        }
+        dispatched = mrhiPass_SetBindings(device, dispatch, 1, table, SAMPLERS) == mrhi_success &&
+                     mrhiPass_SetRootBlock(device, dispatch, 0, &i, sizeof(i)) == mrhi_success &&
+                     mrhiPass_Dispatch(device, dispatch, 1, 1, 1) == mrhi_success;
+    }
+    mrhiRequestId result = {0};
+    CHECK(dispatched && mrhiPass_End(device, dispatch) == mrhi_success &&
+              mrhiPass_Begin(device, read) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, output, 0, bufferDef.size, &result) ==
+                  mrhi_success &&
+              mrhiPass_End(device, read) == mrhi_success,
+          "a table of samplers for each dispatch");
+    *wrongOut = 0;
+    mrhiRequestId token = {0};
+    mrhiResult status = mrhiDevice_SubmitFrame(device, &token);
+    if (status != mrhi_success)
+    {
+        return status;
+    }
+    Settle(device, token, 1);
+    size_t taken = 0;
+    CHECK(mrhiRequest_TakeReadback(device, result, seen, sizeof(seen), &taken) == mrhi_success &&
+              taken == bufferDef.size,
+          "what each saw");
+    for (uint32_t i = 0; i < count && s_runs; ++i)
+    {
+        uint32_t wanted = 0;
+        for (uint32_t s = 0; s < SAMPLERS; ++s)
+        {
+            wanted |= (clamping >> picks[i][s] & 1) << s;
+        }
+        *wrongOut += seen[i] != wanted ? 1 : 0;
+    }
+    return status;
+}
+
+// A frame that goes back and forth between a few tables of samplers far
+// more often than Direct3D 12 has places for samplers, each table read
+// through its own; with samplers made alike among them; and again after
+// some were destroyed and others made, which a driver may keep where those
+// were.
+static void CheckSamplerTables(mrhiDevice* device)
+{
+    static uint8_t picks[SAMPLED][SAMPLERS];
+    mrhiShaderId shader = {0};
+    mrhiComputePipelineId pipeline =
+        MakeTables(device, s_samplersContainer, sizeof(s_samplersContainer), &shader);
+    // Four that repeat and four that clamp, each four alike: as handles they
+    // make a table of its own for each dispatch, as samplers sixteen.
+    mrhiSamplerId samplers[8];
+    for (uint32_t i = 0; i < 8; ++i)
+    {
+        samplers[i] = MakeAddressing(device, i % 2 == 1, 32.0f);
+    }
+    for (uint32_t i = 0; i < SAMPLED; ++i)
+    {
+        for (uint32_t s = 0; s < SAMPLERS; ++s)
+        {
+            picks[i][s] = (uint8_t)((i * 7 >> s & 1) + 2 * (i / 16 >> (2 * s) & 3));
+        }
+    }
+    uint32_t wrong = 0;
+    CHECK(Sample(device, pipeline, samplers, 0xAA, (const uint8_t (*)[SAMPLERS])picks, SAMPLED,
+                 &wrong) == mrhi_success,
+          "more tables than there are places, few of them different");
+    CHECK(wrong == 0, "each read through its own samplers");
+    CHECK(mrhiDestroySampler(device, samplers[0]) == mrhi_success &&
+              mrhiDestroySampler(device, samplers[1]) == mrhi_success,
+          "one of each destroyed");
+    samplers[1] = MakeAddressing(device, true, 32.0f);
+    samplers[0] = MakeAddressing(device, false, 32.0f);
+    CHECK(Sample(device, pipeline, samplers, 0xAA, (const uint8_t (*)[SAMPLERS])picks, 256,
+                 &wrong) == mrhi_success &&
+              wrong == 0,
+          "and through new ones in their places");
+    for (uint32_t i = 0; i < 8; ++i)
+    {
+        CHECK(mrhiDestroySampler(device, samplers[i]) == mrhi_success, "destroyed");
+    }
+    CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
+// A frame of more different tables of samplers than Direct3D 12 has places
+// for: every driver reads each through its own samplers, or refuses the
+// frame for its descriptors, says so, and runs the next one.
+static void CheckSamplerTablesFull(mrhiDevice* device)
+{
+    enum
+    {
+        // Of eight samplers there are 4,096 tables.
+        KINDS = 8,
+        TABLES = 600,
+    };
+    static uint8_t picks[TABLES][SAMPLERS];
+    mrhiShaderId shader = {0};
+    mrhiComputePipelineId pipeline =
+        MakeTables(device, s_samplersContainer, sizeof(s_samplersContainer), &shader);
+    mrhiSamplerId samplers[KINDS];
+    for (uint32_t i = 0; i < KINDS; ++i)
+    {
+        samplers[i] = MakeAddressing(device, i % 2 == 1, (float)(1 + i));
+    }
+    for (uint32_t i = 0; i < TABLES; ++i)
+    {
+        for (uint32_t s = 0; s < SAMPLERS; ++s)
+        {
+            picks[i][s] = (uint8_t)(i >> (3 * s) & (KINDS - 1));
+        }
+    }
+    mrhiDiagnostic record;
+    while (mrhiDevice_TakeDiagnostic(device, &record) == mrhi_success)
+    {
+    }
+    uint32_t wrong = 0;
+    mrhiResult status = Sample(device, pipeline, samplers, 0xAA, (const uint8_t (*)[SAMPLERS])picks,
+                               TABLES, &wrong);
+    if (status != mrhi_success)
+    {
+        CHECK(status == mrhi_errorCapacity &&
+                  mrhiDevice_TakeDiagnostic(device, &record) == mrhi_success &&
+                  record.code == mrhi_diagnosticSubmitDescriptors,
+              "refused for its descriptors, by name");
+    }
+    CHECK(wrong == 0, "or each read through its own samplers");
+    CHECK(Sample(device, pipeline, samplers, 0xAA, (const uint8_t (*)[SAMPLERS])picks, 256,
+                 &wrong) == mrhi_success &&
+              wrong == 0,
+          "the next frame runs");
+    for (uint32_t i = 0; i < KINDS; ++i)
+    {
+        CHECK(mrhiDestroySampler(device, samplers[i]) == mrhi_success, "destroyed");
+    }
+    CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
 }
 
 // The ranges of a buffer that CheckManyTables binds, more in both of its
@@ -5374,6 +5588,8 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
         CheckKeptTables(device);
         CheckKeptScene(&scene);
     });
+    RUN("binding.sampler_tables", CheckSamplerTables(device));
+    RUN("binding.sampler_tables_full", CheckSamplerTablesFull(device));
     RUN("hazards.pass_classes", CheckPassClasses(&scene));
     if (features.pipelineStatisticsQuery)
     {
@@ -6347,6 +6563,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, const mrh
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
     def.adapter = adapter;
+    def.budgets.diagnostics = 8;
     def.features = *asked;
     // Multiview asked for with the adapter's views.
     mrhiLimits limits;

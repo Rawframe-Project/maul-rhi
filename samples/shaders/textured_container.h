@@ -5,7 +5,7 @@
 // from samples/shaders/textured.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:5d9d35efc89ebe1c703f64cd980f49cbb685eea731577f72847eea8e0c77ecef
+// inputs sha256:6d3472d3b8c5ccc4978aa1b4e0f06b2a09390fb3148328547c7d75c98dfdffc7
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

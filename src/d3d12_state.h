@@ -12,6 +12,7 @@
 
 #include "d3d12_pipeline.h"
 #include "d3d12_resource.h"
+#include "d3d12_samplers.h"
 #include "driver.h"
 
 #include "maul-rhi/shader.h"
@@ -220,11 +221,9 @@ typedef struct mrhiD3d12Recorder
     // each that the pass itself has set.
     mrhiD3d12Table lastTables[2][MRHI_D3D12_TABLES];
     uint32_t tablesSet[2];
-    // The last sampler table written, which a table of the same samplers
-    // takes again, since a slot has few sampler descriptors.
-    D3D12_GPU_DESCRIPTOR_HANDLE samplerRun;
-    uint64_t samplerHandles[MRHI_MAX_TABLE_BINDINGS];
-    uint32_t samplerCount;
+    // The sampler tables the frame wrote to its ring, which count what the
+    // ring has given.
+    mrhiD3d12SamplerRuns* samplerRuns;
     // The vertex buffers set, set on the list at the next draw since
     // their strides are the pipeline's, and the index buffer.
     mrhiD3d12Vertices vertices[MRHI_D3D12_VERTEX_BUFFERS];
