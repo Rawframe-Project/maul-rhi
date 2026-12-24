@@ -220,6 +220,13 @@ static void DepthOf(mrhiVulkanRecording* recording, VkRenderingAttachmentInfo* d
     stencilOut->storeOp = (VkAttachmentStoreOp)pass->stencilStore;
     stencilOut->clearValue.depthStencil =
         (VkClearDepthStencilValue){.stencil = target->clearStencil};
+    // Storing and discarding are both writes, which what the pass and the
+    // next ones only read would have to wait for.
+    if (target->readOnly)
+    {
+        depthOut->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+        stencilOut->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+    }
     *hasDepth = mrhiFormatHasDepth(format);
     *hasStencil = mrhiFormatHasStencil(format);
 }
