@@ -14,7 +14,7 @@ A search lists every Metal device that meets the floor (the default device outsi
 
 Timestamps are granted where the device has the timestamp counter set and samples it at stage boundaries, and recorded as [Timestamps](#timestamps) describes. The hosted macOS runner's paravirtual device has neither, so CI never runs them: their proof is the conformance, `metal_native` and `metal_queues` suites run on a Mac that has them, which `tools/check.sh changed` makes when the Metal driver or the conformance suite changed. The pre-push hook does not make it: it prints that the run is due, and [no release goes out without it](../operations/release.md#how-a-release-happens). Bindless heaps are granted on `MTLGPUFamilyMetal3` devices with argument buffers at tier 2 from macOS 15 and iOS 18, as [Heaps](#heaps) describes, with the same Mac run as their proof. Pipeline statistics are never granted: only some Macs have a statistic counter set, sampled at encoder boundaries.
 
-On iOS, the driver uses what later versions add where they have it: BC compression from iOS 16.4, extended-range surfaces from iOS 16. Presenting immediately is macOS's alone.
+On iOS, the driver uses what later versions add where they have it: BC compression from iOS 16.4, extended-range surfaces and the budget of the memory from iOS 16. Presenting immediately is macOS's alone.
 
 ## Objects
 

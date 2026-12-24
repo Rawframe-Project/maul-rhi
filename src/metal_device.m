@@ -478,7 +478,10 @@ static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textu
 static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
 {
     const MetalDevice* device = self;
-    memoryOut->budgetBytes = device->device.recommendedMaxWorkingSetSize;
+    if (@available(macOS 10.12, iOS 16.0, *))
+    {
+        memoryOut->budgetBytes = device->device.recommendedMaxWorkingSetSize;
+    }
     memoryOut->usedBytes = device->device.currentAllocatedSize;
 }
 
