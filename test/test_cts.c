@@ -10320,6 +10320,32 @@ static const mrhiBindingKind s_bufferKinds[] = {
 static const mrhiAccessKind s_bufferAccesses[] = {mrhi_accessUniform, mrhi_accessStorageReadWrite,
                                                   mrhi_accessStorageRead};
 
+// What the next functions leave out of the CTS, and why.
+//
+// Of api,validation,createBindGroup:
+// - binding_must_contain_resource_defined_in_layout: a binding has no type
+//   of its own here, only the resource or sampler it names. test_binding.c
+//   holds what each kind of slot takes.
+// - buffer,resource_state and texture,resource_state: a resource that was
+//   destroyed cannot be imported, so no binding can name it, and there is
+//   no invalid one.
+// - bind_group_layout, binding_resources and sampler, device_mismatch: a
+//   table's layout is its shader's, and an id says nothing of its device.
+// - external_texture: the library has none.
+// buffer,usage is whole: the CTS leaves out the usages that map itself.
+//
+// Of api,validation,resource_usages,texture:
+// - in_render_common's depth_stencil_texture_in_bind_groups: every case is
+//   valid, as nothing in it writes.
+// - in_render_misc: a view has no usage of its own here, no table is bound
+//   by itself, and copies take a pass of their own.
+// - in_pass_encoder: many of its render passes pair bindings as
+//   in_render_common does; the others ask which tables count that are
+//   replaced, unused or in a bundle, where here the accesses a pass
+//   declares decide before any table is set. Its compute passes make each
+//   dispatch a scope, where a pass here is one for all but storage, so
+//   scope,pass_boundary,compute without a boundary is refused.
+
 // api,validation,createBindGroup: a table's bindings against its slots.
 // binding_count_mismatch and binding_must_be_present_in_layout.
 static void TestTableSlots(void)
