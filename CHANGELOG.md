@@ -5,6 +5,18 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.43.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.43.0...v0.43.1) (2026-12-24)
+
+
+### Fixed
+
+* **vulkan:** make sampled depth textures with their layout's usage ([#767](https://github.com/Rawframe-Project/maul-rhi/issues/767)) ([3155c46](https://github.com/Rawframe-Project/maul-rhi/commit/3155c464cc50abc09084399bc686328bd9c11818)), closes [#766](https://github.com/Rawframe-Project/maul-rhi/issues/766)
+
+
+### Changed
+
+* **d3d12:** do not walk a pass's commands for what it cannot hold ([#763](https://github.com/Rawframe-Project/maul-rhi/issues/763)) ([1c82c0b](https://github.com/Rawframe-Project/maul-rhi/commit/1c82c0b83de32a9e8dae734193f6af0fd73608ed)), closes [#749](https://github.com/Rawframe-Project/maul-rhi/issues/749)
+
 ## [0.43.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.42.0...v0.43.0) (2026-12-24)
 
 This release mends how depth is read on Vulkan while a pass also tests it, and
