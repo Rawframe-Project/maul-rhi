@@ -5,6 +5,24 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.44.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.43.2...v0.44.0) (2026-12-24)
+
+
+### Added
+
+* **device:** make memory ahead, and tell how the card's stands ([#778](https://github.com/Rawframe-Project/maul-rhi/issues/778)) ([c60d100](https://github.com/Rawframe-Project/maul-rhi/commit/c60d100d2ea6db34c033f1ba4d44a0d60812d4da))
+
+
+### Fixed
+
+* **device:** destroy the objects a device still holds with it ([#780](https://github.com/Rawframe-Project/maul-rhi/issues/780)) ([a3ff1a3](https://github.com/Rawframe-Project/maul-rhi/commit/a3ff1a312b3e942279dfc3b09f8655d71d7f289f)), closes [#779](https://github.com/Rawframe-Project/maul-rhi/issues/779)
+* **metal:** build for iOS 15 again ([#782](https://github.com/Rawframe-Project/maul-rhi/issues/782)) ([f056dd2](https://github.com/Rawframe-Project/maul-rhi/commit/f056dd2c724a2bb8452a4e4aac1ba7db28186021))
+
+
+### Changed
+
+* **d3d12:** place buffers and sampled textures in heaps ([#777](https://github.com/Rawframe-Project/maul-rhi/issues/777)) ([a0cd735](https://github.com/Rawframe-Project/maul-rhi/commit/a0cd735560cf1587d7425b17994fdf1df3f2c6fd)), closes [#776](https://github.com/Rawframe-Project/maul-rhi/issues/776)
+
 ## [0.43.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.43.1...v0.43.2) (2026-12-24)
 
 This release mends four faults, three of which could draw or copy wrong data
