@@ -241,10 +241,10 @@ extern "C"
     typedef struct mrhiDeviceMemory
     {
         // The bytes of the card's memory the system lets this process use; 0
-        // where the driver cannot tell. On Direct3D 12, and on Vulkan with
-        // VK_EXT_memory_budget, it changes as other programs come and go; on
-        // Metal it is a fixed recommendation. A process over it may be slowed
-        // down at times.
+        // where the driver cannot tell, as on iOS before 16. On Direct3D 12,
+        // and on Vulkan with VK_EXT_memory_budget, it changes as other programs
+        // come and go; on Metal it is a fixed recommendation. A process over it
+        // may be slowed down at times.
         uint64_t budgetBytes;
         // The bytes this process uses of it, by every device and library in it;
         // 0 where the driver cannot tell.

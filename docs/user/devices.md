@@ -73,7 +73,7 @@ static bool LoadAhead(mrhiDevice* device)
 - A buffer or texture over half a block, a render target, a storage texture, and a multisampled or shared texture has memory of its own. Make those while loading too.
 - The system gives each process a budget, which on Windows and on most Vulkan drivers shrinks when other programs need the card, and on Metal is a fixed recommendation. Past it a process may be slowed down at times, so a reservation stops there. Making a resource does not, also after a reservation that fell short: whether to go over is the program's to decide.
 - `mrhiDevice_GetMemory` costs a microsecond or a few, so a program can look once in a second and let go of what it needs least when the budget comes near. The library itself moves nothing out.
-- Metal and WebGPU place each resource themselves. There a reservation succeeds and does nothing, and the blocks are 0. Metal tells a budget, WebGPU does not.
+- Metal and WebGPU place each resource themselves. There a reservation succeeds and does nothing, and the blocks are 0. Metal tells a budget, but not on iOS before 16, and WebGPU tells none.
 
 A resource's first use costs too: the first frame that uses it clears it on the card. Use large ones once before the player sees anything.
 
