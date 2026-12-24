@@ -102,19 +102,12 @@ MRHI_NODISCARD static bool Agree(const Bound* a, const Bound* b)
     return !(mixed && a->buffer) && !BindingsMeet(a, b);
 }
 
-bool mrhiBindingsAgree(mrhiFramePass* pass, const mrhiReflection* reflection)
+// Whether the pass's tables give a pipeline of a reflection, one of whose
+// slots may be written, bindings that may stand together.
+MRHI_NODISCARD static bool AllAgree(const mrhiFramePass* pass, const mrhiReflection* reflection)
 {
-    if (pass->tablesAgree)
-    {
-        return true;
-    }
-    bool writes = false;
-    for (uint32_t i = 0; !writes && i < reflection->bindingCount; ++i)
-    {
-        writes = mrhiSlotWrites(&reflection->bindings[i]);
-    }
     Bound bound[MOST_BOUND];
-    uint32_t count = writes ? FindBound(pass, reflection, bound) : 0;
+    uint32_t count = FindBound(pass, reflection, bound);
     for (uint32_t i = 1; i < count; ++i)
     {
         for (uint32_t j = 0; j < i; ++j)
@@ -125,8 +118,18 @@ bool mrhiBindingsAgree(mrhiFramePass* pass, const mrhiReflection* reflection)
             }
         }
     }
-    pass->tablesAgree = true;
     return true;
+}
+
+bool mrhiBindingsAgree(mrhiFramePass* pass, const mrhiReflection* reflection)
+{
+    bool writes = false;
+    for (uint32_t i = 0; !writes && i < reflection->bindingCount; ++i)
+    {
+        writes = mrhiSlotWrites(&reflection->bindings[i]);
+    }
+    pass->tablesAgree = !writes || AllAgree(pass, reflection);
+    return pass->tablesAgree;
 }
 
 // What a pass with targets has bound of a use it declares, kept in the

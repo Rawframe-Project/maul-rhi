@@ -75,9 +75,9 @@ MRHI_NODISCARD uint32_t mrhiFindSlot(const mrhiReflection* reflection, uint32_t 
 // Whether a shader may write through a slot.
 MRHI_NODISCARD bool mrhiSlotWrites(const mrhiShaderBinding* slot);
 
-// A storage binding of a table: the use of the pass that covers it, its
-// place plus one, or 0 for a binding of another kind; and whether a shader
-// may write through it.
+// A binding of a table: the use of the pass that covers it, its place plus
+// one, where the pass declares that for reading and writing, or 0; and
+// whether a shader may write through it.
 typedef struct mrhiPassBinding
 {
     uint32_t use;
@@ -91,7 +91,8 @@ MRHI_NODISCARD bool mrhiPassTakes(const mrhiDevice* device, mrhiFramePass* pass,
                                   const mrhiPassBinding* bindings, uint32_t count);
 
 // Whether the bindings that the pass's tables, all set, give a pipeline of
-// a reflection may stand in one draw or dispatch (scope.c).
+// a reflection may stand in one draw or dispatch (scope.c). Notes it in the
+// pass, so it is asked only when a table or the pipeline changed.
 MRHI_NODISCARD bool mrhiBindingsAgree(mrhiFramePass* pass, const mrhiReflection* reflection);
 
 // Whether the dispatch being recorded, with the pass's tables and a

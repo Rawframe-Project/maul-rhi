@@ -275,8 +275,11 @@ static mrhiResult CheckBinding(mrhiDevice* device, const mrhiFramePass* pass,
         return status;
     }
     uint32_t use = mrhiDeclaredUse(device, pass, object, KindsOf(slot), buffer ? nullptr : &part);
-    bool storage = (KindsOf(slot) & MRHI_KIND(mrhi_accessStorageReadWrite)) != 0;
-    usedOut->use = storage ? use : 0;
+    // Only an access declared for both covers bindings that write and ones
+    // that do not.
+    bool both =
+        use != 0 && device->frameUses[pass->firstUse + use - 1].use == mrhi_accessStorageReadWrite;
+    usedOut->use = both ? use : 0;
     return use != 0 ? mrhi_success : mrhi_errorInvalid;
 }
 
@@ -290,6 +293,7 @@ static mrhiResult CheckTable(mrhiDevice* device, mrhiFramePass* pass,
     mrhiPassBinding used[MRHI_MAX_TABLE_BINDINGS];
     uint64_t seen[(MRHI_TABLES * MRHI_MAX_TABLE_BINDINGS + 63) / 64] = {0};
     uint32_t at = 0;
+    bool both = false;
     for (uint32_t i = 0; i < count; ++i)
     {
         at = mrhiFindSlot(reflection, table, bindings[i].slot, at);
@@ -301,6 +305,7 @@ static mrhiResult CheckTable(mrhiDevice* device, mrhiFramePass* pass,
         mrhiResult status = CheckBinding(device, pass, &reflection->bindings[at], &bindings[i],
                                          &recorded[i], &used[i]);
         ++at;
+        both = both || used[i].use != 0;
         if (status != mrhi_success)
         {
             return status == mrhi_errorInvalid
@@ -308,7 +313,7 @@ static mrhiResult CheckTable(mrhiDevice* device, mrhiFramePass* pass,
                        : status;
         }
     }
-    return mrhiPassTakes(device, pass, used, count)
+    return !both || mrhiPassTakes(device, pass, used, count)
                ? mrhi_success
                : mrhiDeviceMisuse(device, mrhi_diagnosticBindingScope);
 }

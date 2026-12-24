@@ -183,7 +183,7 @@ static const mrhiPipelineSlot* ReadyToRun(mrhiDevice* device, mrhiFramePass* pas
             return nullptr;
         }
     }
-    if (!mrhiBindingsAgree(pass, reflection))
+    if (!pass->tablesAgree && !mrhiBindingsAgree(pass, reflection))
     {
         *statusOut = mrhiDeviceMisuse(device, mrhi_diagnosticBindingScope);
         return nullptr;
