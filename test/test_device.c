@@ -103,6 +103,39 @@ static mrhiResult Ready(mrhiInstance* instance, mrhiRequestId request)
     return record.outcome;
 }
 
+// The driver is asked for the blocks a program wants ahead, and tells how
+// the memory stands: the test driver has 16 blocks of 64 MiB.
+static void TestMemory(void)
+{
+    const uint64_t mib = (uint64_t)1 << 20;
+    mrhiAdapterId adapter;
+    mrhiInstance* instance = Create(64, mrhi_success, &adapter);
+    mrhiDeviceDef def = Def(adapter);
+    mrhiDevice* device = nullptr;
+    mrhiRequestId request;
+    CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_success, "made");
+    mrhiDeviceMemory memory;
+    CHECK(mrhiDevice_ReserveMemory(device, 1, 1) == mrhi_errorState &&
+              mrhiDevice_GetMemory(device, &memory) == mrhi_errorState && memory.budgetBytes == 0,
+          "not while it opens");
+    CHECK(Ready(instance, request) == mrhi_success, "ready");
+    CHECK(mrhiDevice_ReserveMemory(device, 65 * mib, 1) == mrhi_success &&
+              mrhiDevice_GetMemory(device, &memory) == mrhi_success &&
+              memory.bufferBlockBytes == 128 * mib && memory.textureBlockBytes == 64 * mib &&
+              memory.usedBytes == 192 * mib && memory.budgetBytes == 1024 * mib,
+          "whole blocks of each kind");
+    CHECK(mrhiDevice_ReserveMemory(device, 512 * mib, 1024 * mib) == mrhi_errorCapacity &&
+              mrhiDevice_GetMemory(device, &memory) == mrhi_success &&
+              memory.bufferBlockBytes == 512 * mib && memory.textureBlockBytes == 512 * mib,
+          "as many as there are, kept");
+    CHECK(mrhiDevice_ReserveMemory(device, 0, 0) == mrhi_success &&
+              mrhiDevice_GetMemory(device, &memory) == mrhi_success && memory.usedBytes == 0,
+          "given back");
+    CHECK(mrhiDevice_GetMisuse(device) == 0, "no misuse");
+    mrhiDestroyDevice(device);
+    mrhiDestroyInstance(instance);
+}
+
 static void TestOpensLater(void)
 {
     mrhiAdapterId adapter;
@@ -387,7 +420,9 @@ static void TestDeviceAllocatorAndMisuse(void)
     CHECK(mrhiDevice_GetBudgets(device, nullptr) == mrhi_errorInvalid, "no out");
     mrhiDeviceBudgets own;
     CHECK(mrhiDevice_GetBudgets(nullptr, &own) == mrhi_errorInvalid, "no device");
-    CHECK(mrhiDevice_GetMisuse(device) == 3 && mrhiDevice_GetMisuse(nullptr) == 0, "counted");
+    CHECK(mrhiDevice_GetMemory(device, nullptr) == mrhi_errorInvalid, "no out");
+    CHECK(mrhiDevice_ReserveMemory(nullptr, 1, 1) == mrhi_errorInvalid, "no device");
+    CHECK(mrhiDevice_GetMisuse(device) == 4 && mrhiDevice_GetMisuse(nullptr) == 0, "counted");
     CHECK(mrhiDevice_GetState(nullptr) == mrhi_deviceFailed, "no device");
     mrhiDestroyDevice(device);
     CHECK(s_allocations == 0, "returned");
@@ -489,6 +524,7 @@ static void TestLayoutPastSizeT(void)
 int main(void)
 {
     TestOpensLater();
+    TestMemory();
     TestFailedOpening();
     TestGrants();
     TestAlignmentLimits();

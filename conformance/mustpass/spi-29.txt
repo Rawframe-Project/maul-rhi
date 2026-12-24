@@ -3,6 +3,7 @@
 api.adapters
 api.devices
 api.objects
+api.memory
 api.pipelines
 api.built_pipelines
 api.cache_import

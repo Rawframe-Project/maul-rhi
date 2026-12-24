@@ -22,7 +22,8 @@ static uint64_t s_heapBytes;
 static D3D12_HEAP_FLAGS s_heapFlags;
 static uint64_t s_offset;
 static ID3D12Heap* s_heap;
-static bool s_refuseHeaps;
+// How many heaps it still makes.
+static uint32_t s_heapsLeft;
 static bool s_refusePlaces;
 
 static ULONG STDMETHODCALLTYPE ReleaseHeap(ID3D12Heap* heap)
@@ -33,7 +34,7 @@ static ULONG STDMETHODCALLTYPE ReleaseHeap(ID3D12Heap* heap)
 }
 
 static ID3D12HeapVtbl s_heapTable = {.Release = ReleaseHeap};
-static ID3D12Heap s_heapObjects[16];
+static ID3D12Heap s_heapObjects[2 * MRHI_D3D12_KEPT_HEAPS];
 static ID3D12Resource s_resource;
 
 static D3D12_RESOURCE_ALLOCATION_INFO* STDMETHODCALLTYPE
@@ -57,14 +58,15 @@ static HRESULT STDMETHODCALLTYPE MakeHeap(ID3D12Device* device, const D3D12_HEAP
 {
     (void)device;
     (void)id;
-    if (s_refuseHeaps)
+    if (s_heapsLeft == 0)
     {
         return E_OUTOFMEMORY;
     }
+    --s_heapsLeft;
     s_heapBytes = desc->SizeInBytes;
     s_heapFlags = desc->Flags;
     ++s_heaps;
-    ID3D12Heap* heap = &s_heapObjects[s_heapsMade++ % 16];
+    ID3D12Heap* heap = &s_heapObjects[s_heapsMade++ % (2 * MRHI_D3D12_KEPT_HEAPS)];
     heap->lpVtbl = &s_heapTable;
     *heapOut = heap;
     return S_OK;
@@ -98,13 +100,13 @@ static ID3D12DeviceVtbl s_table = {
 };
 static ID3D12Device s_device = {.lpVtbl = &s_table};
 
-static alignas(max_align_t) unsigned char s_block[16384];
+static alignas(max_align_t) unsigned char s_block[65536];
 
 static mrhiD3d12Memory Fresh(void)
 {
     s_heaps = 0;
     s_heapsMade = 0;
-    s_refuseHeaps = false;
+    s_heapsLeft = UINT32_MAX;
     s_refusePlaces = false;
     mrhiLayout layout = {0};
     const mrhiD3d12MemoryRoom room = mrhiD3d12PlanMemory(&layout, RESOURCES);
@@ -208,6 +210,118 @@ static void TestHeapsComeAndGo(void)
     CHECK(s_heaps == 0, "and goes with the device");
 }
 
+static mrhiResult Keep(mrhiD3d12Memory* memory, uint64_t buffers, uint64_t textures)
+{
+    const uint64_t bytes[mrhiD3d12PoolCount] = {
+        [mrhiD3d12PoolBuffers] = buffers,
+        [mrhiD3d12PoolTextures] = textures,
+    };
+    return mrhiD3d12KeepHeaps(memory, bytes);
+}
+
+// The blocks a program has kept ahead, within the budget the adapter tells.
+static HRESULT STDMETHODCALLTYPE TellBudget(IDXGIAdapter3* adapter, UINT node,
+                                            DXGI_MEMORY_SEGMENT_GROUP group,
+                                            DXGI_QUERY_VIDEO_MEMORY_INFO* infoOut)
+{
+    (void)adapter;
+    (void)node;
+    (void)group;
+    *infoOut = (DXGI_QUERY_VIDEO_MEMORY_INFO){.Budget = 4 * HEAP + 1,
+                                              .CurrentUsage = (UINT64)s_heaps * HEAP};
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE ReleaseAdapter(IDXGIAdapter3* adapter)
+{
+    (void)adapter;
+    return 0;
+}
+
+static IDXGIAdapter3Vtbl s_adapterTable = {
+    .Release = ReleaseAdapter,
+    .QueryVideoMemoryInfo = TellBudget,
+};
+static IDXGIAdapter3 s_adapter = {.lpVtbl = &s_adapterTable};
+
+static void TestKept(void)
+{
+    mrhiD3d12Memory memory = Fresh();
+    memory.adapter = &s_adapter;
+    mrhiDeviceMemory report;
+    CHECK(Keep(&memory, 0, HEAP + 1) == mrhi_success && s_heaps == 2, "whole heaps ahead");
+    const D3D12_RESOURCE_DESC texture = Texture(D3D12_RESOURCE_FLAG_NONE, 1);
+    mrhiD3d12Allocation range;
+    CHECK(mrhiD3d12PlaceResource(&memory, &texture, &range) != nullptr && s_heapsMade == 2,
+          "a texture makes none");
+    mrhiD3d12ReportMemory(&memory, &report);
+    CHECK(report.budgetBytes == 4 * HEAP + 1 && report.usedBytes == 2 * HEAP &&
+              report.textureBlockBytes == 2 * HEAP && report.textureUsedBytes == MIB &&
+              report.bufferBlockBytes == 0 && report.bufferUsedBytes == 0,
+          "told");
+    mrhiD3d12GiveRange(&memory, range);
+    CHECK(s_heaps == 2, "both stay when they are empty");
+    CHECK(Keep(&memory, 8 * HEAP, 2 * HEAP) == mrhi_errorCapacity && s_heaps == 4,
+          "up to the budget, and those stay");
+    CHECK(Keep(&memory, HEAP, 3 * HEAP) == mrhi_success && s_heaps == 4, "moved to textures");
+    CHECK(Keep(&memory, 3 * HEAP, HEAP) == mrhi_success && s_heaps == 4, "moved to buffers");
+    CHECK(Keep(&memory, 2 * HEAP, 2 * HEAP) == mrhi_success && s_heaps == 4, "and shared again");
+    const D3D12_RESOURCE_DESC half = Buffer(HEAP / 2);
+    mrhiD3d12Allocation halves[5];
+    for (int i = 0; i < 4; ++i)
+    {
+        CHECK(mrhiD3d12PlaceResource(&memory, &half, &halves[i]) != nullptr, "in those");
+    }
+    CHECK(s_heaps == 4, "no heap more");
+    CHECK(mrhiD3d12PlaceResource(&memory, &half, &halves[4]) != nullptr && s_heaps == 5,
+          "a resource past the budget still has a heap to share");
+    mrhiD3d12GiveRange(&memory, halves[4]);
+    CHECK(Keep(&memory, 2 * HEAP, 2 * HEAP) == mrhi_success && s_heaps == 5,
+          "asking again changes nothing, though the budget is passed");
+    CHECK(Keep(&memory, 3 * HEAP, 2 * HEAP) == mrhi_success && s_heaps == 5,
+          "what is there counts");
+    CHECK(Keep(&memory, 0, 0) == mrhi_success && s_heaps == 2, "those in use stay");
+    for (int i = 0; i < 4; ++i)
+    {
+        mrhiD3d12GiveRange(&memory, halves[i]);
+    }
+    mrhiD3d12ReportMemory(&memory, &report);
+    CHECK(s_heaps == 1 && report.bufferUsedBytes == 0, "a spare one is left");
+    CHECK(Keep(&memory, 0, 4 * HEAP) == mrhi_success && s_heaps == 4 &&
+              Keep(&memory, 0, 0) == mrhi_success && s_heaps == 0,
+          "which goes where the other kind has no room without it");
+    memory.adapter = nullptr;
+    CHECK(Keep(&memory, UINT64_MAX, 0) == mrhi_errorCapacity && s_heaps == MRHI_D3D12_KEPT_HEAPS,
+          "no more than the bookkeeping holds");
+    CHECK(Keep(&memory, UINT64_MAX, UINT64_MAX) == mrhi_errorCapacity &&
+              s_heaps == MRHI_D3D12_KEPT_HEAPS,
+          "nor when the other asks beside it");
+    CHECK(Keep(&memory, HEAP, UINT64_MAX) == mrhi_errorCapacity && s_heaps == MRHI_D3D12_KEPT_HEAPS,
+          "of both kinds");
+    mrhiD3d12CloseMemory(&memory);
+    CHECK(s_heaps == 0, "all released");
+}
+
+// The system refuses a reservation's second heap: the first stays and is
+// kept, nothing more is asked for, and the same call succeeds later.
+static void TestRefusedMidway(void)
+{
+    mrhiD3d12Memory memory = Fresh();
+    s_heapsLeft = 1;
+    CHECK(Keep(&memory, 3 * HEAP, HEAP) == mrhi_errorCapacity && s_heaps == 1, "one made");
+    mrhiDeviceMemory report;
+    mrhiD3d12ReportMemory(&memory, &report);
+    CHECK(report.bufferBlockBytes == HEAP && report.textureBlockBytes == 0, "for buffers");
+    CHECK(memory.pools[mrhiD3d12PoolBuffers].keptHeaps == 1 &&
+              memory.pools[mrhiD3d12PoolTextures].keptHeaps == 0,
+          "and kept");
+    CHECK(Keep(&memory, 3 * HEAP, HEAP) == mrhi_errorCapacity && s_heaps == 1, "refused again");
+    s_heapsLeft = UINT32_MAX;
+    CHECK(Keep(&memory, 3 * HEAP, HEAP) == mrhi_success && s_heaps == 4 && s_heapsMade == 4,
+          "the rest once the system gives again");
+    mrhiD3d12CloseMemory(&memory);
+}
+
 // A program that makes and lets go of one resource past a full heap asks
 // for a heap once, not each time.
 static void TestEdge(void)
@@ -236,10 +350,10 @@ static void TestRefusals(void)
     mrhiD3d12Memory memory = Fresh();
     const D3D12_RESOURCE_DESC half = Buffer(HEAP / 2);
     mrhiD3d12Allocation ranges[2];
-    s_refuseHeaps = true;
+    s_heapsLeft = 0;
     CHECK(mrhiD3d12PlaceResource(&memory, &half, &ranges[0]) == nullptr && ranges[0].node == 0,
           "no heap, no range");
-    s_refuseHeaps = false;
+    s_heapsLeft = UINT32_MAX;
     s_refusePlaces = true;
     CHECK(mrhiD3d12PlaceResource(&memory, &half, &ranges[0]) == nullptr && ranges[0].node == 0,
           "a place refused");
@@ -266,6 +380,8 @@ int main(void)
     TestPools();
     TestApart();
     TestHeapsComeAndGo();
+    TestKept();
+    TestRefusedMidway();
     TestEdge();
     TestRefusals();
     TestHeapSizes();

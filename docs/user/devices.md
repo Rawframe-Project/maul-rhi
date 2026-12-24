@@ -43,6 +43,40 @@ To size a frame's budgets from what frames take, read `mrhiDevice_GetFrameUsage`
 
 An instance refuses to be destroyed while devices made on it exist, counting the call as misuse. A device destroyed while it is still opening answers its request with `mrhi_errorStale`.
 
+## The card's memory
+
+Making a buffer or a texture is cheap where its memory is there already, and may take milliseconds where the system has to be asked for more. On Vulkan and Direct3D 12 the library therefore places buffers, and textures that are only sampled and copied, in blocks of up to 64 MiB. A program that streams should have those blocks made while it loads:
+
+```c
+// Has the memory for a level's meshes and textures made while it loads,
+// and says how the card stands when it has less to give.
+static bool LoadAhead(mrhiDevice* device)
+{
+    // 256 MiB for buffers and 512 MiB for textures.
+    mrhiResult reserved = mrhiDevice_ReserveMemory(device, 256u << 20, 512u << 20);
+    mrhiDeviceMemory memory;
+    if (mrhiDevice_GetMemory(device, &memory) != mrhi_success)
+    {
+        return false;
+    }
+    if (reserved == mrhi_errorCapacity)
+    {
+        // What could be made stays, so the rest is made as it is needed.
+        printf("%llu MiB of %llu in use\n", (unsigned long long)(memory.usedBytes >> 20),
+               (unsigned long long)(memory.budgetBytes >> 20));
+    }
+    return reserved == mrhi_success || reserved == mrhi_errorCapacity;
+}
+```
+
+- The bytes are what the blocks hold in all, with what is in use. Asking again for the same does nothing, asking for less gives empty blocks back, and memory can be moved from one kind to the other in one call.
+- A buffer or texture over half a block, a render target, a storage texture, and a multisampled or shared texture has memory of its own. Make those while loading too.
+- The system gives each process a budget, which on Windows and on most Vulkan drivers shrinks when other programs need the card, and on Metal is a fixed recommendation. Past it a process may be slowed down at times, so a reservation stops there. Making a resource does not, also after a reservation that fell short: whether to go over is the program's to decide.
+- `mrhiDevice_GetMemory` costs a microsecond or a few, so a program can look once in a second and let go of what it needs least when the budget comes near. The library itself moves nothing out.
+- Metal and WebGPU place each resource themselves. There a reservation succeeds and does nothing, and the blocks are 0. Metal tells a budget, WebGPU does not.
+
+A resource's first use costs too: the first frame that uses it clears it on the card. Use large ones once before the player sees anything.
+
 ## Device loss
 
 A GPU can hang, be reset or be removed, and a driver can fail. None of the four APIs recovers a device in place, so a loss is terminal. When a driver reports one:

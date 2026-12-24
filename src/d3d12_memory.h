@@ -17,6 +17,11 @@
 #include "d3d12_api.h"
 #include "tlsf.h"
 
+#include "maul-rhi/device.h"
+
+// The most heaps a program can have kept ahead: 32 GiB of 64 MiB each.
+#define MRHI_D3D12_KEPT_HEAPS 512
+
 // What a pool holds.
 typedef enum mrhiD3d12Pool
 {
@@ -40,16 +45,22 @@ typedef struct mrhiD3d12Block
     uint32_t resources;
 } mrhiD3d12Block;
 
-// A pool: its free ranges, and how many of its heaps hold nothing.
+// A pool: its free ranges, its heaps, how many of them hold nothing, how
+// many it keeps even so, and the bytes its resources take.
 typedef struct mrhiD3d12HeapPool
 {
     mrhiTlsf ranges;
+    uint32_t heaps;
     uint32_t empty;
+    uint32_t keptHeaps;
+    uint64_t usedBytes;
 } mrhiD3d12HeapPool;
 
 typedef struct mrhiD3d12Memory
 {
     ID3D12Device* device;
+    // The adapter that tells the memory's budget, nullptr where none does.
+    IDXGIAdapter3* adapter;
     // The bytes of each heap.
     uint64_t heapBytes;
     mrhiD3d12HeapPool pools[mrhiD3d12PoolCount];
@@ -86,8 +97,16 @@ ID3D12Resource* mrhiD3d12PlaceResource(mrhiD3d12Memory* memory, const D3D12_RESO
 // Gives the range of a released resource back, and its heap if that
 // empties it and another of its pool is empty already: one empty heap
 // stays, so that a program on the edge of a heap does not make one again
-// and again. A committed one has none.
+// and again, and so do those kept ahead. A committed one has none.
 void mrhiD3d12GiveRange(mrhiD3d12Memory* memory, mrhiD3d12Allocation range);
+
+// Has each pool hold heaps of at least some bytes from now on, as
+// mrhiPlanBlocks settles it. mrhi_errorCapacity where the system, its
+// budget or the bookkeeping has no more; what was made stays.
+mrhiResult mrhiD3d12KeepHeaps(mrhiD3d12Memory* memory, const uint64_t bytes[mrhiD3d12PoolCount]);
+
+// Fills in the budget, its use and the pools' bytes.
+void mrhiD3d12ReportMemory(const mrhiD3d12Memory* memory, mrhiDeviceMemory* memoryOut);
 
 // Releases every heap; the resources in them are gone.
 void mrhiD3d12CloseMemory(mrhiD3d12Memory* memory);

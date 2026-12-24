@@ -151,6 +151,7 @@ typedef struct TestDevice
     uint32_t textures;
     uint32_t querySets;
     uint32_t heaps;
+    TestBlocks blocks;
     // The limits the device was opened with, which pipelines are walked
     // against.
     mrhiLimits limits;
@@ -642,6 +643,18 @@ static void UnconfigureSurface(void* self, uint64_t swapchain)
     EndSwapchain(device, swapchain);
 }
 
+static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
+{
+    TestDevice* device = self;
+    return mrhiTestReserve(&device->blocks, bufferBytes, textureBytes);
+}
+
+static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
+{
+    const TestDevice* device = self;
+    mrhiTestTellMemory(&device->blocks, memoryOut);
+}
+
 // IsMade, as a frame walk checks handles.
 MRHI_NODISCARD static bool IsHandleOf(const void* self, uint64_t handle)
 {
@@ -848,6 +861,8 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = mrhiTestTextureMemory,
     .bufferMemory = mrhiTestBufferMemory,
+    .reserveMemory = ReserveMemory,
+    .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = PollDevice,
     .waitFrame = WaitFrame,

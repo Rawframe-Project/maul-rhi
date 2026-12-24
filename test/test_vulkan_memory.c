@@ -11,7 +11,7 @@
 
 #include <string.h>
 
-#define BLOCKS 4
+#define BLOCKS 8
 #define NODES  16
 #define BLOCK  (UINT64_C(64) << 20)
 
@@ -19,6 +19,9 @@
 static VkMemoryRequirements s_needs;
 static uint32_t s_allocated;
 static uint32_t s_live;
+// How many allocations it still makes, and what it answers past them.
+static uint32_t s_left;
+static VkResult s_refusal;
 static uint32_t s_bound;
 static uint64_t s_nextHandle;
 
@@ -38,6 +41,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL Allocate(VkDevice device, const VkMemoryAl
     (void)device;
     (void)info;
     (void)callbacks;
+    if (s_left == 0)
+    {
+        return s_refusal;
+    }
+    --s_left;
     ++s_allocated;
     ++s_live;
     uint64_t handle = ++s_nextHandle;
@@ -90,6 +98,7 @@ static void Fresh(mrhiVulkanMemory* memory)
                          s_nodes, NODES);
     s_allocated = 0;
     s_live = 0;
+    s_left = UINT32_MAX;
     s_bound = 0;
 }
 
@@ -130,6 +139,101 @@ static mrhiResult PlaceOne(mrhiVulkanMemory* memory, VkDeviceSize size,
     return mrhiVulkanPlace(memory, buffer, VK_NULL_HANDLE, allocationOut);
 }
 
+// The budget the fake tells: four blocks, of which the live ones are used.
+static VKAPI_ATTR void VKAPI_CALL TellBudget(VkPhysicalDevice physical,
+                                             VkPhysicalDeviceMemoryProperties2* properties)
+{
+    (void)physical;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT* budget =
+        (VkPhysicalDeviceMemoryBudgetPropertiesEXT*)properties->pNext;
+    budget->heapBudget[0] = 4 * BLOCK;
+    budget->heapUsage[0] = s_live * BLOCK;
+}
+
+static mrhiResult Keep(mrhiVulkanMemory* memory, uint64_t buffers, uint64_t textures)
+{
+    const uint64_t bytes[2] = {
+        [mrhiVulkanBuffers] = buffers,
+        [mrhiVulkanTextures] = textures,
+    };
+    return mrhiVulkanKeepBlocks(memory, bytes);
+}
+
+// Blocks a program has kept ahead: made up to the budget, used by what is
+// placed, kept when they are empty, and given back when asked for less.
+static void TestKept(void)
+{
+    mrhiVulkanMemory memory;
+    Fresh(&memory);
+    memory.keptTypes[mrhiVulkanBuffers] = 1;
+    memory.keptTypes[mrhiVulkanTextures] = 1;
+    memory.readBudget = TellBudget;
+    CHECK(Keep(&memory, BLOCK + 1, 0) == mrhi_success && s_live == 2, "whole blocks ahead");
+    mrhiVulkanAllocation halves[4];
+    for (int i = 0; i < 4; ++i)
+    {
+        CHECK(PlaceOne(&memory, BLOCK / 2, &halves[i]) == mrhi_success, "placed in them");
+    }
+    mrhiDeviceMemory report = {0};
+    mrhiVulkanReportMemory(&memory, &report);
+    CHECK(s_allocated == 2 && report.bufferBlockBytes == 2 * BLOCK &&
+              report.bufferUsedBytes == 2 * BLOCK && report.textureBlockBytes == 0 &&
+              report.budgetBytes == 4 * BLOCK && report.usedBytes == 2 * BLOCK,
+          "told");
+    for (int i = 0; i < 4; ++i)
+    {
+        mrhiVulkanRelease(&memory, &halves[i]);
+    }
+    CHECK(s_live == 2, "kept when they are empty");
+    CHECK(Keep(&memory, 2 * BLOCK, 8 * BLOCK) == mrhi_errorCapacity && s_live == 4,
+          "up to the budget, and those stay");
+    CHECK(Keep(&memory, 3 * BLOCK, BLOCK) == mrhi_success && s_live == 4, "moved to buffers");
+    CHECK(Keep(&memory, BLOCK, 3 * BLOCK) == mrhi_success && s_live == 4, "moved to textures");
+    CHECK(Keep(&memory, 2 * BLOCK, 2 * BLOCK) == mrhi_success && s_live == 4, "and shared again");
+    for (int i = 0; i < 4; ++i)
+    {
+        CHECK(PlaceOne(&memory, BLOCK / 2, &halves[i]) == mrhi_success, "placed again");
+    }
+    mrhiVulkanAllocation small[2];
+    CHECK(PlaceOne(&memory, 4096, &small[0]) == mrhi_success &&
+              PlaceOne(&memory, 4096, &small[1]) == mrhi_success && small[0].node != 0 &&
+              small[0].memory == small[1].memory && s_live == 5,
+          "past the budget, small ones still share a block");
+    mrhiVulkanRelease(&memory, &small[0]);
+    mrhiVulkanRelease(&memory, &small[1]);
+    CHECK(Keep(&memory, 2 * BLOCK, 2 * BLOCK) == mrhi_success && s_live == 5,
+          "asking again changes nothing, though the budget is passed");
+    CHECK(Keep(&memory, 3 * BLOCK, 2 * BLOCK) == mrhi_success && s_live == 5,
+          "what is there counts");
+    CHECK(Keep(&memory, 0, 0) == mrhi_success && s_live == 2, "those in use stay");
+    mrhiVulkanMemoryDestroy(&memory);
+    CHECK(s_live == 0, "all freed");
+}
+
+// The system refuses a reservation's second block: the first stays and is
+// kept, nothing more is asked for, and the same call succeeds later.
+static void TestRefusedMidway(VkResult refusal, mrhiResult answer)
+{
+    mrhiVulkanMemory memory;
+    Fresh(&memory);
+    memory.keptTypes[mrhiVulkanBuffers] = 1;
+    memory.keptTypes[mrhiVulkanTextures] = 1;
+    s_refusal = refusal;
+    s_left = 1;
+    CHECK(Keep(&memory, 3 * BLOCK, BLOCK) == answer && s_live == 1, "one made");
+    mrhiDeviceMemory report = {0};
+    mrhiVulkanReportMemory(&memory, &report);
+    CHECK(report.bufferBlockBytes == BLOCK && report.textureBlockBytes == 0, "for buffers");
+    CHECK(memory.pools[mrhiVulkanBuffers].keptBlocks == 1 &&
+              memory.pools[mrhiVulkanTextures].keptBlocks == 0,
+          "and kept");
+    CHECK(Keep(&memory, 3 * BLOCK, BLOCK) == answer && s_live == 1, "refused again");
+    s_left = UINT32_MAX;
+    CHECK(Keep(&memory, 3 * BLOCK, BLOCK) == mrhi_success && s_live == 4 && s_allocated == 4,
+          "the rest once the system gives again");
+    mrhiVulkanMemoryDestroy(&memory);
+}
+
 // A program that makes and lets go of one buffer past a full block asks
 // for a block once, not each time.
 static void TestEdge(void)
@@ -157,6 +261,9 @@ static void TestEdge(void)
 int main(void)
 {
     TestDescribed();
+    TestKept();
+    TestRefusedMidway(VK_ERROR_OUT_OF_DEVICE_MEMORY, mrhi_errorCapacity);
+    TestRefusedMidway(VK_ERROR_UNKNOWN, mrhi_errorPlatform);
     TestEdge();
     return s_failures == 0 ? 0 : 1;
 }

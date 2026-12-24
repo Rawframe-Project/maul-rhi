@@ -3,10 +3,9 @@
 //
 // The C snippets of docs/user/, each as written there (tools/check_guide.py
 // checks it), run on the first adapter the native drivers list: the device
-// opened by OpenDevice, a triangle drawn and read back by DrawAndRead, the
-// pixels checked. Skips without an adapter unless MAUL_RHI_REQUIRE_VULKAN
-// is set, as the samples do; not built for the web, where the snippets'
-// waits are a later frame's.
+// opened by OpenDevice, memory made ahead by LoadAhead, a triangle drawn and read back by
+// DrawAndRead, the pixels checked. Skips without an adapter unless MAUL_RHI_REQUIRE_VULKAN is set,
+// as the samples do; not built for the web, where the snippets' waits are a later frame's.
 
 #ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
@@ -62,6 +61,26 @@ static bool OpenDevice(mrhiInstance** instanceOut, mrhiDevice** deviceOut)
     // mrhi_instanceDeviceReady answers the opening.
     return mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
            record.kind == mrhi_instanceDeviceReady && record.outcome == mrhi_success;
+}
+
+// Has the memory for a level's meshes and textures made while it loads,
+// and says how the card stands when it has less to give.
+static bool LoadAhead(mrhiDevice* device)
+{
+    // 256 MiB for buffers and 512 MiB for textures.
+    mrhiResult reserved = mrhiDevice_ReserveMemory(device, 256u << 20, 512u << 20);
+    mrhiDeviceMemory memory;
+    if (mrhiDevice_GetMemory(device, &memory) != mrhi_success)
+    {
+        return false;
+    }
+    if (reserved == mrhi_errorCapacity)
+    {
+        // What could be made stays, so the rest is made as it is needed.
+        printf("%llu MiB of %llu in use\n", (unsigned long long)(memory.usedBytes >> 20),
+               (unsigned long long)(memory.budgetBytes >> 20));
+    }
+    return reserved == mrhi_success || reserved == mrhi_errorCapacity;
 }
 
 // Draws a triangle in a color its pipeline's root block takes into a
@@ -187,6 +206,7 @@ int main(void)
         // hygiene: no device is a skip, and CI requires one
         return require ? 1 : SAMPLE_SKIPPED;
     }
+    SampleCheck(&sample, LoadAhead(sample.device), "the guide's LoadAhead");
     mrhiShaderId shader = SampleShader(&sample, s_triangleContainer, sizeof(s_triangleContainer));
     mrhiGraphicsPipelineId pipeline = MakePipeline(&sample, shader);
     static const float color[4] = {1.0f, 0.6f, 0.2f, 1.0f};

@@ -110,6 +110,11 @@ static void TestDevice(mrhiDevice* device)
     CHECK(mrhiDevice_GetBudgets(nullptr, &budgets) == mrhi_errorInvalid &&
               Zeros(&budgets, sizeof(budgets)),
           "a device's budgets");
+    mrhiDeviceMemory memory;
+    Fill(&memory, sizeof(memory));
+    CHECK(mrhiDevice_GetMemory(nullptr, &memory) == mrhi_errorInvalid &&
+              Zeros(&memory, sizeof(memory)),
+          "how a device's memory stands");
     double period = 0;
     Fill(&period, sizeof(period));
     CHECK(mrhiDevice_GetTimestampPeriod(nullptr, &period) == mrhi_errorInvalid &&

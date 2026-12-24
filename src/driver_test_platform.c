@@ -41,6 +41,35 @@ void mrhiTestBufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* 
     *alignmentOut = 256;
 }
 
+// The bytes of a block and the blocks there are.
+#define TEST_BLOCK_BYTES ((uint64_t)1 << 26)
+#define TEST_BLOCKS      16
+
+// The blocks some bytes take.
+static uint64_t BlocksOf(uint64_t bytes)
+{
+    return bytes / TEST_BLOCK_BYTES + (bytes % TEST_BLOCK_BYTES != 0 ? 1 : 0);
+}
+
+mrhiResult mrhiTestReserve(TestBlocks* blocks, uint64_t bufferBytes, uint64_t textureBytes)
+{
+    uint64_t buffers = BlocksOf(bufferBytes);
+    uint64_t textures = BlocksOf(textureBytes);
+    blocks->buffers = buffers < TEST_BLOCKS ? buffers : TEST_BLOCKS;
+    uint64_t left = TEST_BLOCKS - blocks->buffers;
+    blocks->textures = textures < left ? textures : left;
+    return blocks->buffers == buffers && blocks->textures == textures ? mrhi_success
+                                                                      : mrhi_errorCapacity;
+}
+
+void mrhiTestTellMemory(const TestBlocks* blocks, mrhiDeviceMemory* memoryOut)
+{
+    memoryOut->budgetBytes = TEST_BLOCKS * TEST_BLOCK_BYTES;
+    memoryOut->bufferBlockBytes = blocks->buffers * TEST_BLOCK_BYTES;
+    memoryOut->textureBlockBytes = blocks->textures * TEST_BLOCK_BYTES;
+    memoryOut->usedBytes = memoryOut->bufferBlockBytes + memoryOut->textureBlockBytes;
+}
+
 mrhiResult mrhiTestMakeSurface(TestSurfaces* surfaces, const mrhiChain* source, uint64_t* handleOut)
 {
     if (source->type != mrhi_structSurfaceSourceTest)

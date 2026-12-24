@@ -654,6 +654,7 @@ static Case s_cases[] = {
     {"api.adapters", 0, 0},
     {"api.devices", 0, 0},
     {"api.objects", 0, 0},
+    {"api.memory", 0, 0},
     {"api.pipelines", 0, 0},
     {"api.built_pipelines", 0, 0},
     {"api.cache_import", 0, 0},
@@ -1209,6 +1210,48 @@ static void CheckRoundTrip(mrhiDevice* device)
     memset(expected + 496, 0, 16);
     CHECK(Taken(device, fromX, expected, sizeof(expected)),
           "kept across frames and until the end, the cleared ranges zero");
+}
+
+// Blocks made ahead hold what was asked for, buffers and textures then take
+// their place in them, and they can be given back. A driver that has no
+// blocks reports none, and a card may be short of memory.
+static void CheckMemory(mrhiDevice* device)
+{
+    const uint64_t asked = 65 * ((uint64_t)1 << 20);
+    mrhiDeviceMemory before;
+    mrhiDeviceMemory ahead;
+    mrhiDeviceMemory placed;
+    CHECK(mrhiDevice_GetMemory(device, &before) == mrhi_success, "the memory told");
+    mrhiResult status = mrhiDevice_ReserveMemory(device, asked, asked);
+    CHECK(status == mrhi_success || status == mrhi_errorCapacity, "made ahead");
+    CHECK(mrhiDevice_GetMemory(device, &ahead) == mrhi_success, "told again");
+    bool blocks = ahead.bufferBlockBytes != 0 || ahead.textureBlockBytes != 0;
+    CHECK(!blocks || status != mrhi_success ||
+              (ahead.bufferBlockBytes >= asked && ahead.textureBlockBytes >= asked),
+          "blocks of each kind for all that was asked");
+    mrhiBufferId buffer = MakeBuffer(device, 65536);
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = 256;
+    def.height = 256;
+    def.usage = mrhi_textureSampled | mrhi_textureCopyDestination;
+    mrhiTextureId texture = {0};
+    CHECK(mrhiCreateTexture(device, &def, &texture) == mrhi_success, "a texture");
+    CHECK(mrhiDevice_GetMemory(device, &placed) == mrhi_success &&
+              placed.bufferUsedBytes <= placed.bufferBlockBytes &&
+              placed.textureUsedBytes <= placed.textureBlockBytes,
+          "no more in the blocks than they hold");
+    CHECK(status != mrhi_success || (placed.bufferBlockBytes == ahead.bufferBlockBytes &&
+                                     placed.textureBlockBytes == ahead.textureBlockBytes),
+          "no block made for what fits those there");
+    CHECK(mrhiDestroyBuffer(device, buffer) == mrhi_success &&
+              mrhiDestroyTexture(device, texture) == mrhi_success,
+          "destroyed");
+    CHECK(mrhiDevice_ReserveMemory(device, 0, 0) == mrhi_success &&
+              mrhiDevice_GetMemory(device, &placed) == mrhi_success &&
+              placed.bufferBlockBytes <= ahead.bufferBlockBytes &&
+              placed.textureBlockBytes <= ahead.textureBlockBytes,
+          "given back");
 }
 
 // The writes of one pass take effect in their order: a large clear and a
@@ -7414,6 +7457,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, const mrh
     });
     RUN("hazards.lone_usages", CheckLoneUsages(device, asked->bindlessSampling));
     RUN("binding.dispatch_past_limit", CheckDispatchPastLimit(device));
+    RUN("api.memory", CheckMemory(device));
     RUN("api.pipelines", CheckPipelines(device));
     RUN("transfers.round_trip", CheckRoundTrip(device));
     RUN("transfers.order", CheckTransferOrder(device));
