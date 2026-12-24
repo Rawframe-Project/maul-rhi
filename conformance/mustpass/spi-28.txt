@@ -23,6 +23,7 @@ capabilities.indirect_first_instance
 capabilities.dual_source_blending
 capabilities.required
 binding.draws
+binding.vertex_slots
 binding.culling
 binding.culled_draw
 binding.render_state

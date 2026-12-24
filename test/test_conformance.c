@@ -44,6 +44,7 @@
 #include "shaders/noop_container.h"
 #include "shaders/relay_container.h"
 #include "shaders/samplers_container.h"
+#include "shaders/sized_container.h"
 #include "shaders/split_tables_container.h"
 #include "shaders/storage_container.h"
 #include "shaders/subgroups_container.h"
@@ -673,6 +674,7 @@ static Case s_cases[] = {
     {"capabilities.dual_source_blending", 0, 0},
     {"capabilities.required", 0, 0},
     {"binding.draws", 0, 0},
+    {"binding.vertex_slots", 0, 0},
     {"binding.culling", 0, 0},
     {"binding.culled_draw", 0, 0},
     {"binding.render_state", 0, 0},
@@ -4074,6 +4076,139 @@ static void CheckIndirectFirstInstance(Scene* scene)
           "destroyed");
 }
 
+// Vertex buffers beside the vertex stage's own: a pipeline that reads one
+// vertex buffer and asks a storage buffer's length, and one that reads
+// six, over buffers set once, before the length is asked and after. Metal
+// has one range of indices for them all, where the lengths lie at that of
+// the sixth.
+static void CheckVertexSlots(Scene* scene)
+{
+    enum
+    {
+        SLOTS = 6,
+    };
+    mrhiDevice* device = scene->device;
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_sizedContainer;
+    shaderDef.byteCount = sizeof(s_sizedContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "the shader of lengths");
+    mrhiVertexBufferLayout buffers[SLOTS] = {{0}};
+    mrhiVertexAttribute attributes[SLOTS] = {{0}};
+    for (uint32_t i = 0; i < SLOTS; ++i)
+    {
+        buffers[i] = (mrhiVertexBufferLayout){.stride = 4, .stepMode = mrhi_stepInstance};
+        attributes[i] =
+            (mrhiVertexAttribute){.buffer = i, .location = i, .format = mrhi_vertexFloat32};
+    }
+    mrhiGraphicsPipelineDef def = GraphicsDef(shader);
+    def.vertexBuffers = buffers;
+    def.vertexAttributes = attributes;
+    mrhiGraphicsPipelineId sized = {0};
+    mrhiGraphicsPipelineId six = {0};
+    mrhiRequestId request = {0};
+    def.vertexBufferCount = 1;
+    def.vertexAttributeCount = 1;
+    CHECK(mrhiCreateGraphicsPipeline(device, &def, &sized, &request) == mrhi_success,
+          "a pipeline of one vertex buffer and a length");
+    def.vertexEntry = "six";
+    def.vertexEntryLength = 3;
+    def.vertexBufferCount = SLOTS;
+    def.vertexAttributeCount = SLOTS;
+    CHECK(mrhiCreateGraphicsPipeline(device, &def, &six, &request) == mrhi_success,
+          "a pipeline of six vertex buffers");
+    AwaitPipelines(device, 2, 0);
+    // What each vertex buffer holds, and the last once more. The first is
+    // the words of the storage buffer.
+    static const float kNumbers[SLOTS + 1] = {5.0f, 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 6.0f};
+    BeginScene(scene);
+    mrhiResourceId words = Declared(device, 20);
+    // A buffer for each, bound whole, and the words last.
+    mrhiResourceId v[SLOTS + 1] = {{0}};
+    mrhiAccess writes[SLOTS + 2];
+    mrhiAccess accesses[SLOTS + 2];
+    for (uint32_t i = 0; i <= SLOTS; ++i)
+    {
+        v[i] = Declared(device, sizeof(kNumbers[i]));
+        writes[i] = Whole(v[i], mrhi_accessCopyDestination);
+        accesses[i] = Whole(v[i], mrhi_accessVertex);
+    }
+    writes[SLOTS + 1] = Whole(words, mrhi_accessCopyDestination);
+    accesses[SLOTS + 1] = Whole(words, mrhi_accessStorageRead);
+    mrhiPassId upload = CopyPass(device, writes, SLOTS + 2);
+    mrhiPassDef passDef = mrhiDefaultPassDef();
+    passDef.colorTargets[0] = (mrhiColorTarget){.resource = scene->t, .load = mrhi_loadClear};
+    passDef.colorTargetCount = 1;
+    passDef.accesses = accesses;
+    passDef.accessCount = SLOTS + 2;
+    mrhiPassId draw = {0};
+    CHECK(mrhiAddPass(device, &passDef, &draw) == mrhi_success, "a pass");
+    const mrhiAccess read = Whole(scene->t, mrhi_accessCopySource);
+    mrhiPassId reading = CopyPass(device, &read, 1);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    static const uint32_t kWords[5] = {0};
+    CHECK(mrhiPass_Begin(device, upload) == mrhi_success, "an upload");
+    for (uint32_t i = 0; i <= SLOTS; ++i)
+    {
+        CHECK(mrhiPass_WriteBuffer(device, upload, v[i], 0, &kNumbers[i], sizeof(kNumbers[i])) ==
+                  mrhi_success,
+              "a number");
+    }
+    CHECK(mrhiPass_WriteBuffer(device, upload, words, 0, kWords, sizeof(kWords)) == mrhi_success &&
+              mrhiPass_End(device, upload) == mrhi_success &&
+              mrhiPass_Begin(device, draw) == mrhi_success,
+          "uploaded");
+    const mrhiBinding binding = {.resource = words, .size = MRHI_WHOLE_SIZE};
+    CHECK(mrhiPass_SetGraphicsPipeline(device, draw, sized) == mrhi_success &&
+              mrhiPass_SetBindings(device, draw, 0, &binding, 1) == mrhi_success,
+          "the length's pipeline and buffer");
+    for (uint32_t i = 0; i < SLOTS; ++i)
+    {
+        CHECK(mrhiPass_SetVertexBuffer(device, draw, i, v[i], 0, MRHI_WHOLE_SIZE) == mrhi_success,
+              "six vertex buffers");
+    }
+    // The length, the six buffers, the length again, and once more after
+    // the sixth buffer alone was set.
+    for (uint32_t quarter = 0; quarter < 4; ++quarter)
+    {
+        const mrhiScissorRect rect = {quarter % 2 * 4, quarter / 2 * 4, 4, 4};
+        // The last draw keeps the pipeline, so that only the buffer changes.
+        CHECK(quarter == 3 || mrhiPass_SetGraphicsPipeline(
+                                  device, draw, quarter == 1 ? six : sized) == mrhi_success,
+              "its pipeline");
+        CHECK(quarter != 3 || mrhiPass_SetVertexBuffer(device, draw, SLOTS - 1, v[SLOTS], 0,
+                                                       MRHI_WHOLE_SIZE) == mrhi_success,
+              "the sixth again");
+        CHECK(mrhiPass_SetScissor(device, draw, &rect) == mrhi_success &&
+                  mrhiPass_Draw(device, draw, 3, 1, 0, 0) == mrhi_success,
+              "a quarter drawn");
+    }
+    CHECK(mrhiPass_End(device, draw) == mrhi_success &&
+              mrhiPass_Begin(device, reading) == mrhi_success,
+          "drawn");
+    mrhiRequestId color = ReadTarget(scene, reading);
+    CHECK(mrhiPass_End(device, reading) == mrhi_success, "read");
+    Finish(device, 1);
+    uint8_t pixels[256];
+    size_t size = 0;
+    CHECK(mrhiRequest_TakeReadback(device, color, pixels, sizeof(pixels), &size) == mrhi_success &&
+              size == sizeof(pixels),
+          "the pixels");
+    static const uint8_t kGreen[4] = {0, 255, 0, 255};
+    static const char* const kQuarters[4] = {
+        "the length beside vertex buffers it does not read", "the six after the length was asked",
+        "the length after the six", "the length after the sixth was set alone"};
+    for (uint32_t quarter = 0; quarter < 4; ++quarter)
+    {
+        CHECK(!s_runs || IsNear(pixels + (quarter / 2 * 32 + quarter % 2 * 4) * 4, kGreen),
+              kQuarters[quarter]);
+    }
+    CHECK(mrhiDestroyGraphicsPipeline(device, sized) == mrhi_success &&
+              mrhiDestroyGraphicsPipeline(device, six) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
 // The words a container's compute entry "cs" writes at most.
 #define MOST_WORDS 8
 
@@ -5832,6 +5967,7 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     {
         Skip("binding.draws", "in part, without multiDrawIndirectCount");
     }
+    RUN("binding.vertex_slots", CheckVertexSlots(&scene));
     RUN("transfers.clear", {
         CheckClear(&scene);
         CheckIntegerClear(device);
