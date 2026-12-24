@@ -15,7 +15,7 @@
 void mrhiVulkanMemoryCounts(mrhiLayout* layout, uint64_t objects, uint32_t* blocksOut,
                             uint32_t* nodesOut)
 {
-    // A block but a pool's last holds an allocation; a block's free range
+    // A block but one empty one a pool holds an allocation; a block's free range
     // and each allocation's used and split ranges take a node each.
     *blocksOut = mrhiLayoutPlus32(layout, objects, 2 * VK_MAX_MEMORY_TYPES);
     *nodesOut = mrhiLayoutPlus32(layout, mrhiLayoutTimes32(layout, 3, objects), *blocksOut);
@@ -36,7 +36,7 @@ void mrhiVulkanMemoryInit(mrhiVulkanMemory* memory, const mrhiVulkanDevice* api,
     };
     for (uint32_t i = 0; i < 2 * VK_MAX_MEMORY_TYPES; ++i)
     {
-        pools[i].blocks = 0;
+        pools[i].empty = 0;
         mrhiTlsfInit(&pools[i].ranges);
     }
     for (uint32_t i = 0; i < blockCapacity; ++i)
@@ -109,7 +109,7 @@ static mrhiResult AddBlock(mrhiVulkanMemory* memory, uint32_t pool, uint32_t typ
         return mrhi_errorCapacity;
     }
     memory->blocks[slot] = (mrhiVulkanBlock){.memory = block, .pool = pool};
-    ++memory->pools[pool].blocks;
+    ++memory->pools[pool].empty;
     return mrhi_success;
 }
 
@@ -134,6 +134,8 @@ static mrhiResult Suballocate(mrhiVulkanMemory* memory, uint32_t pool, uint32_t 
                                 &offset);
         MRHI_ASSERT(node != 0);
     }
+    memory->pools[pool].empty -= memory->blocks[block].objects == 0 ? 1 : 0;
+    ++memory->blocks[block].objects;
     *allocationOut = (mrhiVulkanAllocation){
         .memory = memory->blocks[block].memory,
         .offset = offset,
@@ -230,14 +232,20 @@ void mrhiVulkanRelease(mrhiVulkanMemory* memory, const mrhiVulkanAllocation* all
     }
     mrhiVulkanPool* pool = &memory->pools[allocation->pool];
     uint32_t node = mrhiTlsfFree(&pool->ranges, &memory->nodes, allocation->node);
-    if (pool->blocks > 1 && mrhiTlsfIsBlockEmpty(&memory->nodes, node))
+    mrhiVulkanBlock* block = &memory->blocks[memory->nodes.nodes[node - 1].block];
+    if (--block->objects > 0)
     {
-        uint32_t block = memory->nodes.nodes[node - 1].block;
-        mrhiTlsfRemoveBlock(&pool->ranges, &memory->nodes, node);
-        memory->api->vkFreeMemory(memory->device, memory->blocks[block].memory, nullptr);
-        memory->blocks[block] = (mrhiVulkanBlock){0};
-        --pool->blocks;
+        return;
     }
+    MRHI_ASSERT(mrhiTlsfIsBlockEmpty(&memory->nodes, node));
+    if (pool->empty > 0)
+    {
+        mrhiTlsfRemoveBlock(&pool->ranges, &memory->nodes, node);
+        memory->api->vkFreeMemory(memory->device, block->memory, nullptr);
+        *block = (mrhiVulkanBlock){0};
+        return;
+    }
+    ++pool->empty;
 }
 
 void mrhiVulkanMemoryDestroy(mrhiVulkanMemory* memory)

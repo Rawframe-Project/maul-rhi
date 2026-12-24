@@ -24,11 +24,11 @@ typedef enum mrhiVulkanKind
     mrhiVulkanTextures = 1,
 } mrhiVulkanKind;
 
-// A pool: its free ranges and how many blocks it has.
+// A pool: its free ranges, and how many of its blocks hold nothing.
 typedef struct mrhiVulkanPool
 {
     mrhiTlsf ranges;
-    uint32_t blocks;
+    uint32_t empty;
 } mrhiVulkanPool;
 
 // A block of device memory, or an unused entry (memory VK_NULL_HANDLE).
@@ -36,6 +36,8 @@ typedef struct mrhiVulkanBlock
 {
     VkDeviceMemory memory;
     uint32_t pool;
+    // How many objects lie in it.
+    uint32_t objects;
 } mrhiVulkanBlock;
 
 // Where an object's memory lies; node 0 marks a dedicated allocation.
@@ -86,8 +88,9 @@ uint32_t mrhiVulkanMemoryType(const VkPhysicalDeviceMemoryProperties* properties
 mrhiResult mrhiVulkanPlace(mrhiVulkanMemory* memory, VkBuffer buffer, VkImage image,
                            mrhiVulkanAllocation* allocationOut);
 
-// Gives an allocation back, freeing a block it leaves empty unless it is
-// its pool's last.
+// Gives an allocation back, freeing a block it leaves empty if another of
+// its pool is empty already: one empty block stays, so that a program on
+// the edge of a block does not make one again and again.
 void mrhiVulkanRelease(mrhiVulkanMemory* memory, const mrhiVulkanAllocation* allocation);
 
 // Frees every block; the objects in them are gone.
