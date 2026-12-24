@@ -488,6 +488,15 @@ static void CheckNativePass(mrhiDevice* device, VkDevice made, VkInstance instan
     CHECK(mrhiTexture_GetVulkanTexture(device, texture, &again) == mrhi_success &&
               memcmp(&again, &info, sizeof(info)) == 0,
           "the same bytes over a struct that held others, its padding included");
+    // The library clears a new texture with a transfer, which the def does
+    // not name.
+    def.usage = mrhi_textureSampled;
+    mrhiTextureId sampled = {0};
+    CHECK(mrhiCreateTexture(device, &def, &sampled) == mrhi_success &&
+              mrhiTexture_GetVulkanTexture(device, sampled, &again) == mrhi_success &&
+              again.usage == (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
+              mrhiDestroyTexture(device, sampled) == mrhi_success,
+          "the usage an image was made with, past its def's");
     // The program's command buffer: a clear, in the layout a copy
     // destination is in.
     const VkCommandPoolCreateInfo poolInfo = {
@@ -888,6 +897,12 @@ static void ShareBetween(mrhiDevice* maker, mrhiDevice* opener, uint8_t seed)
     // Opaque memory binds only to an image made as the maker's was.
     CHECK(s_sharedImageCount == 2 && SameImage(&s_sharedImages[0], &s_sharedImages[1]),
           "the opener's image made as the maker's");
+    mrhiVulkanTextureInfo infos[2] = {0};
+    CHECK(mrhiTexture_GetVulkanTexture(maker, made, &infos[0]) == mrhi_success &&
+              infos[0].usage == s_sharedImages[0].usage &&
+              mrhiTexture_GetVulkanTexture(opener, opened, &infos[1]) == mrhi_success &&
+              infos[1].usage == s_sharedImages[1].usage,
+          "each side told the usage of its image");
     CloseShared(&open.shared);
     uint8_t texels[1024];
     for (size_t i = 0; i < sizeof(texels); ++i)

@@ -929,7 +929,7 @@ bool mrhiVulkanDeviceTexture(const mrhiDeviceDriver* driver, uint64_t handle,
         .memory = (void*)texture->allocation.memory,
         .memoryOffset = texture->allocation.offset,
         .format = (uint32_t)image.info.format,
-        .usage = image.info.usage,
+        .usage = texture->usage,
         .createFlags = image.info.flags,
     };
     return true;
