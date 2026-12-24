@@ -60,6 +60,13 @@ typedef struct mrhiVulkanQuerySet
     uint64_t written[MRHI_VULKAN_SET_WORDS];
 } mrhiVulkanQuerySet;
 
+// A view the program made, and the format it is of.
+typedef struct mrhiVulkanObjectView
+{
+    VkImageView view;
+    mrhiFormat format;
+} mrhiVulkanObjectView;
+
 typedef struct mrhiVulkanObjects
 {
     const mrhiVulkanDevice* api;
@@ -73,7 +80,7 @@ typedef struct mrhiVulkanObjects
     mrhiVulkanSlots bufferSlots;
     mrhiVulkanTexture* textures;
     mrhiVulkanSlots textureSlots;
-    VkImageView* views;
+    mrhiVulkanObjectView* views;
     // The views frames take, dropped with their texture.
     mrhiVulkanViews* frameViews;
     mrhiVulkanSlots viewSlots;
@@ -84,6 +91,11 @@ typedef struct mrhiVulkanObjects
     // How many of the query sets hold pipeline statistics.
     uint32_t statisticsSets;
 } mrhiVulkanObjects;
+
+// The layout a texture of a format is only sampled in: for one with depth
+// or stencil the layout of a read-only target, both planes alike, so that a
+// pass may test a part of it and sample any, through a table or a heap.
+VkImageLayout mrhiVulkanSampledLayout(mrhiFormat format);
 
 // Sets up a table's free slots over an array of capacity entries.
 void mrhiVulkanSlotsInit(mrhiVulkanSlots* slots, uint32_t* next, uint32_t capacity);

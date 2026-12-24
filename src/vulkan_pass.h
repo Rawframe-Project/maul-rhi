@@ -50,11 +50,8 @@ typedef struct mrhiVulkanRecording
     VkDescriptorSet tables[MRHI_VULKAN_TABLES];
     const mrhiVulkanPipeline* tableOwners[MRHI_VULKAN_TABLES];
     uint32_t tablesBound;
-    // The frame's last table at each place, kept over its passes, and the
-    // depth target they were set under where it is only read, 0 for any
-    // other: a texture sampled beside such a target is in another layout.
+    // The frame's last table at each place, kept over its passes.
     mrhiVulkanTable lastTables[MRHI_VULKAN_TABLES];
-    uint32_t depthRead;
     // Whether the pass has dispatched, so that a later dispatch may have to
     // wait for what that one wrote.
     bool dispatched;

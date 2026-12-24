@@ -102,7 +102,7 @@ static void DestroyObjects(mrhiVulkanObjects* objects)
 {
     for (uint32_t i = 0; i < objects->viewSlots.capacity; ++i)
     {
-        objects->api->vkDestroyImageView(objects->device, objects->views[i], nullptr);
+        objects->api->vkDestroyImageView(objects->device, objects->views[i].view, nullptr);
     }
     for (uint32_t i = 0; i < objects->samplerSlots.capacity; ++i)
     {
@@ -626,7 +626,7 @@ static void PlaceTables(VulkanDevice* device, const mrhiVulkanLayout* at,
     objects->buffers = (mrhiVulkanBuffer*)(block + at->buffers);
     objects->textures = (mrhiVulkanTexture*)(block + at->textures);
     objects->frameViews = &device->views;
-    objects->views = (VkImageView*)(block + at->views);
+    objects->views = (mrhiVulkanObjectView*)(block + at->views);
     objects->samplers = (VkSampler*)(block + at->samplers);
     objects->querySets = (mrhiVulkanQuerySet*)(block + at->querySets);
     uint32_t* slots = (uint32_t*)(block + at->slots);

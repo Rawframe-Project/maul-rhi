@@ -465,6 +465,65 @@ static void TestPlanes(void)
     CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
 }
 
+// What a pass samples of the texture of its read-only depth target has the
+// target's state, the parts beside the target too, so accesses that meet
+// never ask for two.
+static void TestDepthReads(void)
+{
+    Begin();
+    mrhiResourceId depth = Declare(mrhi_formatDepth32Float, 3, 1);
+    mrhiPassDef def = mrhiDefaultPassDef();
+    mrhiPassId writes[3] = {{0}};
+    for (uint32_t mip = 0; mip < 3; ++mip)
+    {
+        def.depthTarget =
+            (mrhiDepthTarget){.resource = depth, .mip = mip, .depthLoad = mrhi_loadClear};
+        writes[mip] = AddPass(def);
+    }
+    const mrhiAccess reads[2] = {Access(depth, mrhi_accessSampled, 0, 2),
+                                 Access(depth, mrhi_accessSampled, 1, 2)};
+    def.depthTarget = (mrhiDepthTarget){.resource = depth, .readOnly = true};
+    def.accesses = reads;
+    def.accessCount = 2;
+    def.neverCull = true;
+    mrhiPassId both = AddPass(def);
+    // The access that does not meet the target, first.
+    const mrhiAccess turned[2] = {reads[1], reads[0]};
+    def.accesses = turned;
+    AddPass(def);
+    // Without the target, only sampled.
+    mrhiPassId after = Compute(&reads[1], 1, true);
+    CHECK(mrhiDevice_CompileFrame(s_device) == mrhi_success, "compiled");
+    ReadBarriers();
+    uint32_t toRead = 0;
+    uint32_t toSampled = 0;
+    for (uint32_t i = 0; i < s_count; ++i)
+    {
+        const mrhiBarrier* barrier = &s_barriers[i];
+        if (barrier->pass.index1 == both.index1)
+        {
+            CHECK(barrier->before == mrhi_stateDepthTarget && barrier->after == mrhi_stateDepthRead,
+                  "every mip read as the target");
+            toRead += barrier->range.mipCount;
+        }
+        else if (barrier->pass.index1 == after.index1)
+        {
+            CHECK(barrier->before == mrhi_stateDepthRead && barrier->after == mrhi_stateSampled,
+                  "sampled alone after it");
+            toSampled += barrier->range.mipCount;
+        }
+        else
+        {
+            CHECK(barrier->pass.index1 == writes[0].index1 ||
+                      barrier->pass.index1 == writes[1].index1 ||
+                      barrier->pass.index1 == writes[2].index1,
+                  "nothing between two passes that read alike");
+        }
+    }
+    CHECK(toRead == 3 && toSampled == 2, "each mip once");
+    CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+}
+
 // Targets that live only inside their passes are transient.
 static void TestTransient(void)
 {
@@ -743,6 +802,7 @@ int main(void)
     TestLayers();
     TestBufferCarried();
     TestPlanes();
+    TestDepthReads();
     TestTransient();
     TestUnified();
     TestRefusals();

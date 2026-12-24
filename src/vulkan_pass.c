@@ -242,12 +242,6 @@ void mrhiVulkanBeginPass(mrhiVulkanRecording* recording)
     recording->pipeline = nullptr;
     memset(recording->root, 0, sizeof(recording->root));
     recording->tablesBound = 0;
-    uint32_t depthRead = pass->depthTarget.readOnly ? pass->depthTarget.resource.index1 : 0;
-    for (uint32_t t = 0; t < MRHI_VULKAN_TABLES && depthRead != recording->depthRead; ++t)
-    {
-        recording->lastTables[t].command = nullptr;
-    }
-    recording->depthRead = depthRead;
     recording->dispatched = false;
     if (!HasTargets(pass))
     {
@@ -374,16 +368,6 @@ static VkImageViewType ViewTypeOf(mrhiTextureKind kind)
     return types[kind];
 }
 
-// The layout a sampled texture is in: read-only depth when the pass
-// also tests against it.
-static VkImageLayout SampledLayout(const mrhiVulkanRecording* recording, uint32_t object)
-{
-    const mrhiDepthTarget* depth = &recording->pass->depthTarget;
-    return depth->resource.index1 == object && depth->readOnly
-               ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-               : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-}
-
 static VkDescriptorType TypeOf(mrhiBindingKind kind)
 {
     static const VkDescriptorType types[] = {
@@ -432,7 +416,7 @@ static mrhiVulkanInfo InfoOf(mrhiVulkanRecording* recording, const mrhiCommandBi
     return (mrhiVulkanInfo){
         .image = {.imageView = TakeView(recording, &texture, &shape),
                   .imageLayout = storage ? VK_IMAGE_LAYOUT_GENERAL
-                                         : SampledLayout(recording, binding->object)},
+                                         : mrhiVulkanSampledLayout(texture.def->format)},
     };
 }
 

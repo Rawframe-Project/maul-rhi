@@ -31,6 +31,7 @@
 #include "shaders/constants_container.h"
 #include "shaders/culled_container.h"
 #include "shaders/culling_container.h"
+#include "shaders/depth_heap_container.h"
 #include "shaders/depth_read_container.h"
 #include "shaders/dual_container.h"
 #include "shaders/f16_container.h"
@@ -685,6 +686,7 @@ static Case s_cases[] = {
     {"binding.sampler_tables", 0, 0},
     {"binding.sampler_tables_full", 0, 0},
     {"binding.heaps", 0, 0},
+    {"binding.heap_depth", 0, 0},
     {"binding.dispatch_past_limit", 0, 0},
     {"hazards.aliasing", 0, 0},
     {"hazards.pass_classes", 0, 0},
@@ -4158,71 +4160,276 @@ static void CheckLateLoads(mrhiDevice* device)
                "a value from before the call");
 }
 
-// Two passes in a row that test a depth target without writing it and
-// sample it as well: each finds the depth the target was cleared to, and
-// neither writes it at its end, which the next would have to wait for.
-static void CheckDepthReads(mrhiDevice* device)
+// The depths two parts of a texture are cleared to, and what they make of
+// a color of 8 bits.
+static const float s_depths[2] = {0.6f, 0.2f};
+static const uint8_t s_depthReds[2] = {153, 51};
+
+// Adds the passes that clear the two mips or the two layers of a depth
+// texture.
+static void ClearParts(mrhiDevice* device, mrhiResourceId depth, bool layers, bool stencil)
+{
+    for (uint32_t part = 0; part < 2; ++part)
+    {
+        mrhiPassDef clear = mrhiDefaultPassDef();
+        clear.depthTarget = (mrhiDepthTarget){
+            .resource = depth,
+            .mip = layers ? 0 : part,
+            .layer = layers ? part : 0,
+            .depthLoad = mrhi_loadClear,
+            .clearDepth = s_depths[part],
+            .stencilLoad = stencil ? mrhi_loadClear : mrhi_loadKeep,
+        };
+        mrhiPassId pass = {0};
+        CHECK(mrhiAddPass(device, &clear, &pass) == mrhi_success, "a part cleared");
+    }
+}
+
+// The parts of a depth texture from the first given on, its mips or layers.
+static mrhiTextureRange PartsOf(bool layers, uint32_t first, uint32_t count)
+{
+    return (mrhiTextureRange){
+        .aspect = mrhi_aspectDepthOnly,
+        .baseMip = layers ? 0 : first,
+        .mipCount = layers ? 1 : count,
+        .baseLayer = layers ? first : 0,
+        .layerCount = layers ? count : 1,
+    };
+}
+
+// A pipeline that draws a depth shader into a color target, beside a depth
+// target of a format or none.
+static mrhiGraphicsPipelineId MakeDepthReader(mrhiDevice* device, mrhiShaderId shader,
+                                              mrhiFormat format)
+{
+    mrhiGraphicsPipelineDef def = GraphicsDef(shader);
+    def.depthStencilFormat = format;
+    def.depthCompare = mrhi_compareAlways;
+    mrhiGraphicsPipelineId pipeline = {0};
+    mrhiRequestId request = {0};
+    CHECK(mrhiCreateGraphicsPipeline(device, &def, &pipeline, &request) == mrhi_success,
+          "a pipeline that reads depth");
+    AwaitPipelines(device, 1, 0);
+    return pipeline;
+}
+
+// Three passes in a row that sample the second mip or layer of a depth
+// texture: one with no depth target, which leaves a stencil plane as it
+// was; one that tests the first part without writing it; and one that does
+// so and samples both parts through one access and the second through
+// another too. All that a pass samples of its depth target's texture is
+// read as the target is, and no pass writes the target at its end, which
+// the next would have to wait for. Each read finds the depth its part was
+// cleared to.
+static void CheckDepthReads(mrhiDevice* device, mrhiFormat format, bool layers)
 {
     enum
     {
         SIZE = 8,
-        PASSES = 2,
+        PASSES = 3,
     };
     mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
     shaderDef.bytes = s_depth_readContainer;
     shaderDef.byteCount = sizeof(s_depth_readContainer);
     mrhiShaderId shader = {0};
     CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "the shader");
-    mrhiGraphicsPipelineDef pipelineDef = GraphicsDef(shader);
-    pipelineDef.depthStencilFormat = mrhi_formatDepth32Float;
-    pipelineDef.depthCompare = mrhi_compareAlways;
-    mrhiGraphicsPipelineId pipeline = {0};
-    mrhiRequestId request = {0};
-    CHECK(mrhiCreateGraphicsPipeline(device, &pipelineDef, &pipeline, &request) == mrhi_success,
-          "its pipeline");
-    AwaitPipelines(device, 1, 0);
+    const mrhiGraphicsPipelineId pipelines[2] = {MakeDepthReader(device, shader, mrhi_formatNone),
+                                                 MakeDepthReader(device, shader, format)};
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     mrhiTextureDef def = mrhiDefaultTextureDef();
     def.width = SIZE;
     def.height = SIZE;
-    def.format = mrhi_formatDepth32Float;
+    def.format = format;
+    def.mipLevels = layers ? 1 : 2;
+    def.kind = layers ? mrhi_texture2dArray : mrhi_texture2d;
+    def.depthOrLayers = layers ? 2 : 1;
     mrhiResourceId depth = {0};
     CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
               mrhiDeclareTexture(device, &def, &depth) == mrhi_success,
           "a frame and its depth");
-    mrhiPassDef clear = mrhiDefaultPassDef();
-    clear.depthTarget =
-        (mrhiDepthTarget){.resource = depth, .depthLoad = mrhi_loadClear, .clearDepth = 0.2f};
-    mrhiPassId cleared = {0};
-    CHECK(mrhiAddPass(device, &clear, &cleared) == mrhi_success, "the depth cleared");
+    ClearParts(device, depth, layers, format == mrhi_formatDepthStencil);
+    def = mrhiDefaultTextureDef();
+    def.width = SIZE;
+    def.height = SIZE;
     def.format = mrhi_formatRgba8Unorm;
-    const mrhiAccess sampled = {
-        .resource = depth, .kind = mrhi_accessSampled, .range = {.mipCount = 1, .layerCount = 1}};
+    const mrhiAccess samples[2] = {
+        {.resource = depth, .kind = mrhi_accessSampled, .range = PartsOf(layers, 1, 1)},
+        {.resource = depth, .kind = mrhi_accessSampled, .range = PartsOf(layers, 0, 2)},
+    };
     mrhiResourceId colors[PASSES] = {{0}};
     mrhiPassId passes[PASSES] = {{0}};
+    mrhiAccess copies[PASSES];
     for (uint32_t i = 0; i < PASSES; ++i)
     {
         CHECK(mrhiDeclareTexture(device, &def, &colors[i]) == mrhi_success, "a target");
+        copies[i] = Whole(colors[i], mrhi_accessCopySource);
         mrhiPassDef draw = mrhiDefaultPassDef();
         draw.colorTargets[0] = (mrhiColorTarget){.resource = colors[i], .load = mrhi_loadClear};
         draw.colorTargetCount = 1;
-        draw.depthTarget = (mrhiDepthTarget){.resource = depth, .readOnly = true};
-        draw.accesses = &sampled;
-        draw.accessCount = 1;
-        CHECK(mrhiAddPass(device, &draw, &passes[i]) == mrhi_success, "the target sampled");
+        draw.accesses = samples;
+        draw.accessCount = i == 2 ? 2 : 1;
+        if (i > 0)
+        {
+            draw.depthTarget = (mrhiDepthTarget){.resource = depth, .readOnly = true};
+        }
+        CHECK(mrhiAddPass(device, &draw, &passes[i]) == mrhi_success, "depth sampled");
     }
-    const mrhiAccess copies[PASSES] = {Whole(colors[0], mrhi_accessCopySource),
-                                       Whole(colors[1], mrhi_accessCopySource)};
     mrhiPassId read = CopyPass(device, copies, PASSES);
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
-    const mrhiBinding view = {
-        .resource = depth,
-        .range = {.aspect = mrhi_aspectDepthOnly, .mipCount = 1, .layerCount = 1}};
+    for (uint32_t i = 0; i < PASSES; ++i)
+    {
+        bool drawn = mrhiPass_Begin(device, passes[i]) == mrhi_success &&
+                     mrhiPass_SetGraphicsPipeline(device, passes[i], pipelines[i == 0 ? 0 : 1]) ==
+                         mrhi_success;
+        // The right half shows the second part, the left half too but where
+        // the pass samples the first.
+        for (uint32_t half = 0; half < 2; ++half)
+        {
+            const mrhiBinding view = {.resource = depth,
+                                      .range = PartsOf(layers, i == 2 && half == 0 ? 0 : 1, 1)};
+            const mrhiScissorRect rect = {.x = half * SIZE / 2, .width = SIZE / 2, .height = SIZE};
+            drawn = drawn && mrhiPass_SetScissor(device, passes[i], &rect) == mrhi_success &&
+                    mrhiPass_SetBindings(device, passes[i], 0, &view, 1) == mrhi_success &&
+                    mrhiPass_Draw(device, passes[i], 3, 1, 0, 0) == mrhi_success;
+        }
+        CHECK(drawn && mrhiPass_End(device, passes[i]) == mrhi_success, "both halves drawn");
+    }
+    mrhiRequestId results[PASSES] = {{0}};
+    CHECK(mrhiPass_Begin(device, read) == mrhi_success, "read back");
+    for (uint32_t i = 0; i < PASSES; ++i)
+    {
+        CHECK(mrhiPass_ReadTexture(device, read, &(mrhiTextureCopy){.resource = colors[i]},
+                                   &(mrhiExtent3d){SIZE, SIZE, 1}, &results[i]) == mrhi_success,
+              "a target");
+    }
+    CHECK(mrhiPass_End(device, read) == mrhi_success, "read");
+    Finish(device, PASSES);
+    for (uint32_t i = 0; i < PASSES; ++i)
+    {
+        uint8_t expected[SIZE * SIZE * 4];
+        for (uint32_t p = 0; p < SIZE * SIZE; ++p)
+        {
+            bool first = i == 2 && p % SIZE < SIZE / 2;
+            const uint8_t pixel[4] = {s_depthReds[first ? 0 : 1], 0, 0, 255};
+            memcpy(&expected[p * 4], pixel, sizeof(pixel));
+        }
+        CHECK(Taken(device, results[i], expected, sizeof(expected)), "the depth each part holds");
+    }
+    CHECK(mrhiDestroyGraphicsPipeline(device, pipelines[0]) == mrhi_success &&
+              mrhiDestroyGraphicsPipeline(device, pipelines[1]) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
+// Reads both layers of a depth texture through a heap, whose entries are
+// written once, for whatever pass reads them: beside the first layer as a
+// read-only depth target, and in a pass with none. Needs heaps of sampled
+// textures, which MAUL_RHI_REQUIRE_BINDLESS requires of every native
+// adapter.
+static void CheckHeapDepth(mrhiInstance* instance, mrhiAdapterId adapter, bool native,
+                           mrhiFormat format)
+{
+    enum
+    {
+        SIZE = 4,
+        PASSES = 2,
+    };
+    mrhiFeatures features;
+    CHECK(mrhiAdapter_GetFeatures(instance, adapter, &features) == mrhi_success, "features");
+    if (!features.bindlessSampling)
+    {
+        const char* required = getenv("MAUL_RHI_REQUIRE_BINDLESS");
+        CHECK(!native || required == nullptr || required[0] == '\0', "bindless heaps, required");
+        return;
+    }
+    mrhiDeviceDef deviceDef = mrhiDefaultDeviceDef();
+    deviceDef.adapter = adapter;
+    deviceDef.features.bindlessSampling = true;
+    deviceDef.limits.heapSize = 16;
+    deviceDef.limits.samplerHeapSize = 4;
+    LABEL(deviceDef, "heap depth");
+    mrhiDevice* device = nullptr;
+    mrhiRequestId request;
+    mrhiInstanceNotification record;
+    CHECK(mrhiCreateDevice(instance, &deviceDef, &device, &request) == mrhi_success &&
+              NextInstance(instance, &record) == mrhi_success && record.outcome == mrhi_success,
+          "a device");
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_depth_heapContainer;
+    shaderDef.byteCount = sizeof(s_depth_heapContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "the shader");
+    const mrhiGraphicsPipelineId pipelines[PASSES] = {
+        MakeDepthReader(device, shader, format), MakeDepthReader(device, shader, mrhi_formatNone)};
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.width = SIZE;
+    def.height = SIZE;
+    def.format = format;
+    def.kind = mrhi_texture2dArray;
+    def.depthOrLayers = 2;
+    def.usage = mrhi_textureRenderTarget | mrhi_textureSampled;
+    mrhiTextureId texture = {0};
+    mrhiHeapDef heapDef = mrhiDefaultHeapDef();
+    heapDef.entries = 16;
+    heapDef.samplers = 4;
+    mrhiHeapId heap = {0};
+    CHECK(mrhiCreateTexture(device, &def, &texture) == mrhi_success &&
+              mrhiCreateHeap(device, &heapDef, &heap) == mrhi_success,
+          "a depth texture and a heap");
+    // The layers' places in the heap, by index.
+    const uint32_t places[4] = {5, 2, 0, 0};
+    for (uint32_t layer = 0; layer < 2; ++layer)
+    {
+        mrhiViewDef viewDef = mrhiDefaultViewDef();
+        viewDef.texture = texture;
+        viewDef.kind = mrhi_texture2d;
+        viewDef.aspect = mrhi_aspectDepthOnly;
+        viewDef.baseLayer = layer;
+        viewDef.layerCount = 1;
+        mrhiViewId view = {0};
+        CHECK(mrhiCreateView(device, &viewDef, &view) == mrhi_success, "a layer's view");
+        const mrhiHeapEntry entry = {.kind = mrhi_heapSampledTexture, .view = view};
+        CHECK(mrhiHeap_SetEntry(device, heap, places[layer], &entry) == mrhi_success, "its entry");
+    }
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId depth = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiImportTexture(device, texture, &depth) == mrhi_success,
+          "a frame and its depth");
+    ClearParts(device, depth, true, format == mrhi_formatDepthStencil);
+    def = mrhiDefaultTextureDef();
+    def.width = SIZE;
+    def.height = SIZE;
+    def.format = mrhi_formatRgba8Unorm;
+    const mrhiAccess sampled = {
+        .resource = depth, .kind = mrhi_accessSampled, .range = PartsOf(true, 0, 2)};
+    mrhiResourceId colors[PASSES] = {{0}};
+    mrhiPassId passes[PASSES] = {{0}};
+    mrhiAccess copies[PASSES];
+    for (uint32_t i = 0; i < PASSES; ++i)
+    {
+        CHECK(mrhiDeclareTexture(device, &def, &colors[i]) == mrhi_success, "a target");
+        copies[i] = Whole(colors[i], mrhi_accessCopySource);
+        mrhiPassDef draw = mrhiDefaultPassDef();
+        draw.colorTargets[0] = (mrhiColorTarget){.resource = colors[i], .load = mrhi_loadClear};
+        draw.colorTargetCount = 1;
+        draw.accesses = &sampled;
+        draw.accessCount = 1;
+        draw.heap = heap;
+        if (i == 0)
+        {
+            draw.depthTarget = (mrhiDepthTarget){.resource = depth, .readOnly = true};
+        }
+        CHECK(mrhiAddPass(device, &draw, &passes[i]) == mrhi_success, "depth through the heap");
+    }
+    mrhiPassId read = CopyPass(device, copies, PASSES);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
     for (uint32_t i = 0; i < PASSES; ++i)
     {
         CHECK(mrhiPass_Begin(device, passes[i]) == mrhi_success &&
-                  mrhiPass_SetGraphicsPipeline(device, passes[i], pipeline) == mrhi_success &&
-                  mrhiPass_SetBindings(device, passes[i], 0, &view, 1) == mrhi_success &&
+                  mrhiPass_SetGraphicsPipeline(device, passes[i], pipelines[i]) == mrhi_success &&
+                  mrhiPass_SetRootBlock(device, passes[i], 0, places, sizeof(places)) ==
+                      mrhi_success &&
                   mrhiPass_Draw(device, passes[i], 3, 1, 0, 0) == mrhi_success &&
                   mrhiPass_End(device, passes[i]) == mrhi_success,
               "drawn");
@@ -4240,16 +4447,14 @@ static void CheckDepthReads(mrhiDevice* device)
     uint8_t expected[SIZE * SIZE * 4];
     for (uint32_t p = 0; p < SIZE * SIZE; ++p)
     {
-        static const uint8_t kPixel[4] = {51, 0, 0, 255};
-        memcpy(&expected[p * 4], kPixel, sizeof(kPixel));
+        const uint8_t pixel[4] = {s_depthReds[0], s_depthReds[1], 0, 255};
+        memcpy(&expected[p * 4], pixel, sizeof(pixel));
     }
     for (uint32_t i = 0; i < PASSES; ++i)
     {
-        CHECK(Taken(device, results[i], expected, sizeof(expected)), "the depth it was cleared to");
+        CHECK(Taken(device, results[i], expected, sizeof(expected)), "the depth each layer holds");
     }
-    CHECK(mrhiDestroyGraphicsPipeline(device, pipeline) == mrhi_success &&
-              mrhiDestroyShader(device, shader) == mrhi_success,
-          "destroyed");
+    mrhiDestroyDevice(device);
 }
 
 // The relay's lanes and steps, the words of a lane, and the workgroups that
@@ -6686,7 +6891,12 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, const mrh
     RUN("hazards.transient_twin", CheckTransientTwin(device));
     RUN("hazards.read_states", CheckStorageBindings(device, true));
     RUN("hazards.dispatches", CheckRelay(device));
-    RUN("hazards.depth_reads", CheckDepthReads(device));
+    RUN("hazards.depth_reads", {
+        CheckDepthReads(device, mrhi_formatDepth32Float, false);
+        CheckDepthReads(device, mrhi_formatDepth32Float, true);
+        CheckDepthReads(device, mrhi_formatDepthStencil, false);
+        CheckDepthReads(device, mrhi_formatDepthStencil, true);
+    });
     RUN("binding.dispatch_past_limit", CheckDispatchPastLimit(device));
     RUN("api.pipelines", CheckPipelines(device));
     RUN("transfers.round_trip", CheckRoundTrip(device));
@@ -6795,6 +7005,10 @@ static size_t CheckDriver(mrhiInstance* instance, mrhiDriverKind driver)
         RUN("api.cache_import", CheckCacheImport(instance, ids[i]));
         RUN("limits.retirement", CheckRetirement(instance, ids[i]));
         RUN("binding.heaps", CheckHeaps(instance, ids[i], driver != mrhi_driverTest));
+        RUN("binding.heap_depth", {
+            CheckHeapDepth(instance, ids[i], driver != mrhi_driverTest, mrhi_formatDepth32Float);
+            CheckHeapDepth(instance, ids[i], driver != mrhi_driverTest, mrhi_formatDepthStencil);
+        });
         RUN("transfers.filled_transients", CheckFilledTransients(instance, ids[i], &all));
         RUN("loss.simulated", CheckLoss(instance, ids[i]));
     }

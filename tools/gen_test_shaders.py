@@ -22,6 +22,7 @@
 # test/shaders/relay.*, dispatches that each read what the last one wrote,
 # test/shaders/samplers.*, a texture read through each sampler of a table,
 # test/shaders/depth_read.*, a depth texture read beside a depth target,
+# test/shaders/depth_heap.*, the same through a heap,
 # test/shaders/scene.*, a table of 29 bindings for the frame benchmark,
 # and each sample's samples/shaders/NAME.*. glslangValidator compiles each stage
 # under its entry name, spirv-link joins them into one module, spirv-val
@@ -86,6 +87,7 @@ CONTAINERS = (
     ("test/shaders", "relay", (("comp", "cs"), ("in.comp", "in_place")), True),
     ("test/shaders", "samplers", (("comp", "cs"),), True),
     ("test/shaders", "depth_read", (("vert", "vs"), ("frag", "fs")), True),
+    ("test/shaders", "depth_heap", (("vert", "vs"), ("frag", "fs")), False),
     ("test/shaders", "linear", (("comp", "wi"), ("gi.comp", "gi")), True),
     ("test/shaders", "flat", (("comp", "wi"), ("gi.comp", "gi")), True),
     ("test/shaders", "f16", (("comp", "cs"),), True),
