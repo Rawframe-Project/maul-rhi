@@ -2,9 +2,11 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // The relay container's compute entry "cs": writes each word it reads plus
-// one, after work whose length differs between workgroups. So a dispatch
-// that starts before the one that writes what it reads has ended reads an
-// old word. The entry "in_place" (relay.in.comp) does so in place.
+// one, the last in place of the first, after work whose length differs
+// between workgroups. So a dispatch that starts before the one that writes
+// what it reads has ended reads an old word: its first workgroup needs what
+// the other's last one writes. The entry "in_place" (relay.in.comp) adds
+// one to each word where it is.
 
 #version 450
 
@@ -35,5 +37,5 @@ void main()
         work = work * 1664525u + 1013904223u;
     }
     // Never so, which no compiler can know.
-    outputs.values[i] = work == 0u && value > 1000u ? 0u : value + 1u;
+    outputs.values[4095u - i] = work == 0u && value > 1000u ? 0u : value + 1u;
 }
