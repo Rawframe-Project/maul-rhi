@@ -24,6 +24,7 @@ capabilities.dual_source_blending
 capabilities.required
 binding.draws
 binding.vertex_slots
+binding.vertex_sets
 binding.culling
 binding.culled_draw
 binding.render_state

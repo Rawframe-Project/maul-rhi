@@ -29,6 +29,8 @@ Every command is checked as WebGPU checks it, so that a frame that records on an
 - **Declared access.** Every resource a command touches needs an access its pass declared, of the kind the use needs. The declarations stay the only source of hazards, so a command can never introduce one the plan did not see.
 - **Usage scopes** (`src/scope.c`). An access declared as read and written covers bindings that write and bindings that only read, so the declarations alone do not keep WebGPU's usage scopes. In one scope a buffer, whole, or a part of a texture is bound to be written or to be only read, never both. A dispatch is a scope of its own for what the pass declares as read and written, compared when it is recorded, once for each change of a table or the pipeline. A pass with targets is one scope as a whole, so there the table that brings the second kind is refused when it is set. In either, no two bindings of one draw or dispatch meet where one may write.
 
+A vertex or index buffer set as the pass already has it, the same resource, range and format, records nothing once it is checked, so a program may set its buffers for each draw. Setting a pipeline changes neither.
+
 An empty copy, write or read records nothing: WebGPU allows them, while Vulkan refuses a zero-size copy. A read is still answered, with no bytes.
 
 ## Which dispatches may overlap
