@@ -507,6 +507,10 @@ static void SetVertices(mrhiD3d12Recorder* recorder)
             continue;
         }
         wanted.stride = recorder->pipeline->strides[i];
+        const uint64_t made = mrhiVertexBytes(recorder->frame->resources[wanted.object - 1].size,
+                                              &recorder->objects->vertexRoom);
+        wanted.size =
+            mrhiVertexRange(wanted.offset, wanted.size, made, &recorder->pipeline->elements[i]);
         mrhiD3d12Vertices* has = &recorder->listVertices[i];
         if (has->object != wanted.object || has->stride != wanted.stride ||
             has->offset != wanted.offset || has->size != wanted.size)

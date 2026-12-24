@@ -126,5 +126,8 @@ VkBufferCreateInfo mrhiVulkanBufferOf(const mrhiBufferDef* def, const mrhiVulkan
     flags |= (usage & (mrhi_bufferCopyDestination | mrhi_bufferQueryResolve)) != 0
                  ? VK_BUFFER_USAGE_TRANSFER_DST_BIT
                  : 0;
-    return mrhiVulkanBufferInfo(def->size, flags, sharing);
+    uint64_t size = (usage & mrhi_bufferVertex) != 0
+                        ? mrhiVertexBytes(def->size, &sharing->vertexRoom)
+                        : def->size;
+    return mrhiVulkanBufferInfo(size, flags, sharing);
 }

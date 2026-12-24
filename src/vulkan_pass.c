@@ -562,6 +562,7 @@ void mrhiVulkanSetPipeline(mrhiVulkanRecording* recording, const mrhiCommand* co
     const mrhiVulkanPipeline* before = recording->pipeline;
     const mrhiVulkanPipeline* pipeline = &recording->frames->pipelines->pipelines[command->b - 1];
     recording->pipeline = pipeline;
+    recording->verticesChanged = true;
     mrhiVulkanBindPipeline(recording);
     if (before == nullptr || IsOfContainer(before, pipeline))
     {

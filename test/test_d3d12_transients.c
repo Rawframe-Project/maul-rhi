@@ -576,8 +576,9 @@ static void CheckAsyncStart(mrhiDevice* device, bool parts, bool shared)
 // one call, and one more for the mip, which leaves the target state only
 // after the discard; with no such mip, one call. The pass that reads them
 // back takes one. The debug layer holds each discard to its target's
-// state.
-static void CheckGathered(mrhiDevice* device, bool stores)
+// state. The calls are counted once every frame slot has the buffer, whose
+// first use in memory another had takes a barrier too.
+static void CheckGathered(mrhiDevice* device, bool stores, bool counted)
 {
     static const uint32_t kWord = 7;
     const Shape shape = {.targets = TARGETS, .size = 64, .mips = 2};
@@ -637,7 +638,7 @@ static void CheckGathered(mrhiDevice* device, bool stores)
     CHECK(mrhiPass_End(device, reading) == mrhi_success &&
               mrhiDevice_SubmitFrame(device, &token) == mrhi_success,
           "submitted");
-    CHECK(s_barrierCalls == (stores ? 3 : 2), "a call for each pass that has barriers");
+    CHECK(!counted || s_barrierCalls == (stores ? 3 : 2), "a call for each pass that has barriers");
     CHECK(s_discarded == TARGETS, "each target discarded");
     Finish(device, token);
     for (uint32_t i = 0; i < TARGETS; ++i)
@@ -749,8 +750,11 @@ int main(void)
         CheckActivated(device);
         CheckMips(device);
         CheckBuffer(device);
-        CheckGathered(device, false);
-        CheckGathered(device, true);
+        for (uint32_t frame = 0; frame < 4; ++frame)
+        {
+            CheckGathered(device, false, frame == 3);
+        }
+        CheckGathered(device, true, true);
         CheckAsyncStart(device, false, false);
         CheckAsyncStart(device, true, false);
         CheckAsyncStart(device, true, true);

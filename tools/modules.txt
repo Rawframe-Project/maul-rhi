@@ -11,6 +11,7 @@ device: allocator capabilities_core chain device_core diagnostics driver heap_co
 device_core: allocator capabilities_core command diagnostics driver pool reflection
 driver: command reflection
 transient_shape: driver invariant
+vertex_range: capabilities_core
 driver_test: allocator capabilities_core command driver driver_test_platform format_caps frame_walk invariant pipeline_walk
 driver_test_platform: allocator driver host_clock invariant
 driver_unshared: driver
@@ -34,12 +35,12 @@ vulkan_lanes: capabilities_core command invariant vulkan_pass vulkan_query
 vulkan_pass: capabilities_core command invariant vulkan_adapter vulkan_frame vulkan_swapchain vulkan_writes
 vulkan_query: command invariant vulkan_frame vulkan_pass
 vulkan_writes:
-vulkan_pipeline: allocator container driver invariant reflection vulkan_api vulkan_label vulkan_object
+vulkan_pipeline: allocator container driver invariant reflection vertex_range vulkan_api vulkan_facts vulkan_label vulkan_object
 vulkan_graphics: capabilities_core container invariant reflection vulkan_adapter vulkan_label vulkan_pipeline
 vulkan_view: driver invariant vulkan_adapter vulkan_api
 vulkan_memory: allocator invariant tlsf vulkan_api
 vulkan_object: capabilities_core chain invariant vulkan_adapter vulkan_api vulkan_label vulkan_memory vulkan_resource vulkan_view
-vulkan_resource: capabilities_core driver vulkan_adapter vulkan_api
+vulkan_resource: capabilities_core driver vertex_range vulkan_adapter vulkan_api
 vulkan_adapter: allocator capabilities_core driver invariant vulkan_api vulkan_facts
 vulkan_facts: capabilities_core driver stage_limits vulkan_api
 vulkan_surface: capabilities_core vulkan_adapter vulkan_api
@@ -62,10 +63,10 @@ d3d12_expand: command d3d12_barrier d3d12_resource d3d12_state invariant
 d3d12_copy: capabilities_core d3d12_barrier d3d12_names d3d12_state invariant
 d3d12_barrier: capabilities_core d3d12_state invariant
 d3d12_state: d3d12_pipeline d3d12_resource d3d12_samplers driver
-d3d12_pipeline: allocator container d3d12_api d3d12_graphics d3d12_names d3d12_root d3d12_slots driver invariant reflection
+d3d12_pipeline: allocator container d3d12_api d3d12_graphics d3d12_names d3d12_root d3d12_slots driver invariant reflection vertex_range
 d3d12_root: allocator container d3d12_api driver invariant
 d3d12_graphics: d3d12_api d3d12_names driver invariant
-d3d12_resource: allocator d3d12_api d3d12_kept d3d12_names d3d12_slots driver invariant
+d3d12_resource: allocator d3d12_api d3d12_kept d3d12_names d3d12_slots driver invariant vertex_range
 d3d12_kept: command d3d12_api invariant
 d3d12_samplers: invariant
 d3d12_shared: d3d12_names d3d12_resource d3d12_slots driver invariant
@@ -87,7 +88,7 @@ metal_guard: invariant metal_state
 metal_state: driver metal_pipeline
 metal_pipeline: allocator container driver invariant metal_graphics metal_names reflection
 metal_graphics: capabilities_core invariant metal_names
-metal_resource: capabilities_core driver invariant metal_names
+metal_resource: capabilities_core driver invariant metal_names vertex_range
 metal_names: capabilities_core invariant
 driver_webgpu: allocator driver format_caps invariant web_js webgpu_device webgpu_names
 webgpu_device: allocator capabilities_core driver driver_unshared driver_untimed invariant web_js webgpu_frame webgpu_names webgpu_pipeline
