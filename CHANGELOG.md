@@ -7,21 +7,64 @@ may change the API, the ABI and every data format.
 
 ## [0.44.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.43.2...v0.44.0) (2026-12-24)
 
+This release takes a pause out of games that stream: on Direct3D 12 and Vulkan a
+program can have the graphics card's memory made while it loads, so that no
+buffer or texture placed in it has to wait for the system while it plays.
+
+**What a program gains, and how.** On Direct3D 12 every buffer and texture used
+to be a request to the system. Now buffers, and textures that are only sampled
+and copied, share blocks of up to 64 MiB, as they already did on Vulkan.
+Without a further word a program still pauses where a new block is needed; call
+`mrhiDevice_ReserveMemory` while you load and it does not. The longest single
+call to make a resource, on an integrated AMD card with Direct3D 12:
+
+| | Longest call |
+|---|---|
+| 0.43.2 | 112 ms |
+| This release | 47 ms |
+| This release, memory reserved | 0.08 ms |
+
+Large resources, render targets and storage textures still have memory of their
+own; make those while you load too
+([the guide](https://github.com/Rawframe-Project/maul-rhi/blob/main/docs/user/devices.md#the-cards-memory)).
+
+**What has to be built again.** Programs have to be compiled again, as for every
+release before 1.0; nothing they use changes. `contract_version` rises to 60.
+**Drivers built outside the tree** have to be built again for version 29 of the
+driver interface: such a driver gives two functions more, `reserveMemory` and
+`deviceMemory`, may count on every object being destroyed before its device, and
+has one more conformance case to pass, `api.memory`. Containers need not be
+cooked again.
 
 ### Added
 
-* **device:** make memory ahead, and tell how the card's stands ([#778](https://github.com/Rawframe-Project/maul-rhi/issues/778)) ([c60d100](https://github.com/Rawframe-Project/maul-rhi/commit/c60d100d2ea6db34c033f1ba4d44a0d60812d4da))
-
-
-### Fixed
-
-* **device:** destroy the objects a device still holds with it ([#780](https://github.com/Rawframe-Project/maul-rhi/issues/780)) ([a3ff1a3](https://github.com/Rawframe-Project/maul-rhi/commit/a3ff1a312b3e942279dfc3b09f8655d71d7f289f)), closes [#779](https://github.com/Rawframe-Project/maul-rhi/issues/779)
-* **metal:** build for iOS 15 again ([#782](https://github.com/Rawframe-Project/maul-rhi/issues/782)) ([f056dd2](https://github.com/Rawframe-Project/maul-rhi/commit/f056dd2c724a2bb8452a4e4aac1ba7db28186021))
-
+* **device:** `mrhiDevice_ReserveMemory` makes blocks for buffers and for
+  textures ahead. It stops at the system's budget for the process; what could be
+  made stays, and resources made later are not held to the budget. Metal and
+  WebGPU place each resource themselves, and the call does nothing there
+  ([#778](https://github.com/Rawframe-Project/maul-rhi/issues/778)) ([c60d100](https://github.com/Rawframe-Project/maul-rhi/commit/c60d100d2ea6db34c033f1ba4d44a0d60812d4da))
+* **device:** `mrhiDevice_GetMemory` tells the system's budget for the process,
+  how much of it is used, and how full the blocks are. WebGPU tells nothing,
+  and Vulkan the budget only where the driver has `VK_EXT_memory_budget`
+  ([#778](https://github.com/Rawframe-Project/maul-rhi/issues/778)) ([c60d100](https://github.com/Rawframe-Project/maul-rhi/commit/c60d100d2ea6db34c033f1ba4d44a0d60812d4da))
 
 ### Changed
 
-* **d3d12:** place buffers and sampled textures in heaps ([#777](https://github.com/Rawframe-Project/maul-rhi/issues/777)) ([a0cd735](https://github.com/Rawframe-Project/maul-rhi/commit/a0cd735560cf1587d7425b17994fdf1df3f2c6fd)), closes [#776](https://github.com/Rawframe-Project/maul-rhi/issues/776)
+* **d3d12:** buffers and sampled textures are placed in shared heaps. Making a
+  small buffer takes about 1 µs where it took 300 on the same card. A program
+  that makes a single small buffer now holds a whole heap for it, up to 64 MiB
+  ([#777](https://github.com/Rawframe-Project/maul-rhi/issues/777)) ([a0cd735](https://github.com/Rawframe-Project/maul-rhi/commit/a0cd735560cf1587d7425b17994fdf1df3f2c6fd))
+* **vulkan:** a program that makes and destroys a resource at the edge of a full
+  block no longer asks the system for a block each time
+  ([#777](https://github.com/Rawframe-Project/maul-rhi/issues/777)) ([a0cd735](https://github.com/Rawframe-Project/maul-rhi/commit/a0cd735560cf1587d7425b17994fdf1df3f2c6fd))
+
+### Fixed
+
+* **device:** destroying a device releases the buffers, textures, samplers and
+  query sets still alive on it. On Direct3D 12 and Metal their memory was lost
+  until the process ended, for example each time a program recovered from a lost
+  device
+  ([#780](https://github.com/Rawframe-Project/maul-rhi/issues/780)) ([a3ff1a3](https://github.com/Rawframe-Project/maul-rhi/commit/a3ff1a312b3e942279dfc3b09f8655d71d7f289f)), closes [#779](https://github.com/Rawframe-Project/maul-rhi/issues/779)
 
 ## [0.43.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.43.1...v0.43.2) (2026-12-24)
 

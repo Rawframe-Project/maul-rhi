@@ -18,7 +18,7 @@ A Windows build may take the Vulkan driver instead (`-DMAUL_RHI_VULKAN_DRIVER=ON
 
 ## macOS and iOS
 
-The Metal driver lists every Metal device that meets the floor, which needs cube array textures: every Mac's GPU, and Apple GPUs from the A11 on. It uses Metal's classic command queues and encoders, which every Metal device runs. Builds for iOS target iOS 15 and use what later versions add where they have it: BC compression from iOS 16.4, extended-range surfaces from iOS 16. Immediate presentation is macOS's alone. The iOS simulator's GPU has no cube arrays, so it lists no adapter.
+The Metal driver lists every Metal device that meets the floor, which needs cube array textures: every Mac's GPU, and Apple GPUs from the A11 on. It uses Metal's classic command queues and encoders, which every Metal device runs. Builds for iOS target iOS 15 and use what later versions add where they have it: BC compression from iOS 16.4, extended-range surfaces and the budget of the memory from iOS 16. Immediate presentation is macOS's alone. The iOS simulator's GPU has no cube arrays, so it lists no adapter.
 
 MoltenVK and similar layers can run the Vulkan driver on Apple systems in a build that chooses it, but are neither tested nor promised.
 
