@@ -5,6 +5,21 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.43.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.43.1...v0.43.2) (2026-12-24)
+
+
+### Fixed
+
+* **encoder:** read a vertex buffer's short last element on AMD ([#769](https://github.com/Rawframe-Project/maul-rhi/issues/769)) ([8aefa47](https://github.com/Rawframe-Project/maul-rhi/commit/8aefa47259281369689cb023856c2fec2591e22b)), closes [#765](https://github.com/Rawframe-Project/maul-rhi/issues/765)
+* **metal:** place the vertex buffers a pipeline reads last ([#771](https://github.com/Rawframe-Project/maul-rhi/issues/771)) ([66722a1](https://github.com/Rawframe-Project/maul-rhi/commit/66722a1cc3c73817cd4ccbf10bebd580bfe47ac9)), closes [#770](https://github.com/Rawframe-Project/maul-rhi/issues/770)
+* **vulkan:** order the writes of a pass's copies ([#774](https://github.com/Rawframe-Project/maul-rhi/issues/774)) ([f6d1c40](https://github.com/Rawframe-Project/maul-rhi/commit/f6d1c401b5093d29bd5313e58f325db91ecbc60c)), closes [#773](https://github.com/Rawframe-Project/maul-rhi/issues/773)
+* **vulkan:** report the usage a texture's image was made with ([#775](https://github.com/Rawframe-Project/maul-rhi/issues/775)) ([3163a43](https://github.com/Rawframe-Project/maul-rhi/commit/3163a43d6f442c4293d100ca090fe9319e9fe4f6))
+
+
+### Changed
+
+* **encoder:** do not record a vertex or index buffer set already ([#768](https://github.com/Rawframe-Project/maul-rhi/issues/768)) ([02939fd](https://github.com/Rawframe-Project/maul-rhi/commit/02939fdb5166382553a06d5366eb81c4ca31f179)), closes [#749](https://github.com/Rawframe-Project/maul-rhi/issues/749)
+
 ## [0.43.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.43.0...v0.43.1) (2026-12-24)
 
 This release mends a fault that 0.43.0 brought to Vulkan and makes submitting a
