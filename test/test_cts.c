@@ -1278,7 +1278,8 @@ typedef struct UsagePipeline
     mrhiComputePipelineId compute;
 } UsagePipeline;
 
-static UsagePipeline MakeUsagePipeline(const char usages[2], bool render)
+// Resets the sections to a shader without inputs, variables or bindings.
+static void PlainShader(void)
 {
     Reset();
     s_sections[INPUTS].size = 0;
@@ -1288,18 +1289,22 @@ static UsagePipeline MakeUsagePipeline(const char usages[2], bool render)
     Put16(Record(ENTRIES, 1, 48) + 32, 0);
     Put16(Record(ENTRIES, 1, 48) + 34, 0);
     s_sections[BINDINGS].size = 0;
-    for (uint32_t i = 0, count = 0; i < 2; ++i)
-    {
-        if (usages[i] != '\0')
-        {
-            // The record may hold a default binding's fields.
-            memset(Record(BINDINGS, count, 24), 0, 24);
-            Binding(count++, (uint8_t)i, 0,
-                    usages[i] == 's' ? mrhi_bindingStorageBuffer
-                                     : mrhi_bindingReadOnlyStorageBuffer,
-                    render ? mrhi_stageFragment : mrhi_stageCompute);
-        }
-    }
+}
+
+// Adds a binding of the pipeline's stage to the sections' shader.
+static uint8_t* AddBinding(uint32_t index, uint8_t table, uint16_t slot, mrhiBindingKind kind,
+                           bool render)
+{
+    // The record may hold a default binding's fields.
+    memset(Record(BINDINGS, index, 24), 0, 24);
+    return Binding(index, table, slot, kind, render ? mrhi_stageFragment : mrhi_stageCompute);
+}
+
+// A pipeline of the sections' shader: a compute one, or one that renders
+// to a color format, or to a depth format it only tests, where color is
+// none.
+static UsagePipeline PipelineOf(bool render, mrhiFormat color, mrhiFormat depth)
+{
     Assemble();
     mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
     shaderDef.bytes = s_container;
@@ -1316,8 +1321,9 @@ static UsagePipeline MakeUsagePipeline(const char usages[2], bool render)
         def.vertexEntryLength = 2;
         def.fragmentEntry = "fs";
         def.fragmentEntryLength = 2;
-        def.colorTargets[0].format = mrhi_formatRgba8Unorm;
-        def.colorTargetCount = 1;
+        def.colorTargets[0].format = color;
+        def.colorTargetCount = color != mrhi_formatNone ? 1 : 0;
+        def.depthStencilFormat = depth;
         CHECK(mrhiCreateGraphicsPipeline(s_device, &def, &made.graphics, &request) == mrhi_success,
               "a usage pipeline");
     }
@@ -1333,6 +1339,29 @@ static UsagePipeline MakeUsagePipeline(const char usages[2], bool render)
     Answered(request);
     CHECK(mrhiDestroyShader(s_device, shader) == mrhi_success, "its shader destroyed");
     return made;
+}
+
+static void DestroyUsagePipeline(UsagePipeline pipeline, bool render)
+{
+    CHECK((render ? mrhiDestroyGraphicsPipeline(s_device, pipeline.graphics)
+                  : mrhiDestroyComputePipeline(s_device, pipeline.compute)) == mrhi_success,
+          "a usage pipeline destroyed");
+}
+
+static UsagePipeline MakeUsagePipeline(const char usages[2], bool render)
+{
+    PlainShader();
+    for (uint32_t i = 0, count = 0; i < 2; ++i)
+    {
+        if (usages[i] != '\0')
+        {
+            AddBinding(count++, (uint8_t)i, 0,
+                       usages[i] == 's' ? mrhi_bindingStorageBuffer
+                                        : mrhi_bindingReadOnlyStorageBuffer,
+                       render);
+        }
+    }
+    return PipelineOf(render, mrhi_formatRgba8Unorm, mrhi_formatNone);
 }
 
 static mrhiResult UsePipeline(mrhiPassId pass, UsagePipeline pipeline, bool render)
@@ -1404,10 +1433,7 @@ static void TestBufferUsages(void)
         CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
         for (uint32_t p = 0; p < 2; ++p)
         {
-            CHECK((render ? mrhiDestroyGraphicsPipeline(s_device, pipelines[p].graphics)
-                          : mrhiDestroyComputePipeline(s_device, pipelines[p].compute)) ==
-                      mrhi_success,
-                  "a usage pipeline destroyed");
+            DestroyUsagePipeline(pipelines[p], render);
         }
     }
     CHECK(mrhiDestroyBuffer(s_device, buffer) == mrhi_success, "the usage buffer destroyed");
@@ -10153,6 +10179,829 @@ static void TestRg11b10Renderable(void)
     Close(s_device);
 }
 
+// How a texture case binds a texture, as the CTS's kTextureBindingTypes.
+typedef enum TextureUse
+{
+    USE_SAMPLED,
+    USE_WRITE_ONLY,
+    USE_READ_ONLY,
+    USE_READ_WRITE,
+    TEXTURE_USES,
+} TextureUse;
+
+static const char* const s_useNames[TEXTURE_USES] = {"sampled-texture", "writeonly-storage-texture",
+                                                     "readonly-storage-texture",
+                                                     "readwrite-storage-texture"};
+
+static const mrhiAccessKind s_useKinds[TEXTURE_USES] = {mrhi_accessSampled, mrhi_accessStorageWrite,
+                                                        mrhi_accessStorageRead,
+                                                        mrhi_accessStorageReadWrite};
+
+// Adds a texture's binding to the sections' shader.
+static uint8_t* AddTexture(uint32_t index, uint8_t table, TextureUse use, mrhiSampleType type,
+                           mrhiFormat format, mrhiTextureKind dimension, bool render)
+{
+    static const mrhiStorageAccess accesses[TEXTURE_USES] = {
+        mrhi_storageNone, mrhi_storageWriteOnly, mrhi_storageReadOnly, mrhi_storageReadWrite};
+    uint8_t* at = AddBinding(
+        index, table, 0,
+        use == USE_SAMPLED ? mrhi_bindingSampledTexture : mrhi_bindingStorageTexture, render);
+    at[9] = use == USE_SAMPLED ? type : mrhi_sampleNone;
+    at[10] = dimension;
+    at[11] = accesses[use];
+    Put16(at + 12, use == USE_SAMPLED ? mrhi_formatNone : format);
+    return at;
+}
+
+// What one binding of a compute pass names: a buffer, a texture or a
+// sampler, and the access the pass declares it with.
+typedef struct OneResource
+{
+    mrhiBufferId buffer;
+    mrhiTextureId texture;
+    mrhiAccessKind kind;
+} OneResource;
+
+// Sets the bindings of table 0, each of the resource, in a compute pass of
+// its own: the first refusal, of the pass or the table, or success.
+static mrhiResult BindOne(UsagePipeline pipeline, const OneResource* resource,
+                          mrhiBinding* bindings, uint32_t count)
+{
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId id = {0};
+    bool buffer = resource->buffer.index1 != 0;
+    bool named = buffer || resource->texture.index1 != 0;
+    CHECK(mrhiDevice_BeginFrame(s_device, &frame) == mrhi_success &&
+              (!named ||
+               (buffer ? mrhiImportBuffer(s_device, resource->buffer, &id)
+                       : mrhiImportTexture(s_device, resource->texture, &id)) == mrhi_success),
+          "a frame of a binding case");
+    const mrhiAccess access = Whole(id, resource->kind);
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.neverCull = true;
+    def.accesses = named ? &access : nullptr;
+    def.accessCount = named ? 1 : 0;
+    mrhiPassId pass = {0};
+    mrhiResult status = mrhiAddPass(s_device, &def, &pass);
+    if (status == mrhi_success)
+    {
+        CHECK(mrhiDevice_CompileFrame(s_device) == mrhi_success &&
+                  mrhiPass_Begin(s_device, pass) == mrhi_success &&
+                  mrhiPass_SetComputePipeline(s_device, pass, pipeline.compute) == mrhi_success,
+              "a pass of a binding case");
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            bindings[i].resource = id;
+        }
+        status = mrhiPass_SetBindings(s_device, pass, 0, bindings, count);
+    }
+    CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+    return status;
+}
+
+// Reports a binding case whose outcome differs from the CTS's, whose
+// validation error is input no program passes, or an offset or size past a
+// limit of the device or the adapter.
+static void ExpectBinding(const char* test, mrhiResult result, bool succeeds)
+{
+    bool limited = result == mrhi_errorCapacity || result == mrhi_errorUnsupported;
+    Expect(test, limited ? mrhi_errorInvalid : result, succeeds);
+}
+
+static mrhiTextureId MakeBound(mrhiFormat format, mrhiTextureKind kind, uint32_t layers,
+                               uint32_t mips, uint32_t samples, mrhiTextureUsage usage)
+{
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = format;
+    def.kind = kind;
+    def.width = 16;
+    def.height = 16;
+    def.depthOrLayers = layers;
+    def.mipLevels = mips;
+    def.sampleCount = samples;
+    def.usage = usage;
+    mrhiTextureId texture = {0};
+    CHECK(mrhiCreateTexture(s_device, &def, &texture) == mrhi_success, "a texture to bind");
+    return texture;
+}
+
+static void DestroyBound(mrhiTextureId texture)
+{
+    CHECK(mrhiDestroyTexture(s_device, texture) == mrhi_success, "a bound texture destroyed");
+}
+
+// A compute pipeline of one buffer binding.
+static UsagePipeline BufferPipeline(mrhiBindingKind kind, uint16_t slot, uint64_t minSize)
+{
+    PlainShader();
+    Put64(AddBinding(0, 0, slot, kind, false) + 16, minSize);
+    return PipelineOf(false, mrhi_formatNone, mrhi_formatNone);
+}
+
+// A compute pipeline of one texture binding.
+static UsagePipeline TexturePipeline(TextureUse use, mrhiSampleType type, mrhiFormat format,
+                                     mrhiTextureKind dimension, bool multisampled)
+{
+    PlainShader();
+    AddTexture(0, 0, use, type, format, dimension, false)[14] = multisampled ? 1 : 0;
+    return PipelineOf(false, mrhi_formatNone, mrhi_formatNone);
+}
+
+// A view of a texture's mips from the first and all its layers.
+static mrhiBinding WholeView(mrhiTextureKind kind, uint32_t layers)
+{
+    return (mrhiBinding){.viewKind = kind, .range = {.mipCount = 1, .layerCount = layers}};
+}
+
+// The kinds of buffer bindings, as the CTS's kBufferBindingTypes, and the
+// access each needs.
+static const mrhiBindingKind s_bufferKinds[] = {
+    mrhi_bindingUniformBuffer, mrhi_bindingStorageBuffer, mrhi_bindingReadOnlyStorageBuffer};
+static const mrhiAccessKind s_bufferAccesses[] = {mrhi_accessUniform, mrhi_accessStorageReadWrite,
+                                                  mrhi_accessStorageRead};
+
+// api,validation,createBindGroup: a table's bindings against its slots.
+// binding_count_mismatch and binding_must_be_present_in_layout.
+static void TestTableSlots(void)
+{
+    char name[160];
+    const OneResource storage = {.buffer = MakeBuffer(1024, mrhi_bufferStorage),
+                                 .kind = mrhi_accessStorageRead};
+    for (uint32_t i = 0; i < 9; ++i)
+    {
+        uint32_t slots = 1 + i % 3;
+        uint32_t given = 1 + i / 3;
+        PlainShader();
+        for (uint32_t b = 0; b < slots; ++b)
+        {
+            // Only read, as three writable bindings of one range are.
+            AddBinding(b, 0, (uint16_t)b, mrhi_bindingReadOnlyStorageBuffer, false);
+        }
+        UsagePipeline pipeline = PipelineOf(false, mrhi_formatNone, mrhi_formatNone);
+        mrhiBinding bindings[3] = {{.slot = 0, .size = MRHI_WHOLE_SIZE},
+                                   {.slot = 1, .size = MRHI_WHOLE_SIZE},
+                                   {.slot = 2, .size = MRHI_WHOLE_SIZE}};
+        snprintf(name, sizeof(name), "createBindGroup:binding_count_mismatch %u, %u", slots, given);
+        ExpectBinding(name, BindOne(pipeline, &storage, bindings, given), slots == given);
+        DestroyUsagePipeline(pipeline, false);
+        pipeline = BufferPipeline(mrhi_bindingReadOnlyStorageBuffer, (uint16_t)(i % 3), 0);
+        mrhiBinding one = {.slot = i / 3, .size = MRHI_WHOLE_SIZE};
+        snprintf(name, sizeof(name), "createBindGroup:binding_must_be_present_in_layout %u, %u",
+                 i % 3, i / 3);
+        ExpectBinding(name, BindOne(pipeline, &storage, &one, 1), i % 3 == i / 3);
+        DestroyUsagePipeline(pipeline, false);
+    }
+    CHECK(mrhiDestroyBuffer(s_device, storage.buffer) == mrhi_success, "the buffer destroyed");
+}
+
+// A buffer binding of createBindGroup: buffer_offset_and_size_for_bind_groups_match.
+typedef struct Reach
+{
+    uint64_t offset;
+    uint64_t size;
+    bool succeeds;
+} Reach;
+
+// Its ranges, sizes, alignments and usages:
+// buffer_offset_and_size_for_bind_groups_match, minBindingSize,
+// buffer,resource_offset, buffer,resource_binding_size,
+// buffer,effective_buffer_binding_size and buffer,usage.
+static void TestBufferRanges(void)
+{
+    static const Reach reaches[] = {
+        {0, 512, true},    {256, 256, true},
+        {0, 1024, true},   {0, MRHI_WHOLE_SIZE, true},
+        {768, 256, true},  {768, MRHI_WHOLE_SIZE, true},
+        {0, 0, false},     {256, 0, false},
+        {1024, 0, false},  {1024, MRHI_WHOLE_SIZE, false},
+        {1, 256, false},   {1, MRHI_WHOLE_SIZE, false},
+        {127, 256, false}, {255, 256, false},
+        {1280, 0, false},  {0, 1280, false},
+        {1024, 1, false},
+    };
+    char name[160];
+    UsagePipeline pipeline = BufferPipeline(mrhi_bindingStorageBuffer, 0, 0);
+    OneResource bound = {.buffer = MakeBuffer(1024, mrhi_bufferStorage),
+                         .kind = mrhi_accessStorageReadWrite};
+    for (size_t i = 0; i < sizeof(reaches) / sizeof(reaches[0]); ++i)
+    {
+        mrhiBinding binding = {.offset = reaches[i].offset, .size = reaches[i].size};
+        snprintf(name, sizeof(name),
+                 "createBindGroup:buffer_offset_and_size_for_bind_groups_match %llu, %llu",
+                 (unsigned long long)binding.offset, (unsigned long long)binding.size);
+        ExpectBinding(name, BindOne(pipeline, &bound, &binding, 1), reaches[i].succeeds);
+    }
+    DestroyUsagePipeline(pipeline, false);
+    CHECK(mrhiDestroyBuffer(s_device, bound.buffer) == mrhi_success, "the buffer destroyed");
+    static const uint32_t sizes[][2] = {{0, 4}, {0, 256}, {4, 4},     {4, 8},     {8, 4},
+                                        {8, 8}, {8, 12},  {256, 252}, {256, 256}, {256, 260}};
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i)
+    {
+        pipeline = BufferPipeline(mrhi_bindingStorageBuffer, 0, sizes[i][0]);
+        bound.buffer = MakeBuffer(sizes[i][1], mrhi_bufferStorage);
+        mrhiBinding binding = {.size = MRHI_WHOLE_SIZE};
+        snprintf(name, sizeof(name), "createBindGroup:minBindingSize %u, %u", sizes[i][0],
+                 sizes[i][1]);
+        ExpectBinding(name, BindOne(pipeline, &bound, &binding, 1), sizes[i][1] >= sizes[i][0]);
+        DestroyUsagePipeline(pipeline, false);
+        CHECK(mrhiDestroyBuffer(s_device, bound.buffer) == mrhi_success, "the buffer destroyed");
+    }
+    // The CTS's binding of no bytes of a buffer of none, at a least size of 4.
+    pipeline = BufferPipeline(mrhi_bindingStorageBuffer, 0, 4);
+    bound.buffer = MakeBuffer(0, mrhi_bufferStorage);
+    mrhiBinding none = {.size = MRHI_WHOLE_SIZE};
+    ExpectBinding("createBindGroup:minBindingSize 4, 0", BindOne(pipeline, &bound, &none, 1),
+                  false);
+    DestroyUsagePipeline(pipeline, false);
+    CHECK(mrhiDestroyBuffer(s_device, bound.buffer) == mrhi_success, "the buffer destroyed");
+}
+
+static void TestBufferKinds(void)
+{
+    char name[160];
+    const mrhiLimits limits = mrhiDefaultLimits();
+    for (uint32_t k = 0; k < 3; ++k)
+    {
+        bool uniform = k == 0;
+        mrhiBufferUsage needed = uniform ? mrhi_bufferUniform : mrhi_bufferStorage;
+        uint32_t alignment =
+            uniform ? limits.uniformOffsetAlignment : limits.storageOffsetAlignment;
+        uint64_t most = uniform ? limits.uniformBindingBytes : limits.storageBindingBytes;
+        UsagePipeline pipeline = BufferPipeline(s_bufferKinds[k], 0, 0);
+        OneResource bound = {.buffer = MakeBuffer(1024, needed), .kind = s_bufferAccesses[k]};
+        const uint32_t offsets[] = {0, alignment / 2, alignment + alignment / 2, 2};
+        for (uint32_t i = 0; i < 4; ++i)
+        {
+            mrhiBinding binding = {.offset = offsets[i], .size = MRHI_WHOLE_SIZE};
+            snprintf(name, sizeof(name), "createBindGroup:buffer,resource_offset %u, %u", k,
+                     offsets[i]);
+            ExpectBinding(name, BindOne(pipeline, &bound, &binding, 1),
+                          offsets[i] % alignment == 0);
+        }
+        CHECK(mrhiDestroyBuffer(s_device, bound.buffer) == mrhi_success, "the buffer destroyed");
+        // The CTS's buffer has the limit's bytes; larger here, so that the
+        // limit alone refuses the last size.
+        bound.buffer = MakeBuffer(most + 4, needed);
+        const uint64_t lengths[] = {uniform ? 1 : 4, most, most + (uniform ? 1 : 4)};
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            mrhiBinding binding = {.size = lengths[i]};
+            snprintf(name, sizeof(name), "createBindGroup:buffer,resource_binding_size %u, %llu", k,
+                     (unsigned long long)lengths[i]);
+            ExpectBinding(name, BindOne(pipeline, &bound, &binding, 1), lengths[i] <= most);
+        }
+        CHECK(mrhiDestroyBuffer(s_device, bound.buffer) == mrhi_success, "the buffer destroyed");
+        for (uint32_t i = 0; i < 2 * 2 * 4; ++i)
+        {
+            static const uint64_t kSizes[] = {MRHI_WHOLE_SIZE, 2, 4, 6};
+            uint64_t bytes = alignment + (i % 2 == 0 ? 8 : 10);
+            mrhiBinding binding = {.offset = i / 2 % 2 * alignment, .size = kSizes[i / 4]};
+            uint64_t effective =
+                binding.size == MRHI_WHOLE_SIZE ? bytes - binding.offset : binding.size;
+            bound.buffer = MakeBuffer(bytes, needed);
+            snprintf(name, sizeof(name),
+                     "createBindGroup:buffer,effective_buffer_binding_size %u, %llu of %llu", k,
+                     (unsigned long long)effective, (unsigned long long)bytes);
+            ExpectBinding(name, BindOne(pipeline, &bound, &binding, 1),
+                          uniform || effective % 4 == 0);
+            CHECK(mrhiDestroyBuffer(s_device, bound.buffer) == mrhi_success, "destroyed");
+        }
+        for (uint32_t i = 0; i < 8 * 8; ++i)
+        {
+            mrhiBufferUsage usage = s_usages[i % 8] | s_usages[i / 8];
+            mrhiBinding binding = {.size = MRHI_WHOLE_SIZE};
+            bound.buffer = MakeBuffer(4, usage);
+            snprintf(name, sizeof(name), "createBindGroup:buffer,usage %u, %#x", k,
+                     (unsigned)usage);
+            ExpectBinding(name, BindOne(pipeline, &bound, &binding, 1), (usage & needed) != 0);
+            CHECK(mrhiDestroyBuffer(s_device, bound.buffer) == mrhi_success, "destroyed");
+        }
+        DestroyUsagePipeline(pipeline, false);
+    }
+}
+
+// sampler,compare_function_with_binding_type.
+static void TestSamplerKinds(void)
+{
+    static const mrhiSamplerBinding kinds[] = {mrhi_samplerFiltering, mrhi_samplerNonFiltering,
+                                               mrhi_samplerComparison};
+    char name[160];
+    for (uint32_t k = 0; k < 3; ++k)
+    {
+        PlainShader();
+        AddBinding(0, 0, 0, mrhi_bindingSampler, false)[8] = kinds[k];
+        UsagePipeline pipeline = PipelineOf(false, mrhi_formatNone, mrhi_formatNone);
+        for (uint32_t compare = 0; compare <= mrhi_compareAlways; ++compare)
+        {
+            mrhiSamplerDef def = mrhiDefaultSamplerDef();
+            def.compare = (mrhiCompareFunction)compare;
+            mrhiSamplerId sampler = {0};
+            CHECK(mrhiCreateSampler(s_device, &def, &sampler) == mrhi_success, "a sampler");
+            mrhiBinding binding = {.sampler = sampler};
+            snprintf(name, sizeof(name),
+                     "createBindGroup:sampler,compare_function_with_binding_type %u, %u", k,
+                     compare);
+            ExpectBinding(name, BindOne(pipeline, &(OneResource){0}, &binding, 1),
+                          (kinds[k] == mrhi_samplerComparison) == (compare != 0));
+            CHECK(mrhiDestroySampler(s_device, sampler) == mrhi_success, "destroyed");
+        }
+        DestroyUsagePipeline(pipeline, false);
+    }
+}
+
+// The texture bindings of createBindGroup:
+// texture_must_have_correct_component_type, texture_must_have_correct_dimension
+// but for 1D ones, multisampled_validation, storage_texture,mip_level_count,
+// texture_binding_must_have_correct_usage and storage_texture,usage.
+static void TestTextureSlots(void)
+{
+    static const mrhiSampleType types[] = {mrhi_sampleFloat, mrhi_sampleSint, mrhi_sampleUint};
+    static const mrhiFormat formats[] = {mrhi_formatR8Unorm, mrhi_formatR32Sint,
+                                         mrhi_formatR32Uint};
+    char name[160];
+    for (uint32_t i = 0; i < 9; ++i)
+    {
+        // The CTS's r8sint and r8uint are 32-bit here, of the same types.
+        UsagePipeline pipeline =
+            TexturePipeline(USE_SAMPLED, types[i % 3], mrhi_formatNone, mrhi_texture2d, false);
+        const OneResource bound = {
+            .texture = MakeBound(formats[i / 3], mrhi_texture2d, 1, 1, 1, mrhi_textureSampled),
+            .kind = mrhi_accessSampled};
+        mrhiBinding binding = WholeView(mrhi_texture2d, 1);
+        snprintf(name, sizeof(name),
+                 "createBindGroup:texture_must_have_correct_component_type %u, %u", i % 3, i / 3);
+        ExpectBinding(name, BindOne(pipeline, &bound, &binding, 1), i % 3 == i / 3);
+        DestroyBound(bound.texture);
+        DestroyUsagePipeline(pipeline, false);
+    }
+    static const mrhiTextureKind kinds[] = {mrhi_texture2d, mrhi_texture2dArray, mrhi_textureCube,
+                                            mrhi_textureCubeArray, mrhi_texture3d};
+    for (uint32_t i = 0; i < 2 * 5 * 5; ++i)
+    {
+        TextureUse use = i % 2 == 0 ? USE_SAMPLED : USE_WRITE_ONLY;
+        mrhiTextureKind slot = kinds[i / 2 % 5];
+        mrhiTextureKind view = kinds[i / 10];
+        bool cube = slot == mrhi_textureCube || slot == mrhi_textureCubeArray;
+        if (use != USE_SAMPLED && cube)
+        {
+            continue;
+        }
+        UsagePipeline pipeline = TexturePipeline(use, mrhi_sampleFloat, RGBA8, slot, false);
+        const OneResource bound = {
+            .texture = MakeBound(RGBA8, view == mrhi_texture2d ? mrhi_texture2dArray : view, 6, 1,
+                                 1, use == USE_SAMPLED ? mrhi_textureSampled : mrhi_textureStorage),
+            .kind = s_useKinds[use]};
+        mrhiBinding binding =
+            WholeView(view, view == mrhi_texture2d || view == mrhi_texture3d ? 1 : 6);
+        snprintf(name, sizeof(name), "createBindGroup:texture_must_have_correct_dimension %s %u %u",
+                 s_useNames[use], (unsigned)slot, (unsigned)view);
+        ExpectBinding(name, BindOne(pipeline, &bound, &binding, 1), slot == view);
+        DestroyBound(bound.texture);
+        DestroyUsagePipeline(pipeline, false);
+    }
+    // The CTS has six kinds of views, one of them 1D, and four a storage
+    // texture takes.
+    s_inexpressible += 6 * 6 - 5 * 5 + 4 * 6 - 3 * 5;
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        UsagePipeline pipeline = TexturePipeline(
+            USE_SAMPLED, i % 2 == 1 ? mrhi_sampleUnfilterableFloat : mrhi_sampleFloat,
+            mrhi_formatNone, mrhi_texture2d, i % 2 == 1);
+        const OneResource bound = {.texture =
+                                       MakeBound(RGBA8, mrhi_texture2d, 1, 1, i / 2 == 1 ? 4 : 1,
+                                                 mrhi_textureSampled | mrhi_textureRenderTarget),
+                                   .kind = mrhi_accessSampled};
+        mrhiBinding binding = WholeView(mrhi_texture2d, 1);
+        snprintf(name, sizeof(name), "createBindGroup:multisampled_validation %u, %u", i % 2,
+                 i / 2);
+        ExpectBinding(name, BindOne(pipeline, &bound, &binding, 1), i % 2 == i / 2);
+        DestroyBound(bound.texture);
+        DestroyUsagePipeline(pipeline, false);
+        pipeline = TexturePipeline(USE_WRITE_ONLY, mrhi_sampleNone, RGBA8, mrhi_texture2d, false);
+        const OneResource mips = {
+            .texture = MakeBound(RGBA8, mrhi_texture2d, 1, 4, 1, mrhi_textureStorage),
+            .kind = mrhi_accessStorageWrite};
+        binding.range =
+            (mrhiTextureRange){.baseMip = 1 + i % 2, .mipCount = 1 + i / 2, .layerCount = 1};
+        snprintf(name, sizeof(name), "createBindGroup:storage_texture,mip_level_count %u, %u",
+                 1 + i % 2, 1 + i / 2);
+        ExpectBinding(name, BindOne(pipeline, &mips, &binding, 1), i / 2 == 0);
+        DestroyBound(mips.texture);
+        DestroyUsagePipeline(pipeline, false);
+    }
+    // Each usage and each pair of the CTS's combinations, for a sampled
+    // texture, a multisampled one and each storage access.
+    mrhiTextureUsage usages[24];
+    uint32_t count = UsageCombinations(usages);
+    for (uint32_t i = 0; i < (TEXTURE_USES + 1) * count; ++i)
+    {
+        bool multisampled = i / count == TEXTURE_USES;
+        TextureUse use = multisampled ? USE_SAMPLED : (TextureUse)(i / count);
+        mrhiTextureUsage usage = usages[i % count] | (multisampled ? mrhi_textureRenderTarget : 0);
+        mrhiTextureUsage needed = use == USE_SAMPLED ? mrhi_textureSampled : mrhi_textureStorage;
+        if (multisampled && (usage & mrhi_textureStorage) != 0)
+        {
+            continue;
+        }
+        UsagePipeline pipeline = TexturePipeline(use, mrhi_sampleUnfilterableFloat,
+                                                 mrhi_formatR32Float, mrhi_texture2d, multisampled);
+        if (multisampled && (usage & mrhi_textureTransient) != 0)
+        {
+            usage = mrhi_textureTransient | mrhi_textureRenderTarget;
+        }
+        const OneResource bound = {.texture = MakeBound(mrhi_formatR32Float, mrhi_texture2d, 1, 1,
+                                                        multisampled ? 4 : 1, usage),
+                                   .kind = s_useKinds[use]};
+        mrhiBinding binding = WholeView(mrhi_texture2d, 1);
+        snprintf(name, sizeof(name),
+                 "createBindGroup:texture_binding_must_have_correct_usage %s%s, %#x",
+                 s_useNames[use], multisampled ? ", multisampled" : "", (unsigned)usage);
+        ExpectBinding(name, BindOne(pipeline, &bound, &binding, 1), (usage & needed) != 0);
+        DestroyBound(bound.texture);
+        DestroyUsagePipeline(pipeline, false);
+    }
+}
+
+// storage_texture,format: every pair of the formats the device stores to.
+static void TestStorageFormats(void)
+{
+    char name[160];
+    mrhiFormat formats[64];
+    uint32_t count = 0;
+    for (uint32_t f = 1; f <= 100 && count < 64; ++f)
+    {
+        mrhiTextureDef def = mrhiDefaultTextureDef();
+        def.format = (mrhiFormat)f;
+        def.width = 16;
+        def.height = 16;
+        def.usage = mrhi_textureStorage;
+        mrhiTextureId texture = {0};
+        if (mrhiCreateTexture(s_device, &def, &texture) == mrhi_success)
+        {
+            formats[count++] = def.format;
+            DestroyBound(texture);
+        }
+    }
+    CHECK(count == 7, "the storage formats of the test adapter");
+    for (uint32_t i = 0; i < count * count; ++i)
+    {
+        mrhiFormat slot = formats[i % count];
+        mrhiFormat format = formats[i / count];
+        UsagePipeline pipeline =
+            TexturePipeline(USE_WRITE_ONLY, mrhi_sampleNone, slot, mrhi_texture2d, false);
+        const OneResource bound = {
+            .texture = MakeBound(format, mrhi_texture2d, 1, 1, 1, mrhi_textureStorage),
+            .kind = mrhi_accessStorageWrite};
+        mrhiBinding binding = WholeView(mrhi_texture2d, 1);
+        snprintf(name, sizeof(name), "createBindGroup:storage_texture,format %u, %u",
+                 (unsigned)slot, (unsigned)format);
+        ExpectBinding(name, BindOne(pipeline, &bound, &binding, 1), slot == format);
+        DestroyBound(bound.texture);
+        DestroyUsagePipeline(pipeline, false);
+    }
+}
+
+// The parts of a texture of 3 mips and 3 layers that the cases of
+// api,validation,resource_usages,texture,in_render_common view.
+typedef struct Part
+{
+    uint32_t mip;
+    uint32_t mips;
+    uint32_t layer;
+    uint32_t layers;
+} Part;
+
+static Part PartOf(uint32_t i)
+{
+    static const uint32_t levels[][2] = {{0, 1}, {1, 1}, {1, 2}};
+    static const uint32_t layers[][2] = {{0, 1}, {1, 1}, {1, 2}, {0, 3}};
+    return (Part){levels[i % 3][0], levels[i % 3][1], layers[i / 3 % 4][0], layers[i / 3 % 4][1]};
+}
+
+static bool PartsMeet(const Part* a, const Part* b)
+{
+    return a->mip < b->mip + b->mips && b->mip < a->mip + a->mips &&
+           a->layer < b->layer + b->layers && b->layer < a->layer + a->layers;
+}
+
+static mrhiTextureRange RangeOf(const Part* part, mrhiTextureAspect aspect)
+{
+    return (mrhiTextureRange){.aspect = aspect,
+                              .baseMip = part->mip,
+                              .mipCount = part->mips,
+                              .baseLayer = part->layer,
+                              .layerCount = part->layers};
+}
+
+// One pass with targets of a texture case: what it declares, and the parts
+// of the texture it sets, one a table from the first given.
+typedef struct TexturePass
+{
+    mrhiPassDef def;
+    mrhiAccess accesses[2];
+    mrhiBinding bindings[2];
+    uint32_t firstTable;
+    uint32_t tableCount;
+} TexturePass;
+
+// Adds the passes to the open frame and records each: the first refusal,
+// or success. Drops the frame.
+static mrhiResult RunTexturePasses(TexturePass* passes, uint32_t count, UsagePipeline pipeline)
+{
+    mrhiPassId ids[2] = {{0}, {0}};
+    mrhiResult status = mrhi_success;
+    for (uint32_t i = 0; i < count && status == mrhi_success; ++i)
+    {
+        passes[i].def.accesses = passes[i].accesses;
+        passes[i].def.neverCull = true;
+        status = mrhiAddPass(s_device, &passes[i].def, &ids[i]);
+    }
+    if (status == mrhi_success)
+    {
+        CHECK(mrhiDevice_CompileFrame(s_device) == mrhi_success, "a texture case compiled");
+    }
+    for (uint32_t i = 0; i < count && status == mrhi_success; ++i)
+    {
+        CHECK(mrhiPass_Begin(s_device, ids[i]) == mrhi_success &&
+                  mrhiPass_SetGraphicsPipeline(s_device, ids[i], pipeline.graphics) == mrhi_success,
+              "a pass of a texture case");
+        for (uint32_t t = 0; t < passes[i].tableCount && status == mrhi_success; ++t)
+        {
+            status = mrhiPass_SetBindings(s_device, ids[i], passes[i].firstTable + t,
+                                          &passes[i].bindings[t], 1);
+        }
+        CHECK(status != mrhi_success || mrhiPass_End(s_device, ids[i]) == mrhi_success, "ended");
+    }
+    CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+    return status;
+}
+
+static mrhiResourceId BeginTextures(mrhiTextureId texture, mrhiTextureId other,
+                                    mrhiResourceId* otherOut)
+{
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId id = {0};
+    CHECK(mrhiDevice_BeginFrame(s_device, &frame) == mrhi_success &&
+              mrhiImportTexture(s_device, texture, &id) == mrhi_success &&
+              mrhiImportTexture(s_device, other, otherOut) == mrhi_success,
+          "a frame of a texture case");
+    return id;
+}
+
+// subresources,color_attachments and
+// subresources,color_attachment_and_bind_group: a texture's part rendered
+// to beside another rendered to, or bound, in the same pass or the next.
+static void TestTargetParts(void)
+{
+    char name[200];
+    mrhiTextureId texture =
+        MakeBound(mrhi_formatR32Float, mrhi_texture2dArray, 3, 3, 1,
+                  mrhi_textureRenderTarget | mrhi_textureSampled | mrhi_textureStorage);
+    mrhiTextureId other =
+        MakeBound(mrhi_formatR32Float, mrhi_texture2d, 1, 1, 1, mrhi_textureRenderTarget);
+    mrhiResourceId second = {0};
+    for (TextureUse use = USE_SAMPLED; use < TEXTURE_USES; ++use)
+    {
+        PlainShader();
+        AddTexture(0, 0, use, mrhi_sampleUnfilterableFloat, mrhi_formatR32Float,
+                   mrhi_texture2dArray, true);
+        UsagePipeline pipeline = PipelineOf(true, mrhi_formatR32Float, mrhi_formatNone);
+        for (uint32_t i = 0; i < 2 * 2 * 12 * 2; ++i)
+        {
+            const Part target = {i % 2, 1, i / 2 % 2, 1};
+            const Part part = PartOf(i / 4 % 12);
+            bool same = i / 48 == 0;
+            if (use != USE_SAMPLED && part.mips > 1)
+            {
+                continue;
+            }
+            mrhiResourceId id = BeginTextures(texture, other, &second);
+            TexturePass passes[2] = {{.def = mrhiDefaultPassDef()}, {.def = mrhiDefaultPassDef()}};
+            passes[0].def.colorTargets[0] = (mrhiColorTarget){
+                .resource = id, .mip = target.mip, .layer = target.layer, .load = mrhi_loadClear};
+            passes[0].def.colorTargetCount = 1;
+            passes[1].def.colorTargets[0] =
+                (mrhiColorTarget){.resource = second, .load = mrhi_loadClear};
+            passes[1].def.colorTargetCount = 1;
+            TexturePass* binding = same ? &passes[0] : &passes[1];
+            mrhiTextureRange range = RangeOf(&part, mrhi_aspectAll);
+            binding->accesses[0] =
+                (mrhiAccess){.resource = id, .kind = s_useKinds[use], .range = range};
+            binding->def.accessCount = 1;
+            binding->bindings[0] =
+                (mrhiBinding){.resource = id, .viewKind = mrhi_texture2dArray, .range = range};
+            binding->tableCount = 1;
+            snprintf(name, sizeof(name),
+                     "resource_usages,texture,color_attachment_and_bind_group %s, target %u.%u, "
+                     "bound %u+%u.%u+%u, %s",
+                     s_useNames[use], target.mip, target.layer, part.mip, part.mips, part.layer,
+                     part.layers, same ? "one pass" : "two");
+            Expect(name, RunTexturePasses(passes, same ? 1 : 2, pipeline),
+                   !same || !PartsMeet(&target, &part));
+        }
+        DestroyUsagePipeline(pipeline, true);
+    }
+    for (uint32_t i = 0; i < 32; ++i)
+    {
+        bool same = i / 16 == 0;
+        uint32_t mips[2] = {i % 2, i / 2 % 2};
+        uint32_t layers[2] = {i / 4 % 2, i / 8 % 2};
+        if (same && mips[0] != mips[1])
+        {
+            continue;
+        }
+        mrhiResourceId id = BeginTextures(texture, other, &second);
+        TexturePass passes[2] = {{.def = mrhiDefaultPassDef()}, {.def = mrhiDefaultPassDef()}};
+        for (uint32_t t = 0; t < 2; ++t)
+        {
+            passes[same ? 0 : t].def.colorTargets[same ? t : 0] = (mrhiColorTarget){
+                .resource = id, .mip = mips[t], .layer = layers[t], .load = mrhi_loadClear};
+        }
+        passes[0].def.colorTargetCount = same ? 2 : 1;
+        passes[1].def.colorTargetCount = 1;
+        snprintf(name, sizeof(name),
+                 "resource_usages,texture,color_attachments %u.%u and %u.%u, %s", mips[0],
+                 layers[0], mips[1], layers[1], same ? "one pass" : "two");
+        mrhiPassId ids[2];
+        mrhiResult status = mrhiAddPass(s_device, &passes[0].def, &ids[0]);
+        status = status == mrhi_success && !same ? mrhiAddPass(s_device, &passes[1].def, &ids[1])
+                                                 : status;
+        CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+        Expect(name, status, !same || layers[0] != layers[1]);
+    }
+    DestroyBound(texture);
+    DestroyBound(other);
+}
+
+// subresources,depth_stencil_attachment_and_bind_group: the CTS's cases
+// with one aspect read-only and the other not cannot be said here, as a
+// depth target has one flag for both.
+static void TestDepthParts(void)
+{
+    char name[200];
+    mrhiTextureId texture = MakeBound(mrhi_formatDepthStencil, mrhi_texture2dArray, 3, 3, 1,
+                                      mrhi_textureRenderTarget | mrhi_textureSampled);
+    mrhiTextureId other =
+        MakeBound(mrhi_formatDepthStencil, mrhi_texture2d, 1, 1, 1, mrhi_textureRenderTarget);
+    for (uint32_t aspect = 0; aspect < 2; ++aspect)
+    {
+        mrhiTextureAspect view = aspect == 0 ? mrhi_aspectDepthOnly : mrhi_aspectStencilOnly;
+        PlainShader();
+        s_sections[OUTPUTS].size = 0;
+        Put16(Record(ENTRIES, 1, 48) + 30, 0);
+        AddTexture(0, 0, USE_SAMPLED, aspect == 0 ? mrhi_sampleDepth : mrhi_sampleUint,
+                   mrhi_formatNone, mrhi_texture2dArray, true);
+        UsagePipeline pipeline = PipelineOf(true, mrhi_formatNone, mrhi_formatDepthStencil);
+        for (uint32_t i = 0; i < 2 * 2 * 12 * 2 * 2; ++i)
+        {
+            const Part target = {i % 2, 1, i / 2 % 2, 1};
+            const Part part = PartOf(i / 4 % 12);
+            bool same = i / 48 % 2 == 0;
+            bool readOnly = i / 96 == 1;
+            mrhiResourceId second = {0};
+            mrhiResourceId id = BeginTextures(texture, other, &second);
+            TexturePass passes[2] = {{.def = mrhiDefaultPassDef()}, {.def = mrhiDefaultPassDef()}};
+            passes[0].def.depthTarget.resource = id;
+            passes[0].def.depthTarget.mip = target.mip;
+            passes[0].def.depthTarget.layer = target.layer;
+            passes[0].def.depthTarget.depthLoad = mrhi_loadKeep;
+            passes[0].def.depthTarget.stencilLoad = mrhi_loadKeep;
+            passes[0].def.depthTarget.readOnly = readOnly;
+            passes[1].def.depthTarget.resource = second;
+            passes[1].def.depthTarget.depthLoad = mrhi_loadKeep;
+            passes[1].def.depthTarget.stencilLoad = mrhi_loadKeep;
+            TexturePass* binding = same ? &passes[0] : &passes[1];
+            mrhiTextureRange range = RangeOf(&part, view);
+            binding->accesses[0] =
+                (mrhiAccess){.resource = id, .kind = mrhi_accessSampled, .range = range};
+            binding->def.accessCount = 1;
+            binding->bindings[0] =
+                (mrhiBinding){.resource = id, .viewKind = mrhi_texture2dArray, .range = range};
+            binding->tableCount = 1;
+            snprintf(name, sizeof(name),
+                     "resource_usages,texture,depth_stencil_attachment_and_bind_group %s, "
+                     "target %u.%u%s, bound %u+%u.%u+%u, %s",
+                     aspect == 0 ? "depth" : "stencil", target.mip, target.layer,
+                     readOnly ? " read-only" : "", part.mip, part.mips, part.layer, part.layers,
+                     same ? "one pass" : "two");
+            Expect(name, RunTexturePasses(passes, same ? 1 : 2, pipeline),
+                   !same || readOnly || !PartsMeet(&target, &part));
+            // The CTS's case with this flag for the bound aspect alone.
+            ++s_inexpressible;
+        }
+        DestroyUsagePipeline(pipeline, true);
+    }
+    DestroyBound(texture);
+    DestroyBound(other);
+}
+
+// How a pass declares the two parts a case binds: each by an access of its
+// own, or, as no two accesses of a pass may meet where one writes, by one
+// over both where both write.
+static uint32_t DeclareParts(TexturePass* pass, mrhiResourceId id, const Part parts[2],
+                             const TextureUse uses[2])
+{
+    bool writes[2] = {uses[0] == USE_WRITE_ONLY || uses[0] == USE_READ_WRITE,
+                      uses[1] == USE_WRITE_ONLY || uses[1] == USE_READ_WRITE};
+    for (uint32_t t = 0; t < 2; ++t)
+    {
+        pass->accesses[t] = (mrhiAccess){.resource = id,
+                                         .kind = s_useKinds[uses[t]],
+                                         .range = RangeOf(&parts[t], mrhi_aspectAll)};
+    }
+    if (!PartsMeet(&parts[0], &parts[1]) || !writes[0] || !writes[1])
+    {
+        return 2;
+    }
+    // Of one mip each, and so of the same one.
+    mrhiTextureRange* whole = &pass->accesses[0].range;
+    uint32_t ends[2] = {parts[0].layer + parts[0].layers, parts[1].layer + parts[1].layers};
+    whole->baseLayer = parts[0].layer < parts[1].layer ? parts[0].layer : parts[1].layer;
+    whole->layerCount = (ends[0] > ends[1] ? ends[0] : ends[1]) - whole->baseLayer;
+    pass->accesses[0].kind = uses[0] == uses[1] ? s_useKinds[uses[0]] : mrhi_accessStorageReadWrite;
+    return 1;
+}
+
+// subresources,multiple_bind_groups: two parts of a texture bound to two
+// tables of one pass, or of two, without a draw.
+static void TestBoundParts(void)
+{
+    char name[240];
+    mrhiTextureId texture = MakeBound(mrhi_formatR32Float, mrhi_texture2dArray, 3, 3, 1,
+                                      mrhi_textureSampled | mrhi_textureStorage);
+    mrhiTextureId target =
+        MakeBound(mrhi_formatR32Float, mrhi_texture2d, 1, 1, 1, mrhi_textureRenderTarget);
+    for (uint32_t u = 0; u < TEXTURE_USES * TEXTURE_USES; ++u)
+    {
+        const TextureUse uses[2] = {(TextureUse)(u % TEXTURE_USES), (TextureUse)(u / TEXTURE_USES)};
+        PlainShader();
+        for (uint32_t t = 0; t < 2; ++t)
+        {
+            AddTexture(t, (uint8_t)t, uses[t], mrhi_sampleUnfilterableFloat, mrhi_formatR32Float,
+                       mrhi_texture2dArray, true);
+        }
+        UsagePipeline pipeline = PipelineOf(true, mrhi_formatR32Float, mrhi_formatNone);
+        bool reads[2] = {uses[0] == USE_SAMPLED || uses[0] == USE_READ_ONLY,
+                         uses[1] == USE_SAMPLED || uses[1] == USE_READ_ONLY};
+        for (uint32_t i = 0; i < 12 * 12 * 2; ++i)
+        {
+            const Part parts[2] = {PartOf(i % 12), PartOf(i / 12 % 12)};
+            bool same = i / 144 == 0;
+            if ((uses[0] != USE_SAMPLED && parts[0].mips > 1) ||
+                (uses[1] != USE_SAMPLED && parts[1].mips > 1))
+            {
+                continue;
+            }
+            mrhiResourceId color = {0};
+            mrhiResourceId id = BeginTextures(texture, target, &color);
+            TexturePass passes[2] = {{.def = mrhiDefaultPassDef()}, {.def = mrhiDefaultPassDef()}};
+            for (uint32_t t = 0; t < 2; ++t)
+            {
+                TexturePass* pass = &passes[t];
+                pass->def.colorTargets[0] =
+                    (mrhiColorTarget){.resource = color, .load = mrhi_loadClear};
+                pass->def.colorTargetCount = 1;
+                pass->def.accessCount = 1;
+                pass->accesses[0] = (mrhiAccess){.resource = id,
+                                                 .kind = s_useKinds[uses[t]],
+                                                 .range = RangeOf(&parts[t], mrhi_aspectAll)};
+                pass->firstTable = same ? 0 : t;
+                pass->tableCount = same ? 2 : 1;
+                for (uint32_t b = 0; b < 2; ++b)
+                {
+                    pass->bindings[b] =
+                        (mrhiBinding){.resource = id,
+                                      .viewKind = mrhi_texture2dArray,
+                                      .range = RangeOf(&parts[same ? b : t], mrhi_aspectAll)};
+                }
+            }
+            if (same)
+            {
+                passes[0].def.accessCount = DeclareParts(&passes[0], id, parts, uses);
+            }
+            bool meet = PartsMeet(&parts[0], &parts[1]);
+            bool succeeds = !same || (reads[0] && reads[1]) || !meet || uses[0] == uses[1];
+            // Read in two ways, which a pass here may not do with one part;
+            // and written through a write-only and a read-write binding, which
+            // the specification calls one usage, storage, and takes.
+            bool twoWays = same && meet && uses[0] != uses[1] && reads[0] && reads[1];
+            bool twoWrites = same && meet && uses[0] != uses[1] && !reads[0] && !reads[1];
+            s_differs += twoWays || twoWrites ? 1 : 0;
+            snprintf(name, sizeof(name),
+                     "resource_usages,texture,multiple_bind_groups %s %u+%u.%u+%u and "
+                     "%s %u+%u.%u+%u, %s",
+                     s_useNames[uses[0]], parts[0].mip, parts[0].mips, parts[0].layer,
+                     parts[0].layers, s_useNames[uses[1]], parts[1].mip, parts[1].mips,
+                     parts[1].layer, parts[1].layers, same ? "one pass" : "two");
+            Expect(name, RunTexturePasses(passes, same ? 1 : 2, pipeline),
+                   (succeeds && !twoWays) || twoWrites);
+        }
+        DestroyUsagePipeline(pipeline, true);
+    }
+    DestroyBound(texture);
+    DestroyBound(target);
+}
+
 int main(void)
 {
     ResetAdapter();
@@ -10301,10 +11150,21 @@ int main(void)
     CHECK(s_differs == 2170 && s_inexpressible == 17322, "the shader_module cases set aside");
     TestInterStage();
     CHECK(s_differs == 2170 && s_inexpressible == 17322, "the inter_stage cases set aside");
+    TestTableSlots();
+    TestBufferRanges();
+    TestBufferKinds();
+    TestSamplerKinds();
+    TestTextureSlots();
+    TestStorageFormats();
+    CHECK(s_differs == 2170 && s_inexpressible == 17342, "the createBindGroup cases set aside");
+    TestTargetParts();
+    TestDepthParts();
+    TestBoundParts();
+    CHECK(s_differs == 2290 && s_inexpressible == 17726, "the texture usage cases set aside");
     Close(s_device);
     TestFloat32Blendable();
     TestRg11b10Renderable();
-    CHECK(s_differs == 2170 && s_inexpressible == 17323,
+    CHECK(s_differs == 2290 && s_inexpressible == 17727,
           "the rg11b10ufloat_renderable cases set aside");
     TestBindGroupsPlusVertexBuffers();
     return s_failures == 0 ? 0 : 1;
