@@ -58,11 +58,12 @@ static PFN_vkBindImageMemory s_bindImage;
 static PFN_vkCmdPipelineBarrier2 s_barrier;
 static PFN_vkQueueSubmit2 s_submit;
 
-// The added type and the adapter's that backs it, and whether an image
-// takes the added one only.
+// The added type and the adapter's that backs it, the type of the last
+// allocation, and the types no image takes.
 static uint32_t s_addedType = UINT32_MAX;
 static uint32_t s_backing;
-static bool s_onlyAdded;
+static uint32_t s_lastType;
+static uint32_t s_refused;
 // The images made and destroyed, the allocations made and freed, and
 // whether the next image's binding fails.
 static uint32_t s_made;
@@ -147,12 +148,12 @@ static VKAPI_ATTR void VKAPI_CALL DestroyView(VkDevice device, VkImageView view,
     s_destroyView(device, view, callbacks);
 }
 
-// The types an image takes: the added one beside or instead of the
-// adapter's.
+// The types an image takes: the added one beside the adapter's, without
+// those refused.
 static uint32_t TypesOf(uint32_t types)
 {
     uint32_t added = s_addedType != UINT32_MAX ? 1u << s_addedType : 0u;
-    return s_onlyAdded ? added : types | added;
+    return (types | added) & ~s_refused;
 }
 
 static VKAPI_ATTR void VKAPI_CALL DeviceImageNeeds(VkDevice device,
@@ -180,6 +181,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL Allocate(VkDevice device, const VkMemoryAl
         info->memoryTypeIndex == s_addedType ? s_backing : info->memoryTypeIndex;
     VkResult result = s_allocate(device, &backed, callbacks, memory);
     s_allocated += result == VK_SUCCESS ? 1 : 0;
+    s_lastType = info->memoryTypeIndex;
     return result;
 }
 
@@ -666,22 +668,28 @@ static void CheckLent(mrhiDevice* device)
     CHECK(mrhiDestroyTexture(device, owner) == mrhi_success, "the owner ended");
 }
 
-// A frame with one kept target and one that takes only another memory
-// type than the block's.
+// A frame with one kept target and one that does not take the memory type
+// of the block, whichever the adapter's images led to.
 static void CheckOtherType(mrhiDevice* device)
 {
     const Shape one = {.targets = 1, .size = 64, .mips = 1};
     const Shape both = {.targets = 2, .size = 64, .mips = 1, .lastSize = 96};
+    // Larger than any before, so the block is the last allocation.
+    const Shape large = {.targets = 2, .size = 512, .mips = 1};
+    uint32_t allocated = s_allocated;
+    CHECK(RunSome(device, &large, SLOTS) > 0 && s_allocated == allocated + SLOTS, "a larger block");
+    const uint32_t type = s_lastType;
     (void)RunSome(device, &both, SLOTS);
     (void)RunSome(device, &one, LONG);
     CHECK(RunSome(device, &one, SLOTS) == 0, "one target kept");
-    uint32_t allocated = s_allocated;
-    s_onlyAdded = true;
+    allocated = s_allocated;
+    s_refused = 1u << type;
     // The second is made, refuses the block, and both are made for the new.
-    CHECK(RunSome(device, &both, SLOTS) == 3 * SLOTS && s_allocated == allocated + SLOTS,
+    CHECK(RunSome(device, &both, SLOTS) == 3 * SLOTS && s_allocated == allocated + SLOTS &&
+              s_lastType != type,
           "a block of the other type, with both made for it");
     CHECK(RunSome(device, &both, SLOTS) == 0, "both kept in it");
-    s_onlyAdded = false;
+    s_refused = 0;
 }
 
 // A frame whose second image fails to bind, with the first one kept.
