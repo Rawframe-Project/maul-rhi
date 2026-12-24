@@ -19,7 +19,18 @@ The library's tools make containers from GLSL, HLSL or any source that compiles 
 
 **A chain of products needs more than `precise`.** Some drivers compute `v * a * t` as `v * (a * t)`, whatever the shader is marked with: NVIDIA's 617.14 on a GeForce RTX 5080 and AMD's 24.10.24 on an integrated Radeon do, on Vulkan and on Direct3D 12, where about a third of the results have other bits. Both keep a `precise` sum, and a `precise` product and sum, as written. SPIR-V forbids the regrouping, so a later driver may stop it. Until then a shader that needs the same bits writes every product of the chain but the last as a fused multiply-add of a negative zero, still marked `precise`: `fma(v, a, n) * t` for `v * a * t`. The zero does not change a product. It has to be a value the compiler cannot know, such as a uniform or a buffer's word that the program sets to -0.0 (the bits `0x80000000`), since AMD's compiler turns a constant one back into a plain product.
 
-The writer applies the reader's rules and refuses code that disagrees with the reflection: each module must hold exactly the reflection's entry points, and every binding a module declares must be in the reflection with the same kind. A module may leave out a binding it does not use. `tools/gen_test_shaders.py` runs the whole cook for the library's own tests and samples, and is a working example.
+The writer applies the reader's rules and refuses code that disagrees with the reflection: each module must hold exactly the reflection's entry points, and every binding a module declares must be in the reflection with the same kind. A module may leave out a binding it does not use.
+
+It also refuses an entry that reads a texture through a sampler of the kind `filtering` when the texture's sample type is not `float`, as WebGPU refuses the pipeline: a device may not filter such a format, and what is read then is undefined. The ways out:
+
+- Every format the program binds can be filtered: say the sample type `float` in the reflection. The library then refuses a texture whose format the device does not filter.
+- Otherwise make the sampler `non_filtering`, and have the program bind a sampler there that filters nothing (`mrhi_filterNearest` for all three filters): the slot no longer takes a linear one.
+- Load the texture without a sampler.
+- Read a depth texture through a `comparison` sampler, where a comparison is what the shader wants.
+
+A texture and its sampler in one, as GLSL's `sampler2D` or DXC's `combinedImageSampler`, is refused too: each needs a slot of its own.
+
+The WGSL counts as well as the SPIR-V, since a browser also refuses a call whose result no one uses. The library itself does not see this, as a container does not say which slots are read together, so a cook of your own has to look for it. Textures and samplers of the heap are left out, as they are chosen while the shader runs: neither the cook nor the library sees a wrong pair there. `tools/gen_test_shaders.py` runs the whole cook for the library's own tests and samples, and is a working example.
 
 ### Loading
 
