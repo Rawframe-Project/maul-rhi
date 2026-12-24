@@ -21,7 +21,16 @@ The library's tools make containers from GLSL, HLSL or any source that compiles 
 
 The writer applies the reader's rules and refuses code that disagrees with the reflection: each module must hold exactly the reflection's entry points, and every binding a module declares must be in the reflection with the same kind. A module may leave out a binding it does not use.
 
-It also refuses an entry that reads a texture through a sampler of the kind `filtering` when the texture's sample type is not `float`, as WebGPU refuses the pipeline: a device may not filter such a format, and what is read then is undefined. Make the sampler `non_filtering`, or load the texture without a sampler; a depth texture may also be read through a `comparison` sampler. The WGSL counts as well as the SPIR-V, since a browser also refuses a call whose result no one uses. The library itself does not see this, as a container does not say which slots are read together, so a cook of your own has to look for it. `tools/gen_test_shaders.py` runs the whole cook for the library's own tests and samples, and is a working example.
+It also refuses an entry that reads a texture through a sampler of the kind `filtering` when the texture's sample type is not `float`, as WebGPU refuses the pipeline: a device may not filter such a format, and what is read then is undefined. The ways out:
+
+- Every format the program binds can be filtered: say the sample type `float` in the reflection. The library then refuses a texture whose format the device does not filter.
+- Otherwise make the sampler `non_filtering`, and have the program bind a sampler there that filters nothing (`mrhi_filterNearest` for all three filters): the slot no longer takes a linear one.
+- Load the texture without a sampler.
+- Read a depth texture through a `comparison` sampler, where a comparison is what the shader wants.
+
+A texture and its sampler in one, as GLSL's `sampler2D` or DXC's `combinedImageSampler`, is refused too: each needs a slot of its own.
+
+The WGSL counts as well as the SPIR-V, since a browser also refuses a call whose result no one uses. The library itself does not see this, as a container does not say which slots are read together, so a cook of your own has to look for it. Textures and samplers of the heap are left out, as they are chosen while the shader runs: neither the cook nor the library sees a wrong pair there. `tools/gen_test_shaders.py` runs the whole cook for the library's own tests and samples, and is a working example.
 
 ### Loading
 

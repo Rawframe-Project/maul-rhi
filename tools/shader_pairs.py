@@ -16,7 +16,8 @@
 # Each is traced to a variable through the parameters of functions, and in
 # SPIR-V through loads, access chains, copies, and variables of a function.
 # WGSL lets a texture or a sampler be named only by its variable or by a
-# parameter, so no other name can stand for one. A pair that names the heap
+# parameter, so no other name can stand for one. A slot that holds a texture
+# and its sampler in one is refused, as neither is named then. A pair that names the heap
 # has no slot to compare. What cannot be traced is reported, not passed over.
 #
 # usage: shader_pairs.py --self-test
@@ -29,6 +30,10 @@ import sys
 # The set the heaps are read at, which no table is.
 HEAP_SET = 4
 OP_ENTRY_POINT = 15
+OP_TYPE_SAMPLED_IMAGE = 27
+# OpTypeArray, OpTypeRuntimeArray and OpTypePointer, by the place of the
+# type they hold.
+HOLDS = {28: 1, 29: 1, 32: 2}
 OP_FUNCTION = 54
 OP_FUNCTION_PARAMETER = 55
 OP_FUNCTION_CALL = 57
@@ -113,6 +118,8 @@ class Module:
         self.made = {}  # by id, the ids it stands for
         self.stored = {}  # by a function's variable, the ids stored to it
         self.bodies = {}
+        self.types = {}  # by id, the type it is, or that it holds
+        self.variables = {}  # by id, its type
         self.read = set()  # the sampled images read through their sampler
         body, place = [], 0
         for opcode, operands in instructions(code):
@@ -133,7 +140,13 @@ class Module:
                 self.note(opcode, operands, body)
 
     def note(self, opcode, operands, body):
-        if opcode in SAME:
+        if opcode in HOLDS:
+            self.types[operands[0]] = operands[HOLDS[opcode]]
+        elif opcode == OP_TYPE_SAMPLED_IMAGE:
+            self.types[operands[0]] = None
+        elif opcode == OP_VARIABLE:
+            self.variables[operands[1]] = operands[0]
+        elif opcode in SAME:
             self.made[operands[1]] = operands[2:3]
         elif opcode == OP_PHI:
             self.made[operands[1]] = operands[2::2]
@@ -145,6 +158,19 @@ class Module:
             body.append((opcode, operands))
         if opcode in SAMPLES or opcode in PASSES_ON:
             self.read.update(operands[2:])
+
+    def refuse_combined(self):
+        """Refuses a slot that holds a texture and its sampler in one: no
+        kind of slot is both, and no instruction names the two."""
+        for ident in sorted(self.slots):
+            of = self.variables.get(ident)
+            while self.types.get(of) is not None:
+                of = self.types[of]
+            if of in self.types:
+                raise PairError(
+                    f"SPIR-V: {self.sets.get(ident, 0)}.{self.slots[ident]} is a texture and a "
+                    "sampler in one, as GLSL's sampler2D is. Give the two a slot each, such as a "
+                    "texture2D and a sampler")
 
     def sources(self, ident):
         """Where an id's texture or sampler comes from."""
@@ -168,6 +194,7 @@ class Module:
 def spirv_pairs(code):
     """Each entry point's pairs of a texture and a sampler."""
     module = Module(code)
+    module.refuse_combined()
     functions = {}
     for ident, body in module.bodies.items():
         function = functions[ident] = Function()
@@ -183,9 +210,18 @@ def spirv_pairs(code):
 
 # WGSL, without its comments.
 
-OPENING = {"(": ")", "[": "]", "{": "}"}
+# What stands for the brackets of a template list once they are found.
+LIST, LIST_END = "\x01", "\x02"
+OPENING = {"(": ")", "[": "]", "{": "}", LIST: LIST_END}
+CLOSING = set(OPENING.values())
+BLANK = re.compile(r"\s*")
+# What the discovery of template lists reads at once: a literal, whose
+# suffix is no name, a name, the operators that hold a = or are two of a
+# kind, and any other character.
+TOKEN = re.compile(r"(?P<literal>0[xX][\w.]+|\.?\d[\w.]*|(?:true|false)\b)|(?P<name>[^\W\d]\w*)|"
+                   r"(?P<other>!=|==|&&|\|\||.)", re.DOTALL)
 ATTRIBUTES = r"((?:@\w+\s*(?:\([^)]*\))?\s*)*)"
-VARIABLE = re.compile(ATTRIBUTES + r"\bvar\s*(?:<[^>]*>)?\s*(\w+)\s*:")
+VARIABLE = re.compile(ATTRIBUTES + rf"\bvar\s*(?:{LIST}[^{LIST_END}]*{LIST_END})?\s*(\w+)\s*:")
 FUNCTION = re.compile(ATTRIBUTES + r"\bfn\s+(\w+)\s*\(")
 CALL = re.compile(r"\b(\w+)\s*\(")
 READS = re.compile(r"textureSample\w*|textureGather\w*")
@@ -195,32 +231,46 @@ def closing(text, at):
     """Where the bracket opened at a place closes."""
     depth = 0
     for i in range(at, len(text)):
-        depth += (text[i] in "([{") - (text[i] in ")]}")
+        depth += (text[i] in OPENING) - (text[i] in CLOSING)
         if depth == 0:
             return i
     raise PairError("WGSL: a bracket is not closed")
 
 
-def template_end(text, at):
-    """Where the template list a < opens ends, or at itself when the < is a
-    comparison, by WGSL's own rule: the > at its depth, before anything a
-    template list cannot hold."""
-    if not re.search(r"\w\s*$", text[:at]):
-        return at
-    depth, i = 0, at
-    while i < len(text):
-        if text[i] in OPENING and text[i] != "{":
-            i = closing(text, i)
-        elif text[i] in "{};:=)]" or text[i:i + 2] in ("&&", "||"):
-            return at
-        elif text[i] == "<":
+def mark_templates(text):
+    """The text with the < and > of each template list made LIST and
+    LIST_END, by the specification's template list discovery, so that no
+    comparison or shift is taken for one."""
+    marked = list(text)
+    pending = []  # the place and the nesting depth of each < not yet closed
+    depth = at = 0
+    while at < len(text):
+        token = TOKEN.match(text, at)
+        at = token.end()
+        kind, word = token.lastgroup, token.group()
+        if kind == "name":
+            at = BLANK.match(text, at).end()
+            if text.startswith(("<<", "<="), at):
+                at += 2
+            elif text.startswith("<", at):
+                pending.append((at, depth))
+                at += 1
+        elif word == ">":
+            if pending and pending[-1][1] == depth:
+                marked[pending.pop()[0]] = LIST
+                marked[token.start()] = LIST_END
+            elif text.startswith("=", at):
+                at += 1
+        elif word in ("(", "["):
             depth += 1
-        elif text[i] == ">":
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    return at
+        elif word in (")", "]", "&&", "||"):
+            while pending and pending[-1][1] >= depth:
+                pending.pop()
+            depth = max(depth - 1, 0) if word in (")", "]") else depth
+        elif word in ("=", ";", "{", ":"):
+            pending.clear()
+            depth = 0
+    return "".join(marked)
 
 
 def arguments_of(text):
@@ -229,8 +279,6 @@ def arguments_of(text):
     while i < len(text):
         if text[i] in OPENING:
             i = closing(text, i)
-        elif text[i] == "<":
-            i = template_end(text, i)
         elif text[i] == ",":
             found.append(text[start:i])
             start = i + 1
@@ -270,6 +318,7 @@ def wgsl_function(text, slots, names, parameters):
 
 def wgsl_pairs(text):
     """Each entry point's pairs of a texture and a sampler."""
+    text = mark_templates(text)
     slots = {}
     for match in VARIABLE.finditer(text):
         slot = number_of(match.group(1), "group"), number_of(match.group(1), "binding")
@@ -292,6 +341,14 @@ def wgsl_pairs(text):
     return {name: pairs_of(functions, name, done) for name in entries}
 
 
+# What else helps with a texture of a sample type.
+WAYS_OUT = {
+    "unfilterable_float": "If the program binds only formats that can be filtered, make the "
+                          "sample type float. Otherwise: ",
+    "depth": "For a comparison, make the sampler comparison. Otherwise: ",
+}
+
+
 def problem(pairs, bindings):
     """What is wrong with the pairs of a module's entries, or None: the
     first texture of a sample type other than float that a filtering sampler
@@ -308,8 +365,10 @@ def problem(pairs, bindings):
             if kind == "filtering" and sample != "float":
                 return (f"entry {entry} reads texture {texture[0]}.{texture[1]}, of sample type "
                         f"{sample}, through the filtering sampler {sampler[0]}.{sampler[1]}: "
-                        "WebGPU refuses that, and a device may not filter it. Make the sampler "
-                        "non_filtering, or load the texture without one")
+                        "WebGPU refuses that, and a device may not filter it. " +
+                        WAYS_OUT.get(sample, "") +
+                        "Make the sampler non_filtering and bind one that filters nothing, or "
+                        "load the texture without one")
     return None
 
 
@@ -320,6 +379,22 @@ def problem(pairs, bindings):
 HEAD = "\n".join(f"71 {40 + i} 34 {0 if i < 4 else 4}\n71 {40 + i} 33 {i % 4}" for i in range(5))
 READ = "61 1 60 {0}\n61 2 61 {1}\n86 3 62 60 61\n88 4 63 62 50 2 51\n"
 END = "56\n"
+
+
+def spirv_refusals():
+    """Modules that hold a texture and a sampler in one, 44 by its type."""
+    types = "25 80 6 1 0 0 0 1 0\n27 81 80\n28 82 81 50\n29 83 81\n"
+    return [(name, f"{types}32 84 0 {held}\n59 84 44 0\n", refused) for name, held, refused in
+            (("a texture and a sampler in one", 81, True), ("an array of them", 82, True),
+             ("an array of them without an end", 83, True), ("a texture alone", 80, False))]
+
+
+def refused(find, code):
+    try:
+        find(code)
+    except PairError:
+        return True
+    return False
 
 
 def spirv_cases():
@@ -379,6 +454,9 @@ def wgsl_cases():
            "{ return textureSampleLevel(t, q, at, 0); }\n"
     def entry(body, others=""):
         return f"{others}@fragment fn e(@location(0) uv : vec2f) -> @location(0) vec4f {{ {body} }}"
+    pick = "const n = 3u;\n" \
+           "fn pick(x : u32, t : texture_2d<f32>, q : sampler, y : u32) -> vec4f " \
+           "{ return textureSample(t, q, vec2f(f32(x + y))); }\n"
     return [
         ("a read", entry("return textureSample(a, s, uv);"), {(a, s)}),
         ("two reads", entry("return textureSample(a, s, uv) + textureSampleBias(b, r, uv, 1);"),
@@ -410,6 +488,24 @@ def wgsl_cases():
          entry("return pick(uv.x < 1, b, s, uv);",
                "fn pick(x : bool, t : texture_2d<f32>, q : sampler, at : vec2f) -> vec4f "
                "{ return textureSample(t, q, at); }\n"), {(b, s)}),
+        ("shifts around the names",
+         entry("return pick(1u << 1u, b, s, 8u >> 2u);", pick), {(b, s)}),
+        ("shifts of names around the names",
+         entry("return pick(n << 1u, b, s, n >> 2u);", pick), {(b, s)}),
+        ("comparisons around the names",
+         entry("return pick(select(0u, 1u, n < 2u), b, s, select(0u, 1u, n > 2u));", pick),
+         {(b, s)}),
+        ("a comparison on each side",
+         entry("return pair(n <= 1u, b, s, n >= 2u) + pair(n < 1u || n > 3u, a, r, n < 4u);",
+               "fn pair(x : bool, t : texture_2d<f32>, q : sampler, y : bool) -> vec4f "
+               "{ return textureSample(t, q, vec2f(0)); }\n"), {(b, s), (a, r)}),
+        ("a list with a shift in it",
+         entry("return pick(array<u32, (1 << 2)>()[n >> 1u], b, s, vec2<u32>(n, 1).x);", pick),
+         {(b, s)}),
+        ("a list with a comparison in it",
+         entry("return pick(array<u32, select(2, 3, 1 > 0)>()[0], b, s, 1u);", pick), {(b, s)}),
+        ("lists in lists",
+         entry("return pick(array<vec2<u32>, 2>()[0].x, b, s, 1u);", pick), {(b, s)}),
         ("a read among arguments", entry("return max(textureSample(a, s, uv), vec4f(0));"),
          {(a, s)}),
         ("a function named like a read",
@@ -417,6 +513,17 @@ def wgsl_cases():
                "{ return textureSample(a, s, at); }\n"), {(a, s)}),
         ("an unknown name", entry("return textureSample(z, s, uv);"), {(None, s)}),
     ]
+
+
+def template_cases():
+    """WGSL and where its template lists open and close: the examples of
+    the specification, with < and > for a list's and l and g for others."""
+    return [(text.replace("l", "<").replace("g", ">"), text) for text in (
+        "A<B>", "A ( B < C, D > ( E ) )", "array<vec4<f32>>", "a l b || c g d", "a l b && c g d",
+        "a[b l d]g()", "A<BllC>", "A<Bl=C>", "A<(BgC)>", "A<(BgC), D>", "a l= b, c g= d",
+        "a = b l c; d g e", "1 l b, c g d", "1f l b, c g d", "true l b, c g d",
+        "A<B != C>", "A<B == C>", "v : A<B> = C<D>()", "a ll b, c gg d", "if a l b { c g d }",
+        "A\n<B>", "a l b; c g d")]
 
 
 def problem_cases():
@@ -442,9 +549,16 @@ def self_test():
         results.append((f"SPIR-V, {name}", spirv_pairs(module), {"e": wanted}))
     for name, text, wanted in wgsl_cases():
         results.append((f"WGSL, {name}", wgsl_pairs(WGSL_HEAD + text), {"e": wanted}))
-    for name, pair, sample, kind, refused in problem_cases():
+    for name, text, wanted in spirv_refusals():
+        module = assemble(f"15 5 10 101\n{HEAD}\n{text}54 5 10 0 6\n{END}")
+        results.append((f"SPIR-V, {name}", refused(spirv_pairs, module), wanted))
+    for text, wanted in template_cases():
+        got = "".join({LIST: "<", LIST_END: ">", "<": "l", ">": "g"}.get(c, c)
+                      for c in mark_templates(text))
+        results.append((f"template lists of {text!r}", got, wanted))
+    for name, pair, sample, kind, wanted in problem_cases():
         bindings = {(0, 1): {"sample_type": sample}, (0, 2): {"sampler": kind}}
-        results.append((name, problem({"e": {pair}}, bindings) is not None, refused))
+        results.append((name, problem({"e": {pair}}, bindings) is not None, wanted))
     wrong = [(name, got, wanted) for name, got, wanted in results if got != wanted]
     for name, got, wanted in wrong:
         print(f"self-test: {name}: {got}, {wanted} wanted", file=sys.stderr)
