@@ -40,6 +40,8 @@ A case the library decides otherwise is listed in the test with its reason. Ten 
 - What a pass declares holds for all its dispatches. In WebGPU each dispatch is a usage scope of its own, so one may write a texture and the next in the same pass sample it, or take its arguments or uniforms from a buffer the first wrote. Here that takes two passes, since barriers are planned between passes and never inside one. Only storage may change between two dispatches of a pass from written to read.
 - A depth target has one read-only flag for both aspects, where WebGPU has one for each, so no pass reads one aspect while writing the other.
 
+One rule the core cannot hold: that a filtering sampler reads only textures of the sample type `float`. A container does not say which of an entry's textures and samplers are used together, so the cook refuses such a shader (`tools/shader_pairs.py`), and one made by another cook is taken ([#745](https://github.com/Rawframe-Project/maul-rhi/issues/745)).
+
 Cases the library cannot express are counted, not run: 1D textures and views, which the library does not have; a buffer mapped at creation or with a map usage, as the library maps no buffer; and depth and stencil formats the library does not have. A buffer takes any size, 0 included, as WebGPU's, so every copy case runs with the CTS's own data size. Both counts are pinned in the test, so a change in either is seen. Translating the copy cases found one real difference: WebGPU allows empty copies, which Vulkan refuses, so empty copies, writes and reads now record nothing.
 
 ## Samples and the guide
