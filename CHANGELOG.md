@@ -5,6 +5,24 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.43.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.42.0...v0.43.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **graph:** a native pass on Vulkan finds a sampled texture whose format has depth or stencil in `VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL`: name that layout to the library it calls, and leave the texture in it. A driver built outside the tree is built again for driver interface 28. In a pass with a read-only depth target it binds everything the pass samples of the target's texture as `mrhi_stateDepthRead`, not only the target's own mip and layer.
+* **tools:** `tools/mrhi_container.py` refuses a shader that reads a texture of a sample type other than `float` through a filtering sampler. If every format bound there can be filtered, say the sample type `float` in the reflection. Otherwise make the sampler `non_filtering` and bind a sampler that filters nothing, as the slot refuses a linear one, or load the texture without a sampler. It also refuses a texture and its sampler in one slot: give each its own. A project that copies the cook's files copies `tools/shader_pairs.py` too.
+
+### Added
+
+* **tools:** refuse a filtering sampler on a texture that is not float ([#757](https://github.com/Rawframe-Project/maul-rhi/issues/757)) ([9544617](https://github.com/Rawframe-Project/maul-rhi/commit/9544617552498f143f85c03e7b0614f7f587b76c)), closes [#745](https://github.com/Rawframe-Project/maul-rhi/issues/745)
+
+
+### Fixed
+
+* **graph:** read all that a pass samples of its depth target alike ([#761](https://github.com/Rawframe-Project/maul-rhi/issues/761)) ([a0149a4](https://github.com/Rawframe-Project/maul-rhi/commit/a0149a4864e586ad06f21933a890ca466a61b7d0)), closes [#756](https://github.com/Rawframe-Project/maul-rhi/issues/756) [#762](https://github.com/Rawframe-Project/maul-rhi/issues/762)
+* **vulkan:** end a read-only depth target without writing it ([#760](https://github.com/Rawframe-Project/maul-rhi/issues/760)) ([a0268ee](https://github.com/Rawframe-Project/maul-rhi/commit/a0268eef854f87b1e80121bff35188916f6a6ee0)), closes [#758](https://github.com/Rawframe-Project/maul-rhi/issues/758)
+
 ## [0.42.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.41.2...v0.42.0) (2026-12-24)
 
 This release refuses a buffer that one draw or dispatch binds both to be
