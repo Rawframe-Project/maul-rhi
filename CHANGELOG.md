@@ -5,6 +5,70 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.42.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.41.2...v0.42.0) (2026-12-24)
+
+This release refuses a buffer that one draw or dispatch binds both to be
+written and to be only read, as WebGPU does, and lets a frame on Direct3D 12
+change between its sampler tables as often as it likes.
+
+**What a program may have to change.** A shader that reads and writes one
+buffer binds it once, to a slot that may be written, not a second time to a
+slot that only reads. One that writes a part of a buffer and only reads
+another does the same, or uses two buffers. A program that does otherwise ran
+before and is refused now, with `mrhi_errorInvalid`. If its device has a
+`budgets.diagnostics` above the default of 0, it is told why:
+
+> Storage bindings that may not stand together. A dispatch, or a pass with
+> targets as a whole, binds a buffer or a part of a texture both to be written
+> and to be only read; or one draw or dispatch binds two parts that meet, one
+> of which it may write.
+
+**Drivers built outside the tree have to be built again:** the driver
+interface is at version 27, with nothing to change in a driver. Programs have
+to be compiled again, as for every release before 1.0; shader cooks need
+nothing. `contract_version` rises to 58.
+
+### Changed
+
+- **Breaking:** storage bindings that may not stand together are refused, with
+  the new `mrhi_diagnosticBindingScope`. Until now the library took them. In a
+  browser the commands then failed, on Direct3D 12 one of the bindings had the
+  wrong state, and on Vulkan and Metal the shader raced with itself. Refused
+  are:
+  - a dispatch that binds a buffer, or a part of a texture, both to be written
+    and to be only read, also where the ranges of the buffer lie apart;
+  - a pass with targets that does so in any of its draws together, at the table
+    that brings the second way;
+  - a draw or dispatch with two bindings that overlap where one may be written.
+
+  In a pass with targets, declare an access for each range of mips or layers
+  that is written or only read, and move a buffer's reads and writes into two
+  passes where they are different draws.
+  Two dispatches of one pass may still use a buffer in different ways, one
+  after the other.
+  Recording a draw with a table of its own takes about 10 ns more on the CPU,
+  and about 25 where the table may be written.
+  ([#744](https://github.com/Rawframe-Project/maul-rhi/pull/744),
+  closes [#740](https://github.com/Rawframe-Project/maul-rhi/issues/740))
+
+### Fixed
+
+- A frame on Direct3D 12 that goes back and forth between a few tables of
+  samplers is no longer refused. Direct3D 12 lets a frame see 2,048 samplers,
+  and each change of the table took places anew, so 512 changes of a table of
+  four used them up. Now a table counts once in a frame however often it is
+  set, and samplers of the same settings count as one. In the game this was
+  found in, an evening with 18 lamps that cast shadows asked for up to 2,054
+  places and had frames refused; with this change it takes 65 at the most, in
+  2,840 frames. A frame whose different tables need more places together than
+  there are is still refused with `mrhi_errorCapacity`;
+  [shaders](https://github.com/Rawframe-Project/maul-rhi/blob/v0.42.0/docs/user/shaders.md)
+  says how to stay below that.
+  `conformance/mustpass/spi-27.txt` has two new cases for it,
+  `binding.sampler_tables` and `binding.sampler_tables_full`.
+  ([#748](https://github.com/Rawframe-Project/maul-rhi/pull/748),
+  closes [#747](https://github.com/Rawframe-Project/maul-rhi/issues/747))
+
 ## [0.41.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.41.1...v0.41.2) (2026-12-24)
 
 This release lets the dispatches of a pass run at the same time where they
