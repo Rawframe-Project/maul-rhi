@@ -425,8 +425,8 @@ static void Lay(D3d12Device* made, const Room* room, const mrhiDeviceDef* def)
     mrhiD3d12LayTiming(&made->timing, block, &room->timing, limits, def->features.presentTiming);
 }
 
-// The PCI vendor of a device's adapter, 0 where DXGI does not tell it.
-static uint32_t VendorOf(IDXGIFactory4* factory, ID3D12Device* device)
+// What DXGI tells of a device's adapter, zeros where it tells nothing.
+static DXGI_ADAPTER_DESC1 AdapterOf(IDXGIFactory4* factory, ID3D12Device* device)
 {
     LUID luid = {0};
     (void)ID3D12Device_GetAdapterLuid(device, &luid);
@@ -438,7 +438,18 @@ static uint32_t VendorOf(IDXGIFactory4* factory, ID3D12Device* device)
         (void)IDXGIAdapter1_GetDesc1(adapter, &desc);
         IDXGIAdapter1_Release(adapter);
     }
-    return desc.VendorId;
+    return desc;
+}
+
+// The memory a device's resources lie in: the card's own, with the
+// system's for a graphics processor that shares it.
+static uint64_t MemoryOf(ID3D12Device* device, const DXGI_ADAPTER_DESC1* adapter)
+{
+    D3D12_FEATURE_DATA_ARCHITECTURE architecture = {0};
+    (void)ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_ARCHITECTURE, &architecture,
+                                           sizeof(architecture));
+    return (uint64_t)adapter->DedicatedVideoMemory +
+           (architecture.UMA ? adapter->SharedSystemMemory : 0);
 }
 
 mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12Api* api,
@@ -480,8 +491,10 @@ mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12
         .swapchains = {.factory = factory, .queue = queue},
     };
     Lay(made, &room, def);
+    const DXGI_ADAPTER_DESC1 adapter = AdapterOf(factory, device);
+    mrhiD3d12SizeHeaps(&made->objects.memory, MemoryOf(device, &adapter));
     // A view's size has 32 bits.
-    made->objects.vertexRoom = mrhiVertexRoomOf(VendorOf(factory, device), UINT32_MAX);
+    made->objects.vertexRoom = mrhiVertexRoomOf(adapter.VendorId, UINT32_MAX);
     made->pipelines.vertexRoom = made->objects.vertexRoom;
     made->frames.fills = def->fillTransients;
     if (mrhiD3d12OpenObjects(&made->objects) != mrhi_success ||

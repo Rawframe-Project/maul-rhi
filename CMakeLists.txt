@@ -242,7 +242,8 @@ if(MAUL_RHI_METAL_DRIVER)
 endif()
 if(MAUL_RHI_D3D12_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_d3d12.c src/d3d12_api.c src/d3d12_device.c
-                                   src/d3d12_names.c src/d3d12_resource.c src/d3d12_shared.c src/d3d12_slots.c
+                                   src/d3d12_memory.c src/d3d12_names.c src/d3d12_resource.c
+                                   src/d3d12_shared.c src/d3d12_slots.c
                                    src/d3d12_view.c src/d3d12_kept.c src/d3d12_samplers.c
                                    src/d3d12_pipeline.c src/d3d12_root.c
                                    src/d3d12_graphics.c src/d3d12_frame.c src/d3d12_lanes.c
@@ -328,8 +329,9 @@ if(MAUL_RHI_BUILD_TESTS)
         # vertex's number.
         target_include_directories(test_d3d12_barriers PRIVATE ${PROJECT_SOURCE_DIR}/samples)
         # Acquired images and present times, from a fake DXGI swapchain, and
-        # the views and the sampler tables kept for tables.
-        foreach(test d3d12_kept d3d12_samplers d3d12_swapchain d3d12_timing)
+        # the views and the sampler tables kept for tables, and where
+        # resources lie.
+        foreach(test d3d12_kept d3d12_memory d3d12_samplers d3d12_swapchain d3d12_timing)
             maul_add_test(${test} WHITEBOX)
             if(TARGET test_${test})
                 target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)

@@ -66,6 +66,8 @@ static DiscardFn s_discard;
 // compute queue ran.
 static uint32_t s_placed;
 static uint32_t s_aliased;
+// Whether the device places nothing more, as when memory runs out.
+static bool s_refusing;
 // The calls that recorded barriers, and the targets discarded.
 static uint32_t s_barrierCalls;
 static uint32_t s_discarded;
@@ -75,6 +77,10 @@ static HRESULT STDMETHODCALLTYPE Place(ID3D12Device* device, ID3D12Heap* heap, U
                                        const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES state,
                                        const D3D12_CLEAR_VALUE* clear, REFIID riid, void** out)
 {
+    if (s_refusing)
+    {
+        return E_OUTOFMEMORY;
+    }
     ++s_placed;
     return s_place(device, heap, offset, desc, state, clear, riid, out);
 }
@@ -653,6 +659,73 @@ static void CheckGathered(mrhiDevice* device, bool stores, bool counted)
     }
 }
 
+// Submits a frame that writes a device's buffer, and with more, copies it
+// into a declared one: what the submission answers.
+static mrhiResult WriteFirst(mrhiDevice* device, mrhiBufferId buffer, bool more)
+{
+    static const uint32_t kWord = 9;
+    mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+    mrhiBufferDef copyDef = mrhiDefaultBufferDef();
+    copyDef.size = 12288;
+    mrhiResourceId target = {0};
+    mrhiResourceId copy = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success &&
+              mrhiImportBuffer(device, buffer, &target) == mrhi_success &&
+              (!more || mrhiDeclareBuffer(device, &copyDef, &copy) == mrhi_success),
+          "a frame");
+    mrhiAccess written = Whole(target, mrhi_accessCopyDestination);
+    mrhiPassId writing = AddedPass(device, mrhi_passGraphics, &written, 1);
+    const mrhiAccess copied[2] = {Whole(target, mrhi_accessCopySource),
+                                  Whole(copy, mrhi_accessCopyDestination)};
+    mrhiPassId copying = {0};
+    if (more)
+    {
+        copying = AddedPass(device, mrhi_passGraphics, copied, 2);
+    }
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, writing) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, writing, target, 0, &kWord, sizeof(kWord)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, writing) == mrhi_success,
+          "written");
+    CHECK(!more || (mrhiPass_Begin(device, copying) == mrhi_success &&
+                    mrhiPass_CopyBuffer(device, copying, target, 0, copy, 0, 4) == mrhi_success &&
+                    mrhiPass_End(device, copying) == mrhi_success),
+          "copied");
+    mrhiRequestId token = {0};
+    mrhiResult status = mrhiDevice_SubmitFrame(device, &token);
+    if (status == mrhi_success)
+    {
+        Finish(device, token);
+    }
+    return status;
+}
+
+// A placed buffer's first use has an aliasing barrier, in the first frame
+// that is submitted with it and not in one refused before.
+static void CheckRefused(mrhiDevice* device)
+{
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = 65536;
+    def.usage = mrhi_bufferCopySource | mrhi_bufferCopyDestination;
+    mrhiBufferId buffer = {0};
+    s_placed = 0;
+    CHECK(mrhiCreateBuffer(device, &def, &buffer) == mrhi_success && s_placed == 1,
+          "a buffer placed");
+    s_refusing = true;
+    mrhiResult refused = WriteFirst(device, buffer, true);
+    s_refusing = false;
+    // Resource heap tier 1 commits a frame's buffers, which goes on.
+    CHECK(refused == mrhi_errorCapacity || refused == mrhi_success, "no room for its copy");
+    s_aliased = 0;
+    CHECK(WriteFirst(device, buffer, false) == mrhi_success &&
+              s_aliased == (refused == mrhi_success ? 0 : 1),
+          "its memory made its own by the frame that runs");
+    s_aliased = 0;
+    CHECK(WriteFirst(device, buffer, false) == mrhi_success && s_aliased == 0, "once");
+    CHECK(mrhiDestroyBuffer(device, buffer) == mrhi_success, "ended");
+}
+
 static mrhiDevice* OpenDevice(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
@@ -758,6 +831,7 @@ int main(void)
         CheckAsyncStart(device, false, false);
         CheckAsyncStart(device, true, false);
         CheckAsyncStart(device, true, true);
+        CheckRefused(device);
         Unhook();
         mrhiDestroyDevice(device);
     }
