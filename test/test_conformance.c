@@ -700,6 +700,7 @@ static Case s_cases[] = {
     {"hazards.depth_reads", 0, 0},
     {"hazards.lone_usages", 0, 0},
     {"transfers.round_trip", 0, 0},
+    {"transfers.order", 0, 0},
     {"transfers.clear", 0, 0},
     {"transfers.zeroed_buffers", 0, 0},
     {"transfers.zeroed_textures", 0, 0},
@@ -1208,6 +1209,120 @@ static void CheckRoundTrip(mrhiDevice* device)
     memset(expected + 496, 0, 16);
     CHECK(Taken(device, fromX, expected, sizeof(expected)),
           "kept across frames and until the end, the cleared ranges zero");
+}
+
+// The writes of one pass take effect in their order: a large clear and a
+// large copy, still under way on a GPU when the small ones after them
+// begin, and each kind of copy over what one before it wrote.
+#define ORDER_BYTES ((uint64_t)1 << 22)
+#define ORDER_SIZE  1024
+
+static void CheckTransferOrder(mrhiDevice* device)
+{
+    uint8_t first[256];
+    uint8_t second[256];
+    for (size_t i = 0; i < sizeof(first); ++i)
+    {
+        first[i] = (uint8_t)(i * 5 + 1);
+        second[i] = (uint8_t)(255 - i * 3);
+    }
+    mrhiBufferId buffers[2] = {MakeBuffer(device, ORDER_BYTES), MakeBuffer(device, ORDER_BYTES)};
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = ORDER_SIZE;
+    def.height = ORDER_SIZE;
+    def.usage = mrhi_textureCopySource | mrhi_textureCopyDestination;
+    mrhiTextureId textures[2] = {0};
+    CHECK(mrhiCreateTexture(device, &def, &textures[0]) == mrhi_success, "a texture");
+    def.width = 8;
+    def.height = 4;
+    CHECK(mrhiCreateTexture(device, &def, &textures[1]) == mrhi_success, "a small one");
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId target = {0};
+    mrhiResourceId source = {0};
+    mrhiResourceId image = {0};
+    mrhiResourceId small = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiImportBuffer(device, buffers[0], &target) == mrhi_success &&
+              mrhiImportBuffer(device, buffers[1], &source) == mrhi_success &&
+              mrhiImportTexture(device, textures[0], &image) == mrhi_success &&
+              mrhiImportTexture(device, textures[1], &small) == mrhi_success,
+          "the resources");
+    mrhiAccess fills[2] = {Whole(source, mrhi_accessCopyDestination),
+                           Whole(small, mrhi_accessCopyDestination)};
+    mrhiPassId fill = CopyPass(device, fills, 2);
+    mrhiAccess writes[4] = {
+        Whole(target, mrhi_accessCopyDestination), Whole(image, mrhi_accessCopyDestination),
+        Whole(source, mrhi_accessCopySource), Whole(small, mrhi_accessCopySource)};
+    mrhiPassId write = CopyPass(device, writes, 4);
+    mrhiAccess reads[2] = {Whole(target, mrhi_accessCopySource),
+                           Whole(image, mrhi_accessCopySource)};
+    mrhiPassId read = CopyPass(device, reads, 2);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    const mrhiTexelLayout rows = {.bytesPerRow = 32, .rowsPerImage = 4};
+    const mrhiTextureCopy smallAt = {.resource = small};
+    const mrhiExtent3d smallSize = {8, 4, 1};
+    CHECK(mrhiPass_Begin(device, fill) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, fill, source, 0, second, sizeof(second)) ==
+                  mrhi_success &&
+              mrhiPass_WriteTexture(device, fill, &smallAt, second, 128, &rows, &smallSize) ==
+                  mrhi_success &&
+              mrhiPass_End(device, fill) == mrhi_success,
+          "the sources");
+    // The buffer's last 256 bytes: zeros, then the first pattern, then
+    // each quarter but the second written over.
+    const uint64_t tail = ORDER_BYTES - 256;
+    const mrhiBufferCopy into = {.resource = target, .offset = tail + 192, .bytesPerRow = 256};
+    // The texture's last texels: zeros, then the first pattern, then the
+    // right half from the small texture.
+    const mrhiTextureCopy whole = {.resource = image};
+    const mrhiTextureCopy corner = {.resource = image, .x = ORDER_SIZE - 8, .y = ORDER_SIZE - 4};
+    const mrhiTextureCopy half = {.resource = image, .x = ORDER_SIZE - 4, .y = ORDER_SIZE - 4};
+    const mrhiBufferCopy zeros = {
+        .resource = source, .bytesPerRow = 4 * ORDER_SIZE, .rowsPerImage = ORDER_SIZE};
+    CHECK(mrhiPass_Begin(device, write) == mrhi_success &&
+              mrhiPass_ClearBuffer(device, write, target, 0, MRHI_WHOLE_SIZE) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, write, target, tail, first, sizeof(first)) ==
+                  mrhi_success &&
+              mrhiPass_CopyBuffer(device, write, source, 0, target, tail, 64) == mrhi_success &&
+              mrhiPass_ClearBuffer(device, write, target, tail + 128, 64) == mrhi_success &&
+              mrhiPass_CopyTextureToBuffer(device, write, &smallAt, &into,
+                                           &(mrhiExtent3d){8, 1, 1}) == mrhi_success &&
+              mrhiPass_CopyBufferToTexture(device, write, &zeros, &whole,
+                                           &(mrhiExtent3d){ORDER_SIZE, ORDER_SIZE, 1}) ==
+                  mrhi_success &&
+              mrhiPass_WriteTexture(device, write, &corner, first, 128, &rows, &smallSize) ==
+                  mrhi_success &&
+              mrhiPass_CopyTexture(device, write, &smallAt, &half, &(mrhiExtent3d){4, 4, 1}) ==
+                  mrhi_success &&
+              mrhiPass_End(device, write) == mrhi_success,
+          "written over");
+    mrhiRequestId bytes = {0};
+    mrhiRequestId texels = {0};
+    CHECK(mrhiPass_Begin(device, read) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, target, tail, 256, &bytes) == mrhi_success &&
+              mrhiPass_ReadTexture(device, read, &corner, &smallSize, &texels) == mrhi_success &&
+              mrhiPass_End(device, read) == mrhi_success,
+          "read");
+    Finish(device, 2);
+    uint8_t expected[256];
+    memcpy(expected, first, sizeof(expected));
+    memcpy(expected, second, 64);
+    memset(expected + 128, 0, 64);
+    memcpy(expected + 192, second, 32);
+    CHECK(Taken(device, bytes, expected, sizeof(expected)), "the buffer's last writes");
+    memcpy(expected, first, 128);
+    for (size_t row = 0; row < 4; ++row)
+    {
+        memcpy(expected + 32 * row + 16, second + 32 * row, 16);
+    }
+    CHECK(Taken(device, texels, expected, 128), "the texture's last writes");
+    for (int i = 0; i < 2; ++i)
+    {
+        CHECK(mrhiDestroyBuffer(device, buffers[i]) == mrhi_success &&
+                  mrhiDestroyTexture(device, textures[i]) == mrhi_success,
+              "destroyed");
+    }
 }
 
 // A texture of a format for the feature format check.
@@ -7297,6 +7412,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, const mrh
     RUN("binding.dispatch_past_limit", CheckDispatchPastLimit(device));
     RUN("api.pipelines", CheckPipelines(device));
     RUN("transfers.round_trip", CheckRoundTrip(device));
+    RUN("transfers.order", CheckTransferOrder(device));
     RUN("transfers.zeroed_buffers", CheckZeroedBuffers(device));
     RUN("transfers.zeroed_textures", CheckZeroedTextures(device, asked));
     RUN("hazards.aliasing", CheckAliasing(device));

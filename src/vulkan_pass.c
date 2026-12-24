@@ -237,6 +237,35 @@ static void DepthOf(mrhiVulkanRecording* recording, VkRenderingAttachmentInfo* d
     *hasStencil = mrhiFormatHasStencil(format);
 }
 
+void mrhiVulkanOrderWrite(mrhiVulkanRecording* recording, const mrhiVulkanWrite* write)
+{
+    if (!mrhiVulkanAddWrite(&recording->writes, write))
+    {
+        return;
+    }
+    const VkMemoryBarrier2 barrier = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+        .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+        .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+    };
+    const VkDependencyInfo dependency = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .memoryBarrierCount = 1,
+        .pMemoryBarriers = &barrier,
+    };
+    recording->frames->api->vkCmdPipelineBarrier2(recording->slot->commands, &dependency);
+}
+
+void mrhiVulkanOrderBytes(mrhiVulkanRecording* recording, uint32_t object, uint64_t offset,
+                          uint64_t bytes)
+{
+    mrhiVulkanOrderWrite(
+        recording,
+        &(mrhiVulkanWrite){.object = object, .from = {offset}, .to = {offset + bytes, 1, 1, 1}});
+}
+
 MRHI_NODISCARD static bool HasTargets(const mrhiDriverPass* pass)
 {
     return pass->colorTargetCount > 0 || pass->depthTarget.resource.index1 != 0;
@@ -249,6 +278,7 @@ void mrhiVulkanBeginPass(mrhiVulkanRecording* recording)
     memset(recording->root, 0, sizeof(recording->root));
     recording->tablesBound = 0;
     recording->dispatched = false;
+    recording->writes.count = 0;
     if (!HasTargets(pass))
     {
         return;

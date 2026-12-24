@@ -49,6 +49,7 @@ hazards.dispatches
 hazards.depth_reads
 hazards.lone_usages
 transfers.round_trip
+transfers.order
 transfers.clear
 transfers.zeroed_buffers
 transfers.zeroed_textures

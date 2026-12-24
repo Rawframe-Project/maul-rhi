@@ -371,11 +371,36 @@ static void NoteReadback(const mrhiVulkanRecording* recording, uint64_t offset, 
     slot->readbacks[slot->readbackCount++] = (mrhiVulkanRange){.offset = offset, .size = size};
 }
 
-static void CopyBuffers(const mrhiVulkanRecording* recording, const mrhiCommand* command)
+// Orders a copy into a buffer after the pass's writes it meets. The
+// readback ring, object 0, gives each read bytes of its own.
+static void OrderIntoBuffer(mrhiVulkanRecording* recording, const mrhiCommandBufferSide* target,
+                            uint64_t bytes)
+{
+    if (target->object != 0)
+    {
+        mrhiVulkanOrderBytes(recording, target->object, target->offset, bytes);
+    }
+}
+
+// The same for a copy into a texture, of the size its command has.
+static void OrderIntoTexture(mrhiVulkanRecording* recording, const mrhiCommandTextureSide* target,
+                             const mrhiCommand* command)
+{
+    const mrhiVulkanWrite write = {
+        .object = target->object,
+        .from = {target->mip, target->z, target->y, target->x},
+        .to = {(uint64_t)target->mip + 1, target->z + command->d, target->y + command->c,
+               target->x + command->b},
+    };
+    mrhiVulkanOrderWrite(recording, &write);
+}
+
+static void CopyBuffers(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     mrhiCommandBufferSide sides[2];
     memcpy(&sides[0], &command[1], sizeof(sides[0]));
     memcpy(&sides[1], &command[2], sizeof(sides[1]));
+    OrderIntoBuffer(recording, &sides[1], command->b);
     const VkBufferCopy region = {
         .srcOffset = sides[0].offset,
         .dstOffset = sides[1].offset,
@@ -390,7 +415,7 @@ static void CopyBuffers(const mrhiVulkanRecording* recording, const mrhiCommand*
     }
 }
 
-static void CopyWithTexture(const mrhiVulkanRecording* recording, const mrhiCommand* command)
+static void CopyWithTexture(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     bool fromBuffer =
         command->type == mrhiCommandCopyBufferToTexture || command->type == mrhiCommandWriteTexture;
@@ -405,10 +430,12 @@ static void CopyWithTexture(const mrhiVulkanRecording* recording, const mrhiComm
     const mrhiVulkanDevice* api = recording->frames->api;
     if (fromBuffer)
     {
+        OrderIntoTexture(recording, &texture, command);
         api->vkCmdCopyBufferToImage(recording->slot->commands, side, image.image,
                                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         return;
     }
+    OrderIntoBuffer(recording, &buffer, bytes);
     api->vkCmdCopyImageToBuffer(recording->slot->commands, image.image,
                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, side, 1, &region);
     if (command->type == mrhiCommandReadTexture)
@@ -417,7 +444,7 @@ static void CopyWithTexture(const mrhiVulkanRecording* recording, const mrhiComm
     }
 }
 
-static void CopyTextures(const mrhiVulkanRecording* recording, const mrhiCommand* command)
+static void CopyTextures(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     mrhiCommandTextureSide sides[2];
     memcpy(&sides[0], &command[1], sizeof(sides[0]));
@@ -437,6 +464,7 @@ static void CopyTextures(const mrhiVulkanRecording* recording, const mrhiCommand
         .dstOffset = {(int32_t)target->x, (int32_t)target->y, volume ? (int32_t)target->z : 0},
         .extent = {(uint32_t)command->b, (uint32_t)command->c, volume ? depth : 1},
     };
+    OrderIntoTexture(recording, target, command);
     recording->frames->api->vkCmdCopyImage(recording->slot->commands, from.image,
                                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.image,
                                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
@@ -652,6 +680,7 @@ static void RecordCommand(mrhiVulkanRecording* recording, const mrhiCommand* com
         CopyTextures(recording, command);
         break;
     case mrhiCommandClearBuffer:
+        mrhiVulkanOrderBytes(recording, command->a, command->c, command->d);
         recording->frames->api->vkCmdFillBuffer(
             recording->slot->commands, mrhiVulkanFrameBuffer(recording, command->a), command->c,
             command->d, command->b == mrhiClearOnes ? UINT32_MAX : 0);

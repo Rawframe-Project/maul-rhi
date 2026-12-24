@@ -95,6 +95,8 @@ A query set is a query pool. Each set a frame writes is reset once before its fi
 
 Each dispatch of a pass is a usage scope of its own, as in WebGPU, so a dispatch the core says must wait ([recording.md](recording.md#which-dispatches-may-overlap)), direct or indirect, follows a memory dependency from compute shader writes to compute shader reads and writes. Without it a GPU overlaps the dispatches, which is meant for those that need not wait; lavapipe, which runs them in order, never shows it.
 
+Copies, buffer clears and query resolves of a pass take effect in their order, as in WebGPU, while Vulkan lets them overlap. The recording keeps the box each of up to 16 resources has been written in (`src/vulkan_writes.h`), and a write that meets its resource's box, or is to one resource more, follows a memory dependency between transfer writes. Uploads beside each other have none. A pass never reads by a copy what it also writes by one, since no part of a resource has both accesses in a pass. `transfers.order` reads wrong bytes on an AMD card without this.
+
 ## Heaps
 
 `bindlessSampling` is granted with descriptor indexing over sampled images and samplers (runtime arrays, partially bound and update-after-bind bindings updatable while pending, non-uniform indexing) and five bound sets; `bindlessHeterogeneous` adds the storage types' equivalents, storage images without a format, and `VK_EXT_mutable_descriptor_type`. The heap sizes are the update-after-bind limits less what four full tables and the color targets may take, since per-stage limits count every set.
