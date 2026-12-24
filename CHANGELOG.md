@@ -14,15 +14,19 @@ buffer or texture placed in it has to wait for the system while it plays.
 **What a program gains, and how.** On Direct3D 12 every buffer and texture used
 to be a request to the system. Now buffers, and textures that are only sampled
 and copied, share blocks of up to 64 MiB, as they already did on Vulkan.
-Without a further word a program still pauses where a new block is needed; call
-`mrhiDevice_ReserveMemory` while you load and it does not. The longest single
-call to make a resource, on an integrated AMD card with Direct3D 12:
+Making one takes microseconds. Where a new block is needed a program still
+pauses, more rarely than before but for longer; call `mrhiDevice_ReserveMemory`
+while you load and it does not. Making 1,300 buffers and textures of 4 KB to
+4 MB with Direct3D 12, three runs each:
 
-| | Longest call |
-|---|---|
-| 0.43.2 | 112 ms |
-| This release | 47 ms |
-| This release, memory reserved | 0.08 ms |
+| | RTX 5080, all | Longest call | Integrated Radeon, all | Longest call |
+|---|---|---|---|---|
+| 0.43.2 | 343 to 379 ms | 1.0 ms | 778 to 1,231 ms | 10 ms |
+| This release | 43 to 60 ms | 2.5 ms | 161 to 304 ms | 49 ms |
+| This release, memory reserved | 9 to 12 ms | 0.1 ms | 5 to 7 ms | 0.2 ms |
+
+Reserving that memory, 1.9 GB, took 40 to 47 ms on the RTX and 130 to 208 ms on
+the Radeon.
 
 Large resources, render targets and storage textures still have memory of their
 own; make those while you load too
