@@ -551,11 +551,19 @@ static void TestSurfaceCaps(void)
     mrhiDestroyInstance(instance);
 }
 
+static uint64_t s_hidden;
+
 static mrhiResult MakeNothing(void* self, const mrhiBufferDef* def, uint64_t* handleOut)
 {
-    mrhiResult status = s_deviceInner->createBuffer(self, def, handleOut);
+    mrhiResult status = s_deviceInner->createBuffer(self, def, &s_hidden);
     *handleOut = 0;
     return status;
+}
+
+// Ends the buffer whose handle MakeNothing kept back.
+static void EndNothing(void* self, uint64_t handle)
+{
+    s_deviceInner->destroyBuffer(self, handle == 0 ? s_hidden : handle);
 }
 
 // What TakeAnything answers, and the budget it names.
@@ -582,6 +590,7 @@ static mrhiResult CreateBreakingDevice(void* self, uint64_t adapter, const mrhiD
         s_deviceInner = deviceOut->vtable;
         s_deviceVtable = *deviceOut->vtable;
         s_deviceVtable.createBuffer = MakeNothing;
+        s_deviceVtable.destroyBuffer = EndNothing;
         s_deviceVtable.submitFrame = TakeAnything;
         deviceOut->vtable = &s_deviceVtable;
     }

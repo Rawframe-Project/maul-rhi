@@ -701,6 +701,69 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     mrhiDestroyDevice(device);
 }
 
+// The references that D3D12's own device has left once a device is
+// destroyed, with an object of each kind alive or with none.
+static ULONG LeftAfter(mrhiInstance* instance, mrhiAdapterId adapter, bool alive)
+{
+    mrhiDeviceDef deviceDef = mrhiDefaultDeviceDef();
+    deviceDef.adapter = adapter;
+    mrhiDevice* device = nullptr;
+    mrhiRequestId opened = {0};
+    mrhiInstanceNotification record;
+    void* native = nullptr;
+    void* queue = nullptr;
+    CHECK(mrhiCreateDevice(instance, &deviceDef, &device, &opened) == mrhi_success &&
+              mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+              record.outcome == mrhi_success &&
+              mrhiDevice_GetD3d12Device(device, &native, &queue) == mrhi_success,
+          "a device");
+    if (native == nullptr)
+    {
+        mrhiDestroyDevice(device);
+        return 0;
+    }
+    mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+    bufferDef.size = 65536;
+    bufferDef.usage = mrhi_bufferStorage;
+    mrhiTextureDef textureDef = mrhiDefaultTextureDef();
+    textureDef.format = mrhi_formatRgba8Unorm;
+    textureDef.width = SIZE;
+    textureDef.height = SIZE;
+    textureDef.usage = mrhi_textureSampled;
+    mrhiViewDef viewDef = mrhiDefaultViewDef();
+    mrhiSamplerDef samplerDef = mrhiDefaultSamplerDef();
+    mrhiQuerySetDef queriesDef = mrhiDefaultQuerySetDef();
+    queriesDef.kind = mrhi_queryOcclusion;
+    queriesDef.count = 1;
+    mrhiBufferId buffer = {0};
+    mrhiTextureId texture = {0};
+    mrhiViewId view = {0};
+    mrhiSamplerId sampler = {0};
+    mrhiQuerySetId queries = {0};
+    if (alive)
+    {
+        CHECK(mrhiCreateBuffer(device, &bufferDef, &buffer) == mrhi_success &&
+                  mrhiCreateTexture(device, &textureDef, &texture) == mrhi_success &&
+                  mrhiCreateSampler(device, &samplerDef, &sampler) == mrhi_success &&
+                  mrhiCreateQuerySet(device, &queriesDef, &queries) == mrhi_success,
+              "an object of each kind");
+        viewDef.texture = texture;
+        CHECK(mrhiCreateView(device, &viewDef, &view) == mrhi_success, "and a view");
+    }
+    ID3D12Device_AddRef((ID3D12Device*)native);
+    mrhiDestroyDevice(device);
+    return ID3D12Device_Release((ID3D12Device*)native);
+}
+
+// A device destroyed while an object of each kind is alive leaves none of
+// them behind, each of which would keep D3D12's own device. The debug layer
+// may keep a reference of its own either way.
+static void CheckLeftAlive(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    ULONG none = LeftAfter(instance, adapter, false);
+    CHECK(LeftAfter(instance, adapter, true) == none, "nothing left behind");
+}
+
 // Blocks an allocator was given back, handed out again as they are to who
 // asks for as many bytes.
 typedef struct Lent
@@ -861,6 +924,7 @@ int main(void)
     {
         CheckDevice(instance, adapter);
         CheckLentMemory(instance, adapter);
+        CheckLeftAlive(instance, adapter);
     }
     else
     {
