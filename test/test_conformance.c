@@ -5870,6 +5870,24 @@ static void CheckFilledSamples(mrhiDevice* device, mrhiFormat format)
     Finish(device, 0);
 }
 
+// Whether the adapter is the Android emulator's SwiftShader, which clears
+// only the first slice of a volume that can also be a target. SwiftShader
+// has mended it since ("Fix vkCmdClearColorImage of 3D images"), so its
+// newer copies on other systems are tested.
+static bool ClearsOneSlice(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+#ifdef __ANDROID__
+    static const char kName[] = "SwiftShader";
+    mrhiAdapterInfo info;
+    return mrhiAdapter_GetInfo(instance, adapter, &info) == mrhi_success &&
+           info.nameLength >= sizeof(kName) - 1 && memcmp(info.name, kName, sizeof(kName) - 1) == 0;
+#else
+    (void)instance;
+    (void)adapter;
+    return false;
+#endif
+}
+
 // On a device that fills transients, every part of one that no pass wrote
 // reads as the contract says, in the first frame and the next, which keeps
 // its memory: textures of every format that is read back, whichever way a
@@ -5928,11 +5946,19 @@ static void CheckFilledTransients(mrhiInstance* instance, mrhiAdapterId adapter,
     CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_success &&
               NextInstance(instance, &record) == mrhi_success && record.outcome == mrhi_success,
           "a device that fills transients");
+    bool oneSlice = ClearsOneSlice(instance, adapter);
     for (int frame = 0; frame < 2; ++frame)
     {
         for (size_t i = 0; i < sizeof(textures) / sizeof(textures[0]); ++i)
         {
             const FilledTexture* f = &textures[i];
+            if (f->kind == mrhi_texture3d && f->filled == FILLED_MAGENTA && oneSlice)
+            {
+                printf("case transfers.filled_transients: without %s, which this SwiftShader "
+                       "clears in its first slice alone\n",
+                       f->what);
+                continue;
+            }
             if (f->format != mrhi_formatBc1RgbaUnorm || features->textureCompressionBc)
             {
                 CHECK(ReadsFilled(device, f), f->what);

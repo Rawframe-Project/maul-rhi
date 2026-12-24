@@ -236,8 +236,9 @@ static void TestGrown(void)
     CHECK(written == 103 && bytes[102] == 0xA5 && bytes[103] == 0,
           "grown since and still within the room: written whole");
     memset(bytes, 0, sizeof(bytes));
-    written = mrhiVulkanExportCache(&pipelines, bytes, 100);
-    CHECK(written > 100 && bytes[100] == 0, "past the room: a greater size, and nothing past it");
+    // The cache fits when its size is asked, and no more when it is written.
+    written = mrhiVulkanExportCache(&pipelines, bytes, 104);
+    CHECK(written > 104 && bytes[104] == 0, "past the room: a greater size, and nothing past it");
 }
 
 static void TestRefusals(void)
