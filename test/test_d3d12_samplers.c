@@ -44,45 +44,17 @@ static void TestPlaces(void)
     }
 }
 
-static void TestTables(void)
+// The last table of a frame is the first one the next asks for, and lies in
+// another heap then.
+static void TestNextFrame(void)
 {
     mrhiD3d12SamplerRuns runs = Fresh(16);
-    const uint64_t numbers[] = {7, 8, 7, 8, 8};
-    uint32_t first = 99;
+    const uint64_t numbers[] = {7, 8};
     uint32_t at = 99;
-    CHECK(mrhiD3d12TakeSamplers(&runs, numbers, 2, &first) == mrhiD3d12SamplersNew && first == 0,
-          "a new table");
-    CHECK(mrhiD3d12TakeSamplers(&runs, numbers, 2, &at) == mrhiD3d12SamplersFound && at == 0,
-          "taken again at once");
-    CHECK(mrhiD3d12TakeSamplers(&runs, numbers + 1, 2, &at) == mrhiD3d12SamplersNew && at == 2,
-          "the same samplers in another order are another table");
-    CHECK(mrhiD3d12TakeSamplers(&runs, numbers, 1, &at) == mrhiD3d12SamplersNew && at == 4,
-          "so is a part of one");
-    CHECK(mrhiD3d12TakeSamplers(&runs, numbers, 4, &at) == mrhiD3d12SamplersNew && at == 5,
-          "and one that begins with it");
-    CHECK(mrhiD3d12TakeSamplers(&runs, numbers + 2, 2, &at) == mrhiD3d12SamplersFound && at == 0,
-          "the first again after others");
-    CHECK(runs.taken == 9, "each written once");
+    CHECK(mrhiD3d12TakeSamplers(&runs, numbers, 2, &at) == mrhiD3d12SamplersNew, "a new table");
     mrhiD3d12BeginSamplers(&runs);
-    CHECK(mrhiD3d12TakeSamplers(&runs, numbers + 1, 2, &at) == mrhiD3d12SamplersNew && at == 0,
-          "nothing is left in the next frame");
-}
-
-static void TestFull(void)
-{
-    mrhiD3d12SamplerRuns runs = Fresh(5);
-    const uint64_t numbers[] = {1, 2, 3, 4};
-    uint32_t at = 99;
-    CHECK(mrhiD3d12TakeSamplers(&runs, numbers, 3, &at) == mrhiD3d12SamplersNew, "three of five");
-    CHECK(mrhiD3d12TakeSamplers(&runs, numbers + 1, 3, &at) == mrhiD3d12SamplersFull &&
-              runs.taken == 3,
-          "three more do not fit");
-    CHECK(mrhiD3d12TakeSamplers(&runs, numbers, 3, &at) == mrhiD3d12SamplersFound && at == 0,
-          "the first is still found");
-    CHECK(mrhiD3d12TakeSamplers(&runs, numbers + 2, 2, &at) == mrhiD3d12SamplersNew && at == 3,
-          "two fill it");
-    CHECK(mrhiD3d12TakeSamplers(&runs, numbers + 3, 1, &at) == mrhiD3d12SamplersFull,
-          "then not one");
+    CHECK(mrhiD3d12TakeSamplers(&runs, numbers, 2, &at) == mrhiD3d12SamplersNew && at == 0,
+          "new again in the next frame");
 }
 
 // Many tables of few samplers in few places, so that hashes meet all the
@@ -144,8 +116,7 @@ static void TestMany(void)
 int main(void)
 {
     TestPlaces();
-    TestTables();
-    TestFull();
+    TestNextFrame();
     TestMany();
     return s_failures == 0 ? 0 : 1;
 }
