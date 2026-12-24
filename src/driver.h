@@ -20,7 +20,7 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 28
+#define MRHI_SPI_VERSION 29
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
 // SPI digest: e25ce64a193c4e9be1c94fd74bda237f855b0841d97c07c2e02cbae85cfcd46f
@@ -275,7 +275,8 @@ typedef struct mrhiDeviceDriverVtable
     uint32_t spiVersion;
     uint32_t size;
     // First in every SPI version, so that the core can destroy a device
-    // whose vtable fails the handshake.
+    // whose vtable fails the handshake. The core destroys everything it
+    // had the device make before it.
     void (*destroy)(void* self);
     // Makes a sampler the core has checked; its handle, never zero.
     mrhiResult (*createSampler)(void* self, const mrhiSamplerDef* def, uint64_t* handleOut);

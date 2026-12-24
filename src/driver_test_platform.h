@@ -48,6 +48,13 @@ void mrhiTestDestroySurface(TestSurfaces* surfaces, uint64_t handle);
 void mrhiTestSurfaceCaps(const TestSurfaces* surfaces, uint64_t surface, uint64_t adapter,
                          mrhiSurfaceCaps* capsOut);
 
+// The bytes a declared texture and a declared buffer take, and their
+// alignment, as the device vtable asks for them.
+void mrhiTestTextureMemory(const void* self, const mrhiTextureDef* def, uint64_t* bytesOut,
+                           uint64_t* alignmentOut);
+void mrhiTestBufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* bytesOut,
+                          uint64_t* alignmentOut);
+
 // A timed surface image the display will report: its frame's tag, its
 // slot in that frame plus one, its swapchain, the time it is shown no
 // earlier than (0 for none), whether its frame has finished, when, in

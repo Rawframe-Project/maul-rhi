@@ -19,6 +19,28 @@
 // nanoseconds.
 #define TEST_GIVE_UP_NS UINT64_C(1000000000)
 
+// A texture's bytes: 4 per texel and sample, doubled for mips; none for
+// a transient texture, as a tile GPU keeps it on chip.
+void mrhiTestTextureMemory(const void* self, const mrhiTextureDef* def, uint64_t* bytesOut,
+                           uint64_t* alignmentOut)
+{
+    (void)self;
+    uint64_t texels = (uint64_t)def->width * def->height * def->depthOrLayers * def->sampleCount;
+    bool transient = (def->usage & mrhi_textureTransient) != 0;
+    *bytesOut = transient ? 0 : texels * 4 * (def->mipLevels > 1 ? 2 : 1);
+    *alignmentOut = 256;
+}
+
+// A buffer's bytes, rounded up to its alignment of 256.
+void mrhiTestBufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* bytesOut,
+                          uint64_t* alignmentOut)
+{
+    (void)self;
+    MRHI_ASSERT(def->size > 0 && def->size % 4 == 0);
+    *bytesOut = (def->size + 255) & ~(uint64_t)255;
+    *alignmentOut = 256;
+}
+
 mrhiResult mrhiTestMakeSurface(TestSurfaces* surfaces, const mrhiChain* source, uint64_t* handleOut)
 {
     if (source->type != mrhi_structSurfaceSourceTest)
