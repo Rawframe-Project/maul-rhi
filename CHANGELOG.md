@@ -7,21 +7,80 @@ may change the API, the ABI and every data format.
 
 ## [0.43.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.42.0...v0.43.0) (2026-12-24)
 
+This release mends how depth is read on Vulkan while a pass also tests it, and
+makes the shader cook refuse shaders that a browser would refuse.
 
-### ⚠ BREAKING CHANGES
+**What a program may have to change.**
 
-* **graph:** a native pass on Vulkan finds a sampled texture whose format has depth or stencil in `VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL`: name that layout to the library it calls, and leave the texture in it. A driver built outside the tree is built again for driver interface 28. In a pass with a read-only depth target it binds everything the pass samples of the target's texture as `mrhi_stateDepthRead`, not only the target's own mip and layer.
-* **tools:** `tools/mrhi_container.py` refuses a shader that reads a texture of a sample type other than `float` through a filtering sampler. If every format bound there can be filtered, say the sample type `float` in the reflection. Otherwise make the sampler `non_filtering` and bind a sampler that filters nothing, as the slot refuses a linear one, or load the texture without a sampler. It also refuses a texture and its sampler in one slot: give each its own. A project that copies the cook's files copies `tools/shader_pairs.py` too.
+- **A native pass on Vulkan that samples a depth texture** finds it in
+  `VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL`, where it was
+  `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL`. Name that layout to the library
+  you call, such as FSR or DLSS, and leave the texture in it. Color textures
+  are as they were.
+- **A shader the cook refuses now** reads a texture whose sample type is not
+  `float` through a `filtering` sampler, or has a texture and its sampler in
+  one slot. The first entry below says what to do.
 
-### Added
+**A project that copies the cook's files** copies `tools/shader_pairs.py`
+beside `tools/mrhi_container.py`. Containers need not be cooked again: their
+format is as it was.
 
-* **tools:** refuse a filtering sampler on a texture that is not float ([#757](https://github.com/Rawframe-Project/maul-rhi/issues/757)) ([9544617](https://github.com/Rawframe-Project/maul-rhi/commit/9544617552498f143f85c03e7b0614f7f587b76c)), closes [#745](https://github.com/Rawframe-Project/maul-rhi/issues/745)
+**Drivers built outside the tree have to be built again** for version 28 of the
+driver interface. In a pass with a read-only depth target, such a driver binds
+everything the pass samples of the target's texture as `mrhi_stateDepthRead`,
+not only the target's own mip and layer. Programs have to be compiled again, as
+for every release before 1.0. `contract_version` rises to 59.
 
+### Changed
+
+- **Breaking:** `tools/mrhi_container.py` refuses a shader that reads a texture
+  of a sample type other than `float` through a filtering sampler. WebGPU
+  refuses its pipeline, and on other drivers a device may not filter the
+  format. If every format you bind there can be filtered, say the sample type
+  `float` in the reflection. Otherwise make the sampler `non_filtering` and
+  bind one that filters nothing, as the slot refuses a linear one, or load the
+  texture without a sampler. A slot that holds a texture and its sampler in one
+  (`sampler2D` in GLSL) is refused too: give each its own. Textures and
+  samplers of a heap are not looked at.
+  ([#757](https://github.com/Rawframe-Project/maul-rhi/pull/757),
+  part of [#745](https://github.com/Rawframe-Project/maul-rhi/issues/745))
+- **Breaking:** on Vulkan, a texture with depth or stencil that is only read is
+  in `VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL`, which a native pass
+  sees. The Vulkan driver now needs `separateDepthStencilLayouts`, a feature
+  every Vulkan 1.2 device has.
+  ([#761](https://github.com/Rawframe-Project/maul-rhi/pull/761))
+- The guide says that what a pass declares holds for all its dispatches
+  together: one that writes a texture and one that samples it belong in two
+  passes ([frames](https://github.com/Rawframe-Project/maul-rhi/blob/v0.43.0/docs/user/frames.md)).
+  The rule is not new.
+  ([#755](https://github.com/Rawframe-Project/maul-rhi/pull/755),
+  closes [#746](https://github.com/Rawframe-Project/maul-rhi/issues/746))
 
 ### Fixed
 
-* **graph:** read all that a pass samples of its depth target alike ([#761](https://github.com/Rawframe-Project/maul-rhi/issues/761)) ([a0149a4](https://github.com/Rawframe-Project/maul-rhi/commit/a0149a4864e586ad06f21933a890ca466a61b7d0)), closes [#756](https://github.com/Rawframe-Project/maul-rhi/issues/756) [#762](https://github.com/Rawframe-Project/maul-rhi/issues/762)
-* **vulkan:** end a read-only depth target without writing it ([#760](https://github.com/Rawframe-Project/maul-rhi/issues/760)) ([a0268ee](https://github.com/Rawframe-Project/maul-rhi/commit/a0268eef854f87b1e80121bff35188916f6a6ee0)), closes [#758](https://github.com/Rawframe-Project/maul-rhi/issues/758)
+- A pass with a read-only depth target may sample any mip or layer of the
+  target's texture, through as many accesses as it likes. Before, two accesses
+  that met could be refused with `mrhi_errorInvalid` though nothing was
+  written. On Vulkan, a mip or layer beside the target was read in the wrong
+  image layout, and so was the target itself through a heap. A program whose
+  depth textures have one mip and one layer, and that uses no heap, did not
+  meet this.
+  ([#761](https://github.com/Rawframe-Project/maul-rhi/pull/761),
+  closes [#756](https://github.com/Rawframe-Project/maul-rhi/issues/756))
+- On Vulkan, sampling the depth or the stencil of a texture that has both no
+  longer breaks a rule of Vulkan: the driver did not enable the feature that
+  lets it move one without the other.
+  ([#761](https://github.com/Rawframe-Project/maul-rhi/pull/761),
+  closes [#762](https://github.com/Rawframe-Project/maul-rhi/issues/762))
+- On Vulkan, a read-only depth target is no longer written when its pass ends.
+  Nothing waited for that write, so passes that only read the same depth, one
+  after another, had a hazard between them.
+  ([#760](https://github.com/Rawframe-Project/maul-rhi/pull/760),
+  closes [#758](https://github.com/Rawframe-Project/maul-rhi/issues/758))
+
+No wrong picture is known from any of the three faults on Vulkan.
+`conformance/mustpass/spi-28.txt` has two new cases for them,
+`hazards.depth_reads` and `binding.heap_depth`.
 
 ## [0.42.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.41.2...v0.42.0) (2026-12-24)
 
@@ -76,7 +135,7 @@ nothing. `contract_version` rises to 58.
   and each change of the table took places anew, so 512 changes of a table of
   four used them up. Now a table counts once in a frame however often it is
   set, and samplers of the same settings count as one. In the game this was
-  found in, an evening with 18 lamps that cast shadows asked for up to 2,054
+  found in, an evening with 18 lamps that asked for shadows needed up to 2,054
   places and had frames refused; with this change it takes 65 at the most, in
   2,840 frames. A frame whose different tables need more places together than
   there are is still refused with `mrhi_errorCapacity`;
