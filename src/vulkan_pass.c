@@ -32,13 +32,18 @@ static const mrhiDriverResource* Find(const mrhiDriverFrame* frame, uint32_t ind
 mrhiVulkanFrameTexture mrhiVulkanFrameImage(const mrhiVulkanRecording* recording, uint32_t index1)
 {
     const mrhiDriverResource* resource = Find(recording->frame, index1);
-    mrhiVulkanFrameTexture texture = {.def = resource->texture, .lasting = true};
+    mrhiVulkanFrameTexture texture = {
+        .def = resource->texture,
+        .usage = mrhiVulkanImageUsage(resource->texture->usage, resource->texture->format),
+        .lasting = true,
+    };
     if (resource->kind == mrhiDriverDeviceTexture)
     {
         const mrhiVulkanTexture* object =
             &recording->frames->objects->textures[resource->handle - 1];
         texture.image = object->image;
         texture.number = object->number;
+        texture.usage = object->usage;
         texture.lasting = !object->adopted || !object->ended;
     }
     else if (resource->kind == mrhiDriverSurfaceImage)
@@ -53,6 +58,7 @@ mrhiVulkanFrameTexture mrhiVulkanFrameImage(const mrhiVulkanRecording* recording
         const mrhiVulkanTransient* transient = &recording->slot->transients.used[index1 - 1];
         texture.image = transient->image;
         texture.number = transient->number;
+        texture.usage = mrhiVulkanImageUsage(resource->usage, resource->texture->format);
     }
     return texture;
 }

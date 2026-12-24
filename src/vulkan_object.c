@@ -103,6 +103,7 @@ mrhiResult mrhiVulkanCreateTexture(mrhiVulkanObjects* objects, const mrhiTexture
         *made = (mrhiVulkanTexture){
             .image = (VkImage)adopt->image,
             .number = mrhiVulkanNumberImages(objects->frameViews, 1),
+            .usage = mrhiVulkanImageUsage(def->usage, def->format),
             .adopted = true,
         };
         mrhiVulkanName(objects->api, objects->device, VK_OBJECT_TYPE_IMAGE,
@@ -132,6 +133,7 @@ mrhiResult mrhiVulkanCreateTexture(mrhiVulkanObjects* objects, const mrhiTexture
         return status;
     }
     made->number = mrhiVulkanNumberImages(objects->frameViews, 1);
+    made->usage = image.info.usage;
     mrhiVulkanName(objects->api, objects->device, VK_OBJECT_TYPE_IMAGE,
                    MRHI_VULKAN_HANDLE(made->image), def->label, def->labelLength);
     *handleOut = handle;

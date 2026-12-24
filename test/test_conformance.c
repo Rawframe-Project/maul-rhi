@@ -695,6 +695,7 @@ static Case s_cases[] = {
     {"hazards.read_states", 0, 0},
     {"hazards.dispatches", 0, 0},
     {"hazards.depth_reads", 0, 0},
+    {"hazards.lone_usages", 0, 0},
     {"transfers.round_trip", 0, 0},
     {"transfers.clear", 0, 0},
     {"transfers.zeroed_buffers", 0, 0},
@@ -6860,6 +6861,151 @@ static void CheckSharedTextures(mrhiInstance* instance, mrhiAdapterId adapter)
     mrhiDestroyDevice(maker);
 }
 
+// The usages a texture of the graph may have, each with the access it is
+// for and the class of pass that can make it beside graphics.
+typedef struct LoneUsage
+{
+    mrhiTextureUsage usage;
+    mrhiAccessKind access;
+    mrhiPassClass passClass;
+} LoneUsage;
+
+static const LoneUsage s_loneUsages[] = {
+    {mrhi_textureCopyDestination, mrhi_accessCopyDestination, mrhi_passTransfer},
+    {mrhi_textureSampled, mrhi_accessSampled, mrhi_passAsyncCompute},
+    {mrhi_textureStorage, mrhi_accessStorageWrite, mrhi_passAsyncCompute},
+    {mrhi_textureRenderTarget, 0, mrhi_passGraphics},
+    {mrhi_textureCopySource, mrhi_accessCopySource, mrhi_passTransfer},
+};
+#define LONE_USAGES (sizeof(s_loneUsages) / sizeof(s_loneUsages[0]))
+
+// A pass that uses a texture one way and records nothing, so that the
+// driver only moves it there: a target by its first mip and layer, any
+// other access by the last alone or by all of it.
+static mrhiPassId UsePass(mrhiDevice* device, mrhiResourceId texture, mrhiFormat format,
+                          const LoneUsage* use, bool own, bool whole)
+{
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.neverCull = true;
+    mrhiAccess access = Whole(texture, use->access);
+    if (!whole)
+    {
+        access.range.baseMip = 1;
+        access.range.mipCount = 1;
+        access.range.baseLayer = 1;
+        access.range.layerCount = 1;
+    }
+    if (use->usage != mrhi_textureRenderTarget)
+    {
+        def.passClass = own ? use->passClass : mrhi_passGraphics;
+        def.accesses = &access;
+        def.accessCount = 1;
+    }
+    else if (format == mrhi_formatDepth32Float || format == mrhi_formatDepthStencil)
+    {
+        def.depthTarget = (mrhiDepthTarget){.resource = texture, .depthLoad = mrhi_loadClear};
+        def.depthTarget.stencilLoad =
+            format == mrhi_formatDepthStencil ? mrhi_loadClear : def.depthTarget.stencilLoad;
+    }
+    else
+    {
+        def.colorTargets[0] = (mrhiColorTarget){.resource = texture, .load = mrhi_loadClear};
+        def.colorTargetCount = 1;
+    }
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a pass that uses it");
+    return pass;
+}
+
+// One frame that takes a texture, or a transient for none, through each of
+// the usages, in the order listed or the other way, a part first and then
+// the whole. A transient is written whole before anything reads it.
+static void WalkUsages(mrhiDevice* device, mrhiTextureId made, const mrhiTextureDef* def,
+                       bool turned, bool seal)
+{
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId texture = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame");
+    if (made.index1 != 0)
+    {
+        CHECK(mrhiImportTexture(device, made, &texture) == mrhi_success, "the texture");
+        CHECK(!seal || mrhiResource_Seal(device, texture) == mrhi_success, "to end sealed");
+    }
+    else
+    {
+        mrhiTextureDef declared = *def;
+        declared.usage = 0;
+        CHECK(mrhiDeclareTexture(device, &declared, &texture) == mrhi_success, "a transient");
+    }
+    mrhiPassId passes[2 * LONE_USAGES] = {{0}};
+    uint32_t count = 0;
+    for (size_t i = 0; i < LONE_USAGES; ++i)
+    {
+        const LoneUsage* use = &s_loneUsages[turned ? LONE_USAGES - 1 - i : i];
+        if ((def->usage & use->usage) != 0)
+        {
+            bool part = made.index1 != 0 || count > 0;
+            passes[count++] = UsePass(device, texture, def->format, use, turned, !part);
+            passes[count++] = UsePass(device, texture, def->format, use, turned, true);
+        }
+    }
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    for (uint32_t p = 0; p < count; ++p)
+    {
+        CHECK(mrhiPass_Begin(device, passes[p]) == mrhi_success &&
+                  mrhiPass_End(device, passes[p]) == mrhi_success,
+              "a pass that records nothing");
+    }
+    Finish(device, 0);
+}
+
+// Every texture is good for each set of usages it can be made with, alone
+// and together: the driver moves it through all of them, back and forth,
+// on the queues the passes ask for. What it does wrong, the API's own
+// validation says.
+static void CheckLoneUsages(mrhiDevice* device, bool seals)
+{
+    static const mrhiFormat formats[] = {mrhi_formatRgba8Unorm, mrhi_formatR32Uint,
+                                         mrhi_formatDepth32Float, mrhi_formatDepthStencil};
+    uint32_t walked = 0;
+    for (size_t f = 0; f < sizeof(formats) / sizeof(formats[0]); ++f)
+    {
+        for (uint32_t set = 1; set < 1u << LONE_USAGES; ++set)
+        {
+            mrhiTextureDef def = mrhiDefaultTextureDef();
+            def.format = formats[f];
+            def.kind = mrhi_texture2dArray;
+            def.width = 8;
+            def.height = 8;
+            def.depthOrLayers = 2;
+            def.mipLevels = 2;
+            def.usage = 0;
+            for (size_t i = 0; i < LONE_USAGES; ++i)
+            {
+                def.usage |= (set & (1u << i)) != 0 ? s_loneUsages[i].usage : 0;
+            }
+            mrhiTextureId texture = {0};
+            mrhiResult status = mrhiCreateTexture(device, &def, &texture);
+            CHECK(status == mrhi_success || status == mrhi_errorUnsupported, "made or refused");
+            if (status != mrhi_success)
+            {
+                continue;
+            }
+            WalkUsages(device, texture, &def, false, false);
+            WalkUsages(device, texture, &def, true,
+                       seals && (def.usage & mrhi_textureSampled) != 0);
+            CHECK(mrhiDestroyTexture(device, texture) == mrhi_success, "destroyed");
+            if ((def.usage & mrhi_textureCopyDestination) != 0)
+            {
+                WalkUsages(device, (mrhiTextureId){0}, &def, false, false);
+            }
+            ++walked;
+        }
+    }
+    // The depth formats take every set without the storage usage.
+    CHECK(walked >= 30, "most sets of usages made");
+}
+
 static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, const mrhiFeatures* asked)
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
@@ -6897,6 +7043,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, const mrh
         CheckDepthReads(device, mrhi_formatDepthStencil, false);
         CheckDepthReads(device, mrhi_formatDepthStencil, true);
     });
+    RUN("hazards.lone_usages", CheckLoneUsages(device, asked->bindlessSampling));
     RUN("binding.dispatch_past_limit", CheckDispatchPastLimit(device));
     RUN("api.pipelines", CheckPipelines(device));
     RUN("transfers.round_trip", CheckRoundTrip(device));

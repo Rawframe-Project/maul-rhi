@@ -86,13 +86,15 @@ typedef struct mrhiVulkanRecording
     VkResult result;
 } mrhiVulkanRecording;
 
-// A frame resource's image with its number, and def, and whether a view of it may outlive
-// the frame; and its buffer.
+// A frame resource's image with its number, its def, the usage it was
+// made with and whether a view of it may outlive the frame; and its
+// buffer.
 typedef struct mrhiVulkanFrameTexture
 {
     VkImage image;
     uint64_t number;
     const mrhiTextureDef* def;
+    VkImageUsageFlags usage;
     bool lasting;
 } mrhiVulkanFrameTexture;
 

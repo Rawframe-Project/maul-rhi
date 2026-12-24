@@ -45,6 +45,7 @@ hazards.frame_memory
 hazards.read_states
 hazards.dispatches
 hazards.depth_reads
+hazards.lone_usages
 transfers.round_trip
 transfers.clear
 transfers.zeroed_buffers

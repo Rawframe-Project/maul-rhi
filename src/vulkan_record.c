@@ -276,6 +276,8 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
         // surface image's acquire and the slot's last frame, which may have
         // used the same transient, only through a stage it waits for itself.
         from.stages = from.stages == VK_PIPELINE_STAGE_2_NONE ? to.stages : from.stages;
+        MRHI_ASSERT((mrhiVulkanLayoutUsage(before.layout) & ~texture.usage) == 0 &&
+                    (mrhiVulkanLayoutUsage(after.layout) & ~texture.usage) == 0);
         batch->images[batch->imageCount++] = (VkImageMemoryBarrier2){
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
             .srcStageMask = from.stages,
