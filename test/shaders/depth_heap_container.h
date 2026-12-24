@@ -5,7 +5,7 @@
 // from test/shaders/depth_heap.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:5fa5d1bbc8612807be7f87ae35659c71656a6231c3f27db3c80668450802ded9
+// inputs sha256:789b4b48135a86bd71c7c4b1c2090f704782b50520d772fde53ff49c071c161e
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0
