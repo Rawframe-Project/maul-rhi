@@ -5,6 +5,76 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.41.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.41.1...v0.41.2) (2026-12-24)
+
+This release lets the dispatches of a pass run at the same time where they
+share nothing that is written, and takes the library's own work from between
+indirect dispatches. Their results stay the same; only the time changes.
+It also mends the pipeline cache on two software drivers of Vulkan.
+
+**Drivers built outside the tree have to be built again:** the driver
+interface is at version 26, and one built for another version is refused when
+it is opened. What is new in it is named below, and a driver may ignore it.
+Programs have to be compiled again, as for every release before 1.0, and need
+no other change; shader cooks need none. `contract_version` stays at 57.
+
+### Fixed
+
+- On Vulkan the pipeline cache is written right on two software drivers, which
+  0.40.0 to 0.41.1 got wrong. Cards' own drivers were not affected.
+  On Android's emulator `mrhiDevice_GetPipelineCache` answered
+  `mrhi_errorCapacity` for any room but the exact one, each time with a size
+  one byte above the room given, so a program that made that room and asked
+  again never came to an end. On Mesa's lavapipe it told the whole room as the
+  cache's size, and the bytes the program's memory held before became the end
+  of the cache: if a program sent such a file on, those bytes went with it.
+  Now the size told is the cache's own on both.
+  A cache of an earlier release is refused with `mrhi_errorVersion`, as after
+  every update, so pipelines are built anew once and no such cache is read.
+  ([#751](https://github.com/Rawframe-Project/maul-rhi/pull/751),
+  closes [#750](https://github.com/Rawframe-Project/maul-rhi/issues/750))
+
+### Changed
+
+- The dispatches of a pass overlap on Vulkan, Direct3D 12 and Metal where none
+  of them writes what another reads or writes. Until now each waited for the
+  one before it. The library compares what their binding tables name: buffers
+  by the ranges bound, textures whole. In doubt a dispatch waits, as one does
+  whose shader uses storage through a heap. A frame of 48 particle effects
+  that waited 3.7 ms for the GPU waits 0.23 on an M5 Pro, and on an integrated
+  AMD card 2.2 in place of 5.1 ms on Direct3D 12 and 2.5 in place of 6.2 on
+  Vulkan.
+  On an RTX 5080 a whole frame of 48 effects of 256 particles takes 1.6 in
+  place of 4.8 ms on Direct3D 12 and 2.5 in place of 5.6 on Vulkan, against
+  0.41.1: medians of 600 frames of one start each. With 4,096 particles an
+  effect it waits 0.36 in place of 3.3 ms for the GPU on Direct3D 12 and 0.64
+  in place of 3.6 on Vulkan: medians of three starts each of one build, with
+  the overlap and without. Another program used the card at times.
+  Dispatches that each have a pass of their own gain nothing.
+  Two habits help: bind the range of a buffer a dispatch uses, not all of it,
+  and record what is independent side by side
+  ([frames](https://github.com/Rawframe-Project/maul-rhi/blob/v0.41.2/docs/user/frames.md)).
+  Recording a dispatch with its table takes 55 to 90 ns on the CPU where it
+  took 40, and 335 for each of 1,000 that write shuffled ranges of one buffer.
+  For drivers built outside the tree: `d` of a dispatch's record says whether
+  it waits for all before it (0) or may overlap those since the last that
+  waits (1). A driver that takes each for 0 stays right.
+  `conformance/mustpass/spi-26.txt` has the new case `hazards.dispatches`.
+  ([#741](https://github.com/Rawframe-Project/maul-rhi/pull/741),
+  closes [#728](https://github.com/Rawframe-Project/maul-rhi/issues/728))
+- On Vulkan and Direct3D 12 the library checks the counts of all of a pass's
+  indirect dispatches before the first, not each right before its dispatch.
+  On an integrated AMD card a pass of 200 such dispatches waits 0.28 in place
+  of 0.51 ms for the GPU on Direct3D 12, and 0.34 in place of 0.69 on Vulkan,
+  each still waiting for the one before it.
+  ([#738](https://github.com/Rawframe-Project/maul-rhi/pull/738),
+  closes [#736](https://github.com/Rawframe-Project/maul-rhi/issues/736),
+  [#731](https://github.com/Rawframe-Project/maul-rhi/issues/731))
+
+For anyone who runs the conformance suite: `MAUL_RHI_ADAPTER` keeps a run to
+the one adapter whose name holds that text
+([#737](https://github.com/Rawframe-Project/maul-rhi/pull/737)).
+
 ## [0.41.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.41.0...v0.41.1) (2026-12-23)
 
 This release mends the shader tools, which could cook a shader that gives
