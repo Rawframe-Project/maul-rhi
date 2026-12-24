@@ -58,11 +58,13 @@ static DispatchFn s_dispatch;
 static IndirectFn s_indirect;
 // The indirect draws or dispatches a frame recorded, how many a pass has,
 // the barriers, copies and dispatches since the last of them, those that
-// lay between two of one pass, and those before each of the first ones.
+// lay between two of one pass, all dispatches, and what came before each of
+// the first draws or dispatches.
 static uint32_t s_draws;
 static uint32_t s_perPass;
 static uint32_t s_since;
 static uint32_t s_between;
+static uint32_t s_dispatches;
 static uint32_t s_before[RUN_ALL];
 
 // The single draws of a pass, half from each of two buffers, and with the
@@ -100,6 +102,7 @@ static void STDMETHODCALLTYPE Copy(ID3D12GraphicsCommandList* list, ID3D12Resour
 static void STDMETHODCALLTYPE Dispatch(ID3D12GraphicsCommandList* list, UINT x, UINT y, UINT z)
 {
     ++s_since;
+    ++s_dispatches;
     s_dispatch(list, x, y, z);
 }
 
@@ -454,6 +457,7 @@ static void ClearCounts(void)
     s_draws = 0;
     s_since = 0;
     s_between = 0;
+    s_dispatches = 0;
 }
 
 // Two passes of indirect dispatches: those of the first share nothing and
@@ -467,31 +471,72 @@ static void CheckDispatches(mrhiDevice* device)
     CheckRunWaits(s_before);
 }
 
+static mrhiResourceId Import(mrhiDevice* device, mrhiBufferId buffer)
+{
+    mrhiResourceId resource = {0};
+    CHECK(mrhiImportBuffer(device, buffer, &resource) == mrhi_success, "a buffer imported");
+    return resource;
+}
+
+// Submits the open frame and waits for it.
+static void FinishFrame(mrhiDevice* device)
+{
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success &&
+              mrhiRequest_WaitFrame(device, token, UINT64_C(10000000000)) == mrhi_success,
+          "the frame finished");
+    mrhiDeviceNotification record;
+    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+    {
+        CHECK(record.outcome == mrhi_success, "an answer a success");
+    }
+}
+
+static mrhiBufferId MakeArguments(mrhiDevice* device, const mrhiBufferDef* def)
+{
+    mrhiBufferId buffer = {0};
+    CHECK(mrhiCreateBuffer(device, def, &buffer) == mrhi_success, "a buffer of arguments");
+    return buffer;
+}
+
+static void WriteArguments(mrhiDevice* device, mrhiPassId pass, const mrhiResourceId* buffers,
+                           const void* bytes, size_t size)
+{
+    CHECK(mrhiPass_Begin(device, pass) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, pass, buffers[0], 0, bytes, size) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, pass, buffers[1], 0, bytes, size) == mrhi_success &&
+              mrhiPass_End(device, pass) == mrhi_success,
+          "written");
+}
+
 // Two passes of indirect draws and multi-draws from two buffers, whose
 // vertex entry reads the vertex's number: the driver's own work for a
-// pass's draws comes before the first.
-static void CheckDraws(mrhiDevice* device)
+// pass's draws comes before the first. It writes the records of every draw
+// again, in dispatches; those of sealed buffers, written a frame before,
+// as well.
+static void CheckDraws(mrhiDevice* device, bool sealed)
 {
     mrhiShaderId shader = {0};
     mrhiGraphicsPipelineId pipeline = {0};
     CHECK(MakeTriangle(device, &shader, &pipeline), "a pipeline reading the vertex's number");
     mrhiFrameDef frameDef = mrhiDefaultFrameDef();
-    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "a frame");
     static const uint32_t kArguments[DRAWS][4] = {{3, 1, 0, 0}, {3, 1, 0, 0}, {3, 1, 0, 0},
                                                   {3, 1, 0, 0}, {3, 1, 0, 0}, {3, 1, 0, 0},
                                                   {3, 1, 0, 0}, {3, 1, 0, 0}};
     mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
     bufferDef.size = sizeof(kArguments);
+    bufferDef.usage = mrhi_bufferIndirect | mrhi_bufferCopyDestination;
+    const mrhiBufferId lasting[2] = {MakeArguments(device, &bufferDef),
+                                     MakeArguments(device, &bufferDef)};
     mrhiTextureDef targetDef = mrhiDefaultTextureDef();
     targetDef.format = mrhi_formatRgba8Unorm;
     targetDef.width = 8;
     targetDef.height = 8;
     mrhiResourceId buffers[2] = {{0}};
     mrhiResourceId target = {0};
-    CHECK(mrhiDeclareBuffer(device, &bufferDef, &buffers[0]) == mrhi_success &&
-              mrhiDeclareBuffer(device, &bufferDef, &buffers[1]) == mrhi_success &&
-              mrhiDeclareTexture(device, &targetDef, &target) == mrhi_success,
-          "two buffers and a target");
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "a frame");
+    buffers[0] = Import(device, lasting[0]);
+    buffers[1] = Import(device, lasting[1]);
     mrhiAccess accesses[2];
     for (uint32_t i = 0; i < 2; ++i)
     {
@@ -507,6 +552,21 @@ static void CheckDraws(mrhiDevice* device)
     writeDef.accessCount = 2;
     mrhiPassId write = {0};
     CHECK(mrhiAddPass(device, &writeDef, &write) == mrhi_success, "a pass writing them");
+    if (sealed)
+    {
+        CHECK(mrhiResource_Seal(device, buffers[0]) == mrhi_success &&
+                  mrhiResource_Seal(device, buffers[1]) == mrhi_success &&
+                  mrhiDevice_CompileFrame(device) == mrhi_success,
+              "sealed at the frame's end");
+        WriteArguments(device, write, buffers, kArguments, sizeof(kArguments));
+        FinishFrame(device);
+        CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "the next frame");
+        buffers[0] = Import(device, lasting[0]);
+        buffers[1] = Import(device, lasting[1]);
+        accesses[0].resource = buffers[0];
+        accesses[1].resource = buffers[1];
+    }
+    CHECK(mrhiDeclareTexture(device, &targetDef, &target) == mrhi_success, "a target");
     accesses[0].kind = mrhi_accessIndirect;
     accesses[1].kind = mrhi_accessIndirect;
     mrhiPassDef drawDef = mrhiDefaultPassDef();
@@ -520,13 +580,10 @@ static void CheckDraws(mrhiDevice* device)
               mrhiAddPass(device, &drawDef, &draws[1]) == mrhi_success &&
               mrhiDevice_CompileFrame(device) == mrhi_success,
           "two passes drawing from them");
-    CHECK(mrhiPass_Begin(device, write) == mrhi_success &&
-              mrhiPass_WriteBuffer(device, write, buffers[0], 0, kArguments, sizeof(kArguments)) ==
-                  mrhi_success &&
-              mrhiPass_WriteBuffer(device, write, buffers[1], 0, kArguments, sizeof(kArguments)) ==
-                  mrhi_success &&
-              mrhiPass_End(device, write) == mrhi_success,
-          "written");
+    if (!sealed)
+    {
+        WriteArguments(device, write, buffers, kArguments, sizeof(kArguments));
+    }
     for (uint32_t p = 0; p < 2; ++p)
     {
         static const float kRed[4] = {1.0f, 0.0f, 0.0f, 1.0f};
@@ -548,23 +605,18 @@ static void CheckDraws(mrhiDevice* device)
     }
     ClearCounts();
     s_perPass = PASS_DRAWS;
-    mrhiRequestId token = {0};
-    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success &&
-              mrhiRequest_WaitFrame(device, token, UINT64_C(10000000000)) == mrhi_success,
-          "the frame finished");
-    mrhiDeviceNotification record;
-    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
-    {
-        CHECK(record.outcome == mrhi_success, "an answer a success");
-    }
+    FinishFrame(device);
     CHECK(s_draws == 2 * PASS_DRAWS, "every draw recorded");
+    CHECK(s_listTable == nullptr || s_dispatches >= 2, "each pass's records written again");
     if (s_between != 0)
     {
         printf("%u barriers, copies and dispatches between draws\n", s_between);
         CHECK(false, "a pass's own work before its first draw");
     }
     CHECK(mrhiDestroyGraphicsPipeline(device, pipeline) == mrhi_success &&
-              mrhiDestroyShader(device, shader) == mrhi_success,
+              mrhiDestroyShader(device, shader) == mrhi_success &&
+              mrhiDestroyBuffer(device, lasting[0]) == mrhi_success &&
+              mrhiDestroyBuffer(device, lasting[1]) == mrhi_success,
           "destroyed");
 }
 
@@ -607,7 +659,13 @@ int main(void)
     {
         Hook(device);
         CheckBuffer(device);
-        CheckDraws(device);
+        CheckDraws(device, false);
+        mrhiFeatures features;
+        CHECK(mrhiDevice_GetFeatures(device, &features) == mrhi_success, "the features");
+        if (features.bindlessSampling)
+        {
+            CheckDraws(device, true);
+        }
         CheckDispatches(device);
         if (s_listTable != nullptr)
         {
