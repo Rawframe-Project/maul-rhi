@@ -499,13 +499,22 @@ static const mrhiDeviceDriverVtable s_vtable = {
 static void ReadPhysical(VulkanDevice* device, VkPhysicalDeviceMemoryProperties* memoryOut)
 {
     const mrhiVulkan* vulkan = device->vulkan;
-    VkPhysicalDeviceProperties2 properties = {.sType =
-                                                  VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    VkPhysicalDeviceVulkan13Properties properties13 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
+    VkPhysicalDeviceVulkan11Properties properties11 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES, .pNext = &properties13};
+    VkPhysicalDeviceProperties2 properties = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &properties11};
     vulkan->vkGetPhysicalDeviceProperties2(device->physical, &properties);
     device->timestampPeriod = (double)properties.properties.limits.timestampPeriod;
     device->granularity = properties.properties.limits.bufferImageGranularity;
     device->objects.maxAnisotropy = properties.properties.limits.maxSamplerAnisotropy;
     device->pipelines.properties = properties.properties;
+    // A buffer needs an allocation as large.
+    VkDeviceSize largest = properties13.maxBufferSize < properties11.maxMemoryAllocationSize
+                               ? properties13.maxBufferSize
+                               : properties11.maxMemoryAllocationSize;
+    device->sharing.vertexRoom = mrhiVertexRoomOf(properties.properties.vendorID, largest);
     device->atom = properties.properties.limits.nonCoherentAtomSize;
     *memoryOut = (VkPhysicalDeviceMemoryProperties){0};
     vulkan->vkGetPhysicalDeviceMemoryProperties(device->physical, memoryOut);

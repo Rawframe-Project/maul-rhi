@@ -549,21 +549,57 @@ static void SetState(mrhiVulkanRecording* recording, const mrhiCommand* command)
     }
 }
 
-static void BindBuffer(const mrhiVulkanRecording* recording, const mrhiCommand* command)
+static void BindBuffer(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
-    VkBuffer buffer = mrhiVulkanFrameBuffer(recording, (uint32_t)command->b);
-    VkCommandBuffer commands = recording->slot->commands;
     if (command->type == mrhiCommandIndexBuffer)
     {
         VkIndexType type =
             command->a == mrhi_indexUint16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
-        recording->frames->api->vkCmdBindIndexBuffer(commands, buffer, command->c, type);
+        recording->frames->api->vkCmdBindIndexBuffer(
+            recording->slot->commands, mrhiVulkanFrameBuffer(recording, (uint32_t)command->b),
+            command->c, type);
         return;
     }
-    const VkDeviceSize offset = command->c;
-    const VkDeviceSize size = command->d;
-    recording->frames->api->vkCmdBindVertexBuffers2(commands, command->a, 1, &buffer, &offset,
-                                                    &size, nullptr);
+    MRHI_ASSERT(command->a < MRHI_VULKAN_VERTEX_BUFFERS);
+    recording->vertices[command->a] = (mrhiVulkanVertices){
+        .object = (uint32_t)command->b, .offset = command->c, .size = command->d};
+    recording->vertexSlots =
+        command->a + 1 > recording->vertexSlots ? command->a + 1 : recording->vertexSlots;
+    recording->verticesChanged = true;
+}
+
+// Binds the vertex buffers set since the last draw, and those whose size
+// to give is another under the pipeline set since.
+static void BindVertices(mrhiVulkanRecording* recording)
+{
+    if (!recording->verticesChanged ||
+        recording->pipeline->bindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS)
+    {
+        return;
+    }
+    recording->verticesChanged = false;
+    for (uint32_t i = 0; i < recording->vertexSlots; ++i)
+    {
+        mrhiVulkanVertices* vertices = &recording->vertices[i];
+        if (vertices->object == 0)
+        {
+            continue;
+        }
+        const uint64_t made =
+            mrhiVertexBytes(recording->frame->resources[vertices->object - 1].size,
+                            &recording->frames->sharing->vertexRoom);
+        const VkDeviceSize given = mrhiVertexRange(vertices->offset, vertices->size, made,
+                                                   &recording->pipeline->elements[i]);
+        if (vertices->bound && vertices->given == given)
+        {
+            continue;
+        }
+        vertices->bound = true;
+        vertices->given = given;
+        VkBuffer buffer = mrhiVulkanFrameBuffer(recording, vertices->object);
+        recording->frames->api->vkCmdBindVertexBuffers2(recording->slot->commands, i, 1, &buffer,
+                                                        &vertices->offset, &given, nullptr);
+    }
 }
 
 // A counted multi-draw from its count; or, without one, every record, in
@@ -597,6 +633,7 @@ static void Draw(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     const mrhiVulkanDevice* api = recording->frames->api;
     VkCommandBuffer commands = recording->slot->commands;
+    BindVertices(recording);
     switch (command->type)
     {
     case mrhiCommandDraw:
@@ -771,6 +808,8 @@ static void RecordPass(mrhiVulkanRecording* recording, size_t* barrier)
     mrhiVulkanPassTimestamp(recording, false);
     mrhiVulkanGuardPass(recording);
     mrhiVulkanBeginPass(recording);
+    memset(recording->vertices, 0, recording->vertexSlots * sizeof(recording->vertices[0]));
+    recording->vertexSlots = 0;
     for (uint32_t chunk = recording->pass->firstChunk; chunk != 0;
          chunk = frame->chunks[chunk - 1].next)
     {

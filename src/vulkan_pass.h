@@ -29,6 +29,17 @@ typedef struct mrhiVulkanTable
     mrhiVulkanInfo infos[MRHI_MAX_TABLE_BINDINGS];
 } mrhiVulkanTable;
 
+// A vertex buffer a pass set: the frame's resource, a slot plus one, 0 for
+// none, and its range; and the size bound, unless it is to be bound anew.
+typedef struct mrhiVulkanVertices
+{
+    uint32_t object;
+    bool bound;
+    VkDeviceSize offset;
+    VkDeviceSize size;
+    VkDeviceSize given;
+} mrhiVulkanVertices;
+
 typedef struct mrhiVulkanRecording
 {
     mrhiVulkanFrames* frames;
@@ -44,6 +55,12 @@ typedef struct mrhiVulkanRecording
     const mrhiDriverPass* pass;
     const mrhiVulkanPipeline* pipeline;
     uint8_t root[MRHI_MAX_CONTAINER_ROOT_BLOCK_BYTES];
+    // The vertex buffers the pass has set, in vertexSlots slots from the
+    // first, bound at the next draw since the size to give depends on the
+    // pipeline's strides (vertex_range.h).
+    mrhiVulkanVertices vertices[MRHI_VULKAN_VERTEX_BUFFERS];
+    uint32_t vertexSlots;
+    bool verticesChanged;
     // The descriptor set each table bound in the pass, with a bit for each
     // bound. A set bound for an earlier pipeline stays here, and may not
     // fit the empty layout the current one has for a table it lacks.

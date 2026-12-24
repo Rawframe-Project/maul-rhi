@@ -4327,7 +4327,9 @@ static void CheckVertexSlots(Scene* scene)
 
 // Vertex buffers across pipelines and sets: a pipeline of another stride
 // reads the buffers set before it by its own, a buffer set alone leaves
-// the other in place, and one set again as it stands changes nothing.
+// the other in place, and one set again as it stands changes nothing. A
+// range may end with its last element's attributes, short of the stride,
+// within its buffer and at the buffer's end.
 // Each of four draws takes a quarter of the target, in a color of its own.
 static void CheckVertexSets(Scene* scene)
 {
@@ -4359,9 +4361,11 @@ static void CheckVertexSets(Scene* scene)
     AwaitPipelines(device, 2, 0);
     static const float kCover[3][4] = {
         {-1.0f, -1.0f, 0.5f, 1.0f}, {3.0f, -1.0f, 0.5f, 1.0f}, {-1.0f, 3.0f, 0.5f, 1.0f}};
-    static const float kColors[6][4] = {{1.0f, 1.0f, 1.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f},
-                                        {0.0f, 1.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f},
-                                        {0.0f, 0.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
+    static const float kColors[5][4] = {{1.0f, 1.0f, 1.0f, 1.0f},
+                                        {1.0f, 0.0f, 0.0f, 1.0f},
+                                        {0.0f, 1.0f, 0.0f, 1.0f},
+                                        {0.0f, 0.0f, 0.0f, 1.0f},
+                                        {0.0f, 0.0f, 1.0f, 1.0f}};
     BeginScene(scene);
     mrhiResourceId v = Declared(device, sizeof(kCover));
     mrhiResourceId c = Declared(device, sizeof(kColors));
@@ -4394,7 +4398,7 @@ static void CheckVertexSets(Scene* scene)
     CHECK(mrhiPass_Begin(device, draw) == mrhi_success &&
               mrhiPass_SetGraphicsPipeline(device, draw, pipelines[0]) == mrhi_success &&
               mrhiPass_SetVertexBuffer(device, draw, 0, v, 0, sizeof(kCover)) == mrhi_success &&
-              mrhiPass_SetVertexBuffer(device, draw, 1, c, 0, sizeof(kColors)) == mrhi_success &&
+              mrhiPass_SetVertexBuffer(device, draw, 1, c, 0, 48) == mrhi_success &&
               mrhiPass_SetScissor(device, draw, &kQuarters[0]) == mrhi_success &&
               mrhiPass_Draw(device, draw, 3, 1, 0, 1) == mrhi_success,
           "instance 1 at a stride of 16, red");
@@ -4402,7 +4406,7 @@ static void CheckVertexSets(Scene* scene)
               mrhiPass_SetScissor(device, draw, &kQuarters[1]) == mrhi_success &&
               mrhiPass_Draw(device, draw, 3, 1, 0, 1) == mrhi_success,
           "instance 1 at a stride of 32, green");
-    CHECK(mrhiPass_SetVertexBuffer(device, draw, 1, c, 64, 32) == mrhi_success &&
+    CHECK(mrhiPass_SetVertexBuffer(device, draw, 1, c, 64, 16) == mrhi_success &&
               mrhiPass_SetScissor(device, draw, &kQuarters[2]) == mrhi_success &&
               mrhiPass_Draw(device, draw, 3, 1, 0, 0) == mrhi_success,
           "the colors alone from the fifth, blue");

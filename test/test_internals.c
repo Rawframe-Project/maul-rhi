@@ -2,13 +2,15 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // Internals at limits no public call reaches in a test: a diagnostic's
-// repeat count held at UINT32_MAX, the C library's allocation
-// serving max_align_t's own alignment, and which copies of a Vulkan pass
-// follow those before them.
+// repeat count held at UINT32_MAX, the C library's allocation serving
+// max_align_t's own alignment, which copies of a Vulkan pass follow those
+// before them, and the size a driver gives for a vertex buffer, which
+// only an AMD card shows.
 
 #include "allocator.h"
 #include "diagnostics.h"
 #include "test_harness.h"
+#include "vertex_range.h"
 #include "vulkan_writes.h"
 
 #include <stdalign.h>
@@ -84,10 +86,38 @@ static void TestVulkanWrites(void)
     CHECK(mrhiVulkanAddWrite(&writes, &write), "one more follows them all");
 }
 
+// A last element short of its stride has it whole where the range holds
+// its attributes and the buffer has the room.
+static void TestVertexRanges(void)
+{
+    const mrhiVertexElement element = {.stride = 32, .reach = 16};
+    const mrhiVertexRoom room = mrhiVertexRoomOf(MRHI_VENDOR_AMD, 4096);
+    const uint64_t made = mrhiVertexBytes(48, &room);
+    CHECK(made == 48 + MRHI_VERTEX_ROOM_BYTES, "room past the end");
+    CHECK(mrhiVertexRange(0, 48, made, &element) == 64, "at the buffer's end, into its room");
+    CHECK(mrhiVertexRange(16, 16, 256, &element) == 32, "within the buffer, from an offset");
+    CHECK(mrhiVertexRange(0, 64, 64, &element) == 64, "whole strides as they are");
+    CHECK(mrhiVertexRange(0, 44, 64, &element) == 44, "an attribute past the range is not read");
+    CHECK(mrhiVertexRange(0, 0, 64, &element) == 0, "an empty range stays so");
+    const mrhiVertexElement none = {0};
+    CHECK(mrhiVertexRange(0, 48, made, &none) == 48, "a buffer without a stride as it is");
+    // The device's largest buffer bounds the room, never the buffer.
+    CHECK(mrhiVertexBytes(2048, &room) == 4096 && mrhiVertexBytes(2049, &room) == 4096 &&
+              mrhiVertexBytes(4080, &room) == 4096,
+          "as much room as the largest buffer leaves");
+    CHECK(mrhiVertexBytes(4096, &room) == 4096, "none for one as large as that");
+    CHECK(mrhiVertexRange(0, 4080, 4096, &element) == 4096 &&
+              mrhiVertexRange(0, 4080, 4080, &element) == 4080,
+          "the last stride whole only where it was made");
+    const mrhiVertexRoom other = mrhiVertexRoomOf(0x10DE, 4096);
+    CHECK(mrhiVertexBytes(48, &other) == 48, "no room on another card");
+}
+
 int main(void)
 {
     TestVulkanWrites();
     TestRepeatCount();
     TestLibraryAlignment();
+    TestVertexRanges();
     return s_failures == 0 ? 0 : 1;
 }
