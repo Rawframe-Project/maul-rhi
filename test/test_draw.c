@@ -359,6 +359,82 @@ static void TestVertexBuffers(void)
     CloseDevice();
 }
 
+// How many commands the render pass has recorded.
+static uint32_t Recorded(void)
+{
+    uint32_t count = 0;
+    while (Nth(s_render, count) != nullptr)
+    {
+        ++count;
+    }
+    return count;
+}
+
+// Whether a set succeeded with one command more, or none, than before.
+static bool Records(mrhiResult status, uint32_t before)
+{
+    return status == mrhi_success && Recorded() == before + 1;
+}
+
+static bool RecordsNone(mrhiResult status, uint32_t before)
+{
+    return status == mrhi_success && Recorded() == before;
+}
+
+// A vertex or index buffer set again as it stands records nothing, and one
+// that differs in any part records.
+static void TestSameBuffers(void)
+{
+    Open();
+    Unbound();
+    mrhiGraphicsPipelineId pipeline = MakeGraphics();
+    Frame();
+    CHECK(mrhiPass_SetGraphicsPipeline(s_device, s_render, pipeline) == mrhi_success, "set");
+    SetVertices();
+    uint32_t at = Recorded();
+    CHECK(RecordsNone(mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_v, 0, MRHI_WHOLE_SIZE), at),
+          "the same whole");
+    CHECK(RecordsNone(mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_v, 0, 120), at),
+          "the same by its bytes");
+    CHECK(Records(mrhiPass_SetVertexBuffer(s_device, s_render, 1, s_v, 0, 120), at),
+          "in the other slot");
+    CHECK(Records(mrhiPass_SetVertexBuffer(s_device, s_render, 1, s_i, 0, 40), at + 1),
+          "another buffer there");
+    CHECK(Records(mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_v, 12, 108), at + 2),
+          "another offset");
+    CHECK(Records(mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_v, 12, 96), at + 3),
+          "another size");
+    CHECK(mrhiPass_SetGraphicsPipeline(s_device, s_render, pipeline) == mrhi_success, "again");
+    at = Recorded();
+    CHECK(RecordsNone(mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_v, 12, 96), at),
+          "the same past a pipeline");
+    CHECK(Records(mrhiPass_SetIndexBuffer(s_device, s_render, s_x, mrhi_indexUint16, 0, 64), at),
+          "indices");
+    CHECK(RecordsNone(mrhiPass_SetIndexBuffer(s_device, s_render, s_x, mrhi_indexUint16, 0,
+                                              MRHI_WHOLE_SIZE),
+                      at + 1),
+          "the same");
+    CHECK(
+        Records(mrhiPass_SetIndexBuffer(s_device, s_render, s_x, mrhi_indexUint32, 0, 64), at + 1),
+        "another width");
+    CHECK(
+        Records(mrhiPass_SetIndexBuffer(s_device, s_render, s_x, mrhi_indexUint32, 4, 60), at + 2),
+        "another offset");
+    CHECK(
+        Records(mrhiPass_SetIndexBuffer(s_device, s_render, s_x, mrhi_indexUint32, 4, 56), at + 3),
+        "another size");
+    CHECK(mrhiPass_DrawIndexed(s_device, s_render, 14, 1, 0, 0, 0) == mrhi_success &&
+              mrhiPass_DrawIndexed(s_device, s_render, 15, 1, 0, 0, 0) == mrhi_errorInvalid,
+          "a draw reads the last set");
+    Drop();
+    Frame();
+    CHECK(Records(mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_v, 12, 96), 0) &&
+              Records(mrhiPass_SetIndexBuffer(s_device, s_render, s_x, mrhi_indexUint32, 4, 56), 1),
+          "a new pass has none set");
+    Drop();
+    CloseDevice();
+}
+
 // An instance buffer whose attributes reach 16 bytes of each element,
 // the first listed reaching furthest.
 static void TestAttributeReach(void)
@@ -1187,6 +1263,7 @@ int main(void)
 {
     ResetAdapter();
     TestVertexBuffers();
+    TestSameBuffers();
     ResetAdapter();
     TestAttributeReach();
     TestHugeStride();

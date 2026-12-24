@@ -23,11 +23,13 @@ static mrhiComputePipelineId s_compute;
 static mrhiVertexBufferLayout s_buffer;
 static mrhiVertexAttribute s_attribute;
 static mrhiTextureId s_depthTexture;
+static mrhiBufferId s_vertexBuffer;
 
 // The passes of the frame Frame opens: rendering to a 64 by 32 rgba8
 // texture at mip 1, rendering to a depth texture only, dispatching, and
 // copying.
 static mrhiPassId s_render;
+static mrhiResourceId s_vertices;
 static mrhiPassId s_depth;
 static mrhiPassId s_dispatch;
 static mrhiPassId s_copy;
@@ -95,6 +97,11 @@ static void OpenOn(mrhiDeviceDef def)
     textureDef.usage = mrhi_textureRenderTarget;
     CHECK(mrhiCreateTexture(s_device, &textureDef, &s_depthTexture) == mrhi_success,
           "a depth texture");
+    mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+    bufferDef.size = 64;
+    bufferDef.usage = mrhi_bufferVertex;
+    CHECK(mrhiCreateBuffer(s_device, &bufferDef, &s_vertexBuffer) == mrhi_success,
+          "a vertex buffer");
 }
 
 // Opens a ready device whose frames hold chunks of commands.
@@ -143,6 +150,10 @@ static void Frame(bool readOnly)
     };
     def.colorTargetCount = 1;
     def.heap = s_frameHeap;
+    CHECK(mrhiImportBuffer(s_device, s_vertexBuffer, &s_vertices) == mrhi_success, "vertices");
+    const mrhiAccess vertices = {.resource = s_vertices, .kind = mrhi_accessVertex};
+    def.accesses = &vertices;
+    def.accessCount = 1;
     s_render = Add(def);
     mrhiResourceId depth = {0};
     CHECK(mrhiImportTexture(s_device, s_depthTexture, &depth) == mrhi_success, "imported");
@@ -772,7 +783,10 @@ static void TestArena(void)
           "begun");
     // The render pass takes the first chunk, the dispatch pass the second.
     uint32_t perChunk = (uint32_t)MRHI_CHUNK_COMMANDS;
-    for (uint32_t i = 0; i < perChunk - 2; ++i)
+    CHECK(mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_vertices, 0, 64) == mrhi_success &&
+              mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_vertices, 0, 64) == mrhi_success,
+          "a vertex buffer, and the same again, which takes no room");
+    for (uint32_t i = 1; i < perChunk - 2; ++i)
     {
         CHECK(mrhiPass_SetStencilReference(s_device, s_render, i) == mrhi_success, "fills");
     }
@@ -785,6 +799,8 @@ static void TestArena(void)
           "nothing after, though a record would fit");
     CHECK(mrhiPass_SetRootBlock(s_device, s_render, 0, bytes, 0) == mrhi_errorCapacity,
           "nor an empty write");
+    CHECK(mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_vertices, 0, 64) == mrhi_errorCapacity,
+          "nor a vertex buffer as it is set");
     CHECK(Nth(s_render, perChunk - 2) == nullptr, "nothing recorded");
     // The dispatch pass's chunk holds a record: 63 more root blocks of a
     // record each and their payload fill it.

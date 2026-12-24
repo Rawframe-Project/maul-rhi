@@ -675,6 +675,7 @@ static Case s_cases[] = {
     {"capabilities.required", 0, 0},
     {"binding.draws", 0, 0},
     {"binding.vertex_slots", 0, 0},
+    {"binding.vertex_sets", 0, 0},
     {"binding.culling", 0, 0},
     {"binding.culled_draw", 0, 0},
     {"binding.render_state", 0, 0},
@@ -4209,6 +4210,118 @@ static void CheckVertexSlots(Scene* scene)
           "destroyed");
 }
 
+// Vertex buffers across pipelines and sets: a pipeline of another stride
+// reads the buffers set before it by its own, a buffer set alone leaves
+// the other in place, and one set again as it stands changes nothing.
+// Each of four draws takes a quarter of the target, in a color of its own.
+static void CheckVertexSets(Scene* scene)
+{
+    mrhiDevice* device = scene->device;
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_instancedContainer;
+    shaderDef.byteCount = sizeof(s_instancedContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "the instanced shader");
+    static const mrhiVertexBufferLayout buffers[2][2] = {
+        {{.stride = 16}, {.stride = 16, .stepMode = mrhi_stepInstance}},
+        {{.stride = 16}, {.stride = 32, .stepMode = mrhi_stepInstance}}};
+    static const mrhiVertexAttribute attributes[2] = {
+        {.buffer = 0, .location = 0, .format = mrhi_vertexFloat32x4},
+        {.buffer = 1, .location = 1, .format = mrhi_vertexFloat32x4},
+    };
+    mrhiGraphicsPipelineDef def = GraphicsDef(shader);
+    def.vertexBufferCount = 2;
+    def.vertexAttributes = attributes;
+    def.vertexAttributeCount = 2;
+    mrhiGraphicsPipelineId pipelines[2] = {{0}};
+    for (int p = 0; p < 2; ++p)
+    {
+        def.vertexBuffers = buffers[p];
+        mrhiRequestId request = {0};
+        CHECK(mrhiCreateGraphicsPipeline(device, &def, &pipelines[p], &request) == mrhi_success,
+              "a pipeline of each stride");
+    }
+    AwaitPipelines(device, 2, 0);
+    static const float kCover[3][4] = {
+        {-1.0f, -1.0f, 0.5f, 1.0f}, {3.0f, -1.0f, 0.5f, 1.0f}, {-1.0f, 3.0f, 0.5f, 1.0f}};
+    static const float kColors[6][4] = {{1.0f, 1.0f, 1.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f},
+                                        {0.0f, 1.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f},
+                                        {0.0f, 0.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
+    BeginScene(scene);
+    mrhiResourceId v = Declared(device, sizeof(kCover));
+    mrhiResourceId c = Declared(device, sizeof(kColors));
+    mrhiAccess writes[2] = {Whole(v, mrhi_accessCopyDestination),
+                            Whole(c, mrhi_accessCopyDestination)};
+    mrhiPassId upload = CopyPass(device, writes, 2);
+    const mrhiAccess accesses[2] = {Whole(v, mrhi_accessVertex), Whole(c, mrhi_accessVertex)};
+    mrhiPassDef passDef = mrhiDefaultPassDef();
+    passDef.colorTargets[0] = (mrhiColorTarget){
+        .resource = scene->t,
+        .load = mrhi_loadClear,
+        .clear = {0.0f, 0.0f, 0.0f, 1.0f},
+    };
+    passDef.colorTargetCount = 1;
+    passDef.accesses = accesses;
+    passDef.accessCount = 2;
+    mrhiPassId draw = {0};
+    CHECK(mrhiAddPass(device, &passDef, &draw) == mrhi_success, "a pass");
+    mrhiAccess read = Whole(scene->t, mrhi_accessCopySource);
+    mrhiPassId reading = CopyPass(device, &read, 1);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    CHECK(mrhiPass_Begin(device, upload) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, v, 0, kCover, sizeof(kCover)) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, c, 0, kColors, sizeof(kColors)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, upload) == mrhi_success,
+          "uploaded");
+    static const mrhiScissorRect kQuarters[4] = {
+        {0, 0, 4, 4}, {4, 0, 4, 4}, {0, 4, 4, 4}, {4, 4, 4, 4}};
+    CHECK(mrhiPass_Begin(device, draw) == mrhi_success &&
+              mrhiPass_SetGraphicsPipeline(device, draw, pipelines[0]) == mrhi_success &&
+              mrhiPass_SetVertexBuffer(device, draw, 0, v, 0, sizeof(kCover)) == mrhi_success &&
+              mrhiPass_SetVertexBuffer(device, draw, 1, c, 0, sizeof(kColors)) == mrhi_success &&
+              mrhiPass_SetScissor(device, draw, &kQuarters[0]) == mrhi_success &&
+              mrhiPass_Draw(device, draw, 3, 1, 0, 1) == mrhi_success,
+          "instance 1 at a stride of 16, red");
+    CHECK(mrhiPass_SetGraphicsPipeline(device, draw, pipelines[1]) == mrhi_success &&
+              mrhiPass_SetScissor(device, draw, &kQuarters[1]) == mrhi_success &&
+              mrhiPass_Draw(device, draw, 3, 1, 0, 1) == mrhi_success,
+          "instance 1 at a stride of 32, green");
+    CHECK(mrhiPass_SetVertexBuffer(device, draw, 1, c, 64, 32) == mrhi_success &&
+              mrhiPass_SetScissor(device, draw, &kQuarters[2]) == mrhi_success &&
+              mrhiPass_Draw(device, draw, 3, 1, 0, 0) == mrhi_success,
+          "the colors alone from the fifth, blue");
+    CHECK(mrhiPass_SetVertexBuffer(device, draw, 1, c, 0, sizeof(kColors)) == mrhi_success &&
+              mrhiPass_SetVertexBuffer(device, draw, 0, v, 0, sizeof(kCover)) == mrhi_success &&
+              mrhiPass_SetGraphicsPipeline(device, draw, pipelines[0]) == mrhi_success &&
+              mrhiPass_SetVertexBuffer(device, draw, 1, c, 0, sizeof(kColors)) == mrhi_success &&
+              mrhiPass_SetScissor(device, draw, &kQuarters[3]) == mrhi_success &&
+              mrhiPass_Draw(device, draw, 3, 1, 0, 0) == mrhi_success &&
+              mrhiPass_End(device, draw) == mrhi_success,
+          "the first again, set twice, white");
+    CHECK(mrhiPass_Begin(device, reading) == mrhi_success, "begun");
+    mrhiRequestId color = ReadTarget(scene, reading);
+    CHECK(mrhiPass_End(device, reading) == mrhi_success, "read");
+    Finish(device, 1);
+    uint8_t pixels[256];
+    size_t size = 0;
+    CHECK(mrhiRequest_TakeReadback(device, color, pixels, sizeof(pixels), &size) == mrhi_success &&
+              size == sizeof(pixels),
+          "the pixels");
+    static const uint8_t kWanted[4][4] = {
+        {255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255}, {255, 255, 255, 255}};
+    bool same = true;
+    for (int at = 0; at < 64 && s_runs; ++at)
+    {
+        same = same && IsNear(pixels + at * 4, kWanted[at / 32 * 2 + at % 8 / 4]);
+    }
+    CHECK(same, "each quarter in its draw's color");
+    CHECK(mrhiDestroyGraphicsPipeline(device, pipelines[0]) == mrhi_success &&
+              mrhiDestroyGraphicsPipeline(device, pipelines[1]) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
 // The words a container's compute entry "cs" writes at most.
 #define MOST_WORDS 8
 
@@ -5968,6 +6081,7 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
         Skip("binding.draws", "in part, without multiDrawIndirectCount");
     }
     RUN("binding.vertex_slots", CheckVertexSlots(&scene));
+    RUN("binding.vertex_sets", CheckVertexSets(&scene));
     RUN("transfers.clear", {
         CheckClear(&scene);
         CheckIntegerClear(device);
