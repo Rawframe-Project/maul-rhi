@@ -668,6 +668,7 @@ static Case s_cases[] = {
     {"binding.vertex_slots", 0, 0},
     {"binding.vertex_sets", 0, 0},
     {"binding.discard", 0, 0},
+    {"binding.indirect_runs", 0, 0},
     {"binding.culling", 0, 0},
     {"binding.culled_draw", 0, 0},
     {"binding.render_state", 0, 0},
@@ -4435,6 +4436,154 @@ static void CheckDiscard(Scene* scene)
           "destroyed");
 }
 
+#define RUN_PIXELS 64
+
+// The records and the vertices of CheckIndirectRuns: a record for each
+// pixel of the target, whose first vertex is that of a triangle over the
+// pixel's center.
+typedef struct Runs
+{
+    uint32_t records[RUN_PIXELS][4];
+    float vertices[RUN_PIXELS * 3][4];
+    float color[4];
+} Runs;
+
+static void FillRuns(Runs* runs)
+{
+    static const float kCorners[3][2] = {{-0.1f, -0.1f}, {0.1f, -0.1f}, {0.0f, 0.1f}};
+    *runs = (Runs){.color = {0.0f, 1.0f, 0.0f, 1.0f}};
+    for (uint32_t cell = 0; cell < RUN_PIXELS; ++cell)
+    {
+        runs->records[cell][0] = 3;
+        runs->records[cell][1] = 1;
+        runs->records[cell][2] = cell * 3;
+        float x = ((float)(cell % 8) + 0.5f) / 4.0f - 1.0f;
+        float y = 1.0f - ((float)(cell / 8) + 0.5f) / 4.0f;
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            float* vertex = runs->vertices[cell * 3 + i];
+            vertex[0] = x + kCorners[i][0];
+            vertex[1] = y + kCorners[i][1];
+            vertex[2] = 0.5f;
+            vertex[3] = 1.0f;
+        }
+    }
+}
+
+// Whether a pixel is one CheckIndirectRuns draws: the first 20, every
+// second to the 40th, and the last eight.
+MRHI_NODISCARD static bool IsInRun(uint32_t cell)
+{
+    return cell < 20 || (cell < 40 && cell % 2 == 0) || cell >= 56;
+}
+
+// Single indirect draws one after another, which a driver may make in one
+// call: from records that follow one another, from every second one, from
+// the last backwards, and with a state set between.
+static void CheckIndirectRuns(Scene* scene)
+{
+    mrhiDevice* device = scene->device;
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_instancedContainer;
+    shaderDef.byteCount = sizeof(s_instancedContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "the instanced shader");
+    static const mrhiVertexBufferLayout buffers[2] = {
+        {.stride = 16}, {.stride = 16, .stepMode = mrhi_stepInstance}};
+    static const mrhiVertexAttribute attributes[2] = {
+        {.buffer = 0, .location = 0, .format = mrhi_vertexFloat32x4},
+        {.buffer = 1, .location = 1, .format = mrhi_vertexFloat32x4},
+    };
+    mrhiGraphicsPipelineDef def = GraphicsDef(shader);
+    def.vertexBuffers = buffers;
+    def.vertexBufferCount = 2;
+    def.vertexAttributes = attributes;
+    def.vertexAttributeCount = 2;
+    mrhiGraphicsPipelineId pipeline = {0};
+    mrhiRequestId request = {0};
+    CHECK(mrhiCreateGraphicsPipeline(device, &def, &pipeline, &request) == mrhi_success,
+          "a pipeline that reads no number");
+    AwaitPipelines(device, 1, 0);
+    Runs runs;
+    FillRuns(&runs);
+    BeginScene(scene);
+    mrhiResourceId v = Declared(device, sizeof(runs.vertices));
+    mrhiResourceId c = Declared(device, sizeof(runs.color));
+    mrhiResourceId a = Declared(device, sizeof(runs.records));
+    const mrhiAccess writes[3] = {Whole(v, mrhi_accessCopyDestination),
+                                  Whole(c, mrhi_accessCopyDestination),
+                                  Whole(a, mrhi_accessCopyDestination)};
+    mrhiPassId upload = CopyPass(device, writes, 3);
+    const mrhiAccess accesses[3] = {Whole(v, mrhi_accessVertex), Whole(c, mrhi_accessVertex),
+                                    Whole(a, mrhi_accessIndirect)};
+    mrhiPassDef passDef = mrhiDefaultPassDef();
+    passDef.colorTargets[0] = (mrhiColorTarget){
+        .resource = scene->t,
+        .load = mrhi_loadClear,
+        .clear = {0.0f, 0.0f, 0.0f, 1.0f},
+    };
+    passDef.colorTargetCount = 1;
+    passDef.accesses = accesses;
+    passDef.accessCount = 3;
+    mrhiPassId draw = {0};
+    CHECK(mrhiAddPass(device, &passDef, &draw) == mrhi_success, "a pass");
+    mrhiAccess read = Whole(scene->t, mrhi_accessCopySource);
+    mrhiPassId reading = CopyPass(device, &read, 1);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    CHECK(mrhiPass_Begin(device, upload) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, v, 0, runs.vertices, sizeof(runs.vertices)) ==
+                  mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, c, 0, runs.color, sizeof(runs.color)) ==
+                  mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, a, 0, runs.records, sizeof(runs.records)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, upload) == mrhi_success &&
+              mrhiPass_Begin(device, draw) == mrhi_success &&
+              mrhiPass_SetGraphicsPipeline(device, draw, pipeline) == mrhi_success &&
+              mrhiPass_SetVertexBuffer(device, draw, 0, v, 0, sizeof(runs.vertices)) ==
+                  mrhi_success &&
+              mrhiPass_SetVertexBuffer(device, draw, 1, c, 0, sizeof(runs.color)) == mrhi_success,
+          "a drawing pass begun");
+    const uint64_t record = sizeof(runs.records[0]);
+    bool drawn = true;
+    for (uint32_t cell = 0; cell < 40; ++cell)
+    {
+        // A state set in the middle of the first run.
+        const mrhiViewport viewport = {.width = 8, .height = 8, .maxDepth = 1.0f};
+        drawn = drawn &&
+                (cell != 10 || mrhiPass_SetViewport(device, draw, &viewport) == mrhi_success) &&
+                (!IsInRun(cell) ||
+                 mrhiPass_DrawIndirect(device, draw, a, cell * record) == mrhi_success);
+    }
+    for (uint32_t cell = RUN_PIXELS; cell > 56; --cell)
+    {
+        drawn =
+            drawn && mrhiPass_DrawIndirect(device, draw, a, (cell - 1) * record) == mrhi_success;
+    }
+    CHECK(drawn && mrhiPass_End(device, draw) == mrhi_success &&
+              mrhiPass_Begin(device, reading) == mrhi_success,
+          "drawn");
+    mrhiRequestId color = ReadTarget(scene, reading);
+    CHECK(mrhiPass_End(device, reading) == mrhi_success, "read");
+    Finish(device, 1);
+    uint8_t pixels[256];
+    size_t size = 0;
+    CHECK(mrhiRequest_TakeReadback(device, color, pixels, sizeof(pixels), &size) == mrhi_success &&
+              size == sizeof(pixels),
+          "the pixels");
+    static const uint8_t kGreen[4] = {0, 255, 0, 255};
+    static const uint8_t kBlack[4] = {0, 0, 0, 255};
+    bool right = true;
+    for (uint32_t cell = 0; cell < RUN_PIXELS && s_runs; ++cell)
+    {
+        right = right && IsNear(pixels + (size_t)cell * 4, IsInRun(cell) ? kGreen : kBlack);
+    }
+    CHECK(right, "each draw from its own record");
+    CHECK(mrhiDestroyGraphicsPipeline(device, pipeline) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
 // Vertex buffers across pipelines and sets: a pipeline of another stride
 // reads the buffers set before it by its own, a buffer set alone leaves
 // the other in place, and one set again as it stands changes nothing. A
@@ -6312,6 +6461,7 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     RUN("binding.vertex_slots", CheckVertexSlots(&scene));
     RUN("binding.vertex_sets", CheckVertexSets(&scene));
     RUN("binding.discard", CheckDiscard(&scene));
+    RUN("binding.indirect_runs", CheckIndirectRuns(&scene));
     RUN("transfers.clear", {
         CheckClear(&scene);
         CheckIntegerClear(device);
