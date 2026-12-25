@@ -490,6 +490,26 @@ def main():
         heap_refused("another binding of the heap set",
                      code=spirv(SPIRV_ENTRIES, SPIRV_BINDINGS + [(4, 0), (4, 2)]))
 
+        # A capability no device has on: a base vertex (DrawParameters,
+        # 4427), written only for a program that turns it on.
+        based = spirv(SPIRV_ENTRIES, SPIRV_BINDINGS, (1, 4427))
+        status, errors, output = write(folder, based, WGSL, REFLECTION)
+        check(status == 1 and not os.path.exists(output) and "DrawParameters (4427)" in errors,
+              f"refused by name: a capability no device has on: {errors}")
+        for name in ("DrawParameters", "4427"):
+            status, errors, _ = write(folder, based, WGSL, REFLECTION, ["--device-has", name])
+            check(status == 0, f"written where the program turns {name} on: {errors}")
+        status, errors, output = write(folder, based, WGSL, REFLECTION,
+                                       ["--device-has", "DrawParameter"])
+        check(status == 1 and "no capability known here by that name" in errors,
+              f"refused: a capability's name misspelled: {errors}")
+        # One whose feature the reflection does not ask for: a view index
+        # (MultiView, 4439).
+        status, errors, output = write(folder, spirv(SPIRV_ENTRIES, SPIRV_BINDINGS, (1, 4439)),
+                                       WGSL, REFLECTION)
+        check(status == 1 and not os.path.exists(output) and "view_index" in errors,
+              f"refused: a view index the reflection leaves out: {errors}")
+
         def refused(what, code=code, text=WGSL, change=None):
             reflection = copy.deepcopy(REFLECTION)
             if change:
