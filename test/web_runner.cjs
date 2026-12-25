@@ -11,9 +11,11 @@
 // it, a sleep through JSPI and the canvas's resizing, and calls its main. With --worker the test
 // runs in a dedicated worker instead: the page transfers both canvases' control to it, and the
 // worker registers the OffscreenCanvases under their selectors in Module.mrhiCanvases and sends
-// back its output, its status and the driver's WebGPU errors.
+// back its output, its status and the driver's WebGPU errors. With --asked the test fails unless
+// the page asked the browser for adapters with exactly the power preferences given, in order, one
+// that was not set being "none".
 //
-// usage: node web_runner.cjs [--worker] <test.js | test.wasm>
+// usage: node web_runner.cjs [--worker | --asked <preference,...>] <test.js | test.wasm>
 
 const http = require('http');
 const fs = require('fs');
@@ -28,7 +30,8 @@ try {
 }
 
 const inWorker = process.argv[2] === '--worker';
-const script = path.resolve(process.argv[inWorker ? 3 : 2]);
+const asked = process.argv[2] === '--asked' ? process.argv[3] : null;
+const script = path.resolve(process.argv[inWorker ? 3 : asked !== null ? 4 : 2]);
 // A WebAssembly module, by its first bytes: CMake names one with or
 // without .wasm, as its version's WASI platform does.
 const wasi = fs.readFileSync(script).subarray(0, 4).equals(Buffer.from([0, 0x61, 0x73, 0x6d]));
@@ -83,9 +86,19 @@ self.onmessage = event => {
     importScripts('/${path.basename(script)}');
 };
 `;
+// Keeps what the page asks the browser's adapters by.
+const askedPage = `<script>
+globalThis.mrhiAsked = [];
+const request = GPU.prototype.requestAdapter;
+GPU.prototype.requestAdapter = function (options) {
+    globalThis.mrhiAsked.push((options && options.powerPreference) || 'none');
+    return request.call(this, options);
+};
+</script>`;
 const page = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"></head><body>
 <canvas id="mrhi-canvas" width="64" height="48"></canvas>
 <canvas id="mrhi-canvas-2" width="64" height="48"></canvas>
+${asked !== null ? askedPage : ''}
 ${inWorker ? workerPage : wasi ? '<script type="module" src="/__wasi.mjs"></script>' : `<script>
 var Module = {
     print: text => console.log(text),
@@ -278,10 +291,17 @@ server.listen(0, async () => {
         console.log(`WebGPU error: ${error}`);
         failed = true;
     }
+    if (asked !== null) {
+        const seen = await tab.evaluate(() => globalThis.mrhiAsked.join(','));
+        if (seen !== asked) {
+            console.log(`FAIL: asked for adapters by ${seen}, not ${asked}`);
+            failed = true;
+        }
+    }
     await browser.close();
     server.close();
     if (failed) {
-        console.log('the browser logged an error');
+        console.log('the browser logged an error, or was asked for something else');
     }
     process.exit(failed && status === 0 ? 1 : status);
 });

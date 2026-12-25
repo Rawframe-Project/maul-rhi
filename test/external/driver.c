@@ -20,8 +20,9 @@ typedef struct Driver
     bool* destroyed;
 } Driver;
 
-static mrhiResult RequestAdapters(void* self, uint64_t tag)
+static mrhiResult RequestAdapters(void* self, const mrhiDriverSearch* search, uint64_t tag)
 {
+    (void)search;
     Driver* driver = self;
     driver->tag = tag;
     driver->answered = false;

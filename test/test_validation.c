@@ -114,9 +114,9 @@ static void TestClean(void)
     mrhiDestroyInstance(instance);
 }
 
-static mrhiResult AnswerElsewhere(void* self, uint64_t tag)
+static mrhiResult AnswerElsewhere(void* self, const mrhiDriverSearch* search, uint64_t tag)
 {
-    return s_made.vtable->requestAdapters(self, tag + 1000);
+    return s_made.vtable->requestAdapters(self, search, tag + 1000);
 }
 
 static size_t ListTwice(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
