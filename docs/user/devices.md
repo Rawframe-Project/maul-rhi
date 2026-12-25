@@ -8,6 +8,8 @@ An adapter is a GPU a driver found; a device is a program's connection to one. T
 
 **A program that opens one adapter should ask for one** (`maxAdapters`), with the features and limits it cannot do without (`features`, `limits`). It gets the best by its preference; an adapter that cannot be opened, or lacks something the request names, leaves its place to the next. `mrhiAdapter_GetInfo` tells which one it got. That matters on Direct3D 12, where reading a graphics card means making a device on it, a tenth of a second and more for each, in the call that takes the search's answer. A search with a number opens no card it does not need, and holds what it opened, so that `mrhiCreateDevice` does not make it again. A search without a number opens every card and holds none; make it when the player opens a list of graphics cards.
 
+On Direct3D 12 the best is what Windows says for the preference. Developers report that the graphics card a player chose for a program in Windows' graphics settings comes first there; Microsoft's documentation does not say so, and this library has not tried it. On Vulkan and Metal, which have no order by power, the kind of adapter decides.
+
 What a search holds goes when the instance opens a device, searches again or ends. Until then, if such a card is lost, no other instance and no Direct3D code of your own in the process can open it again, and Direct3D's debug layer has to be turned on before. So a program that has searched and then opens nothing ends the instance.
 
 A request may name a surface (`compatibleSurface`): only adapters that present to it are listed, and the search answers `mrhi_errorStale` if the surface ends first. An adapter found again by a later search keeps its id.
