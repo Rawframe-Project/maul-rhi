@@ -1408,6 +1408,27 @@ static void TestCapabilities(void)
     }
 }
 
+// Subgroup operations over clusters, which a device with every feature
+// refuses, while it takes the other subgroup operations.
+static void TestClusters(void)
+{
+    s_adapter.features.subgroups = true;
+    mrhiDeviceDef deviceDef = mrhiDefaultDeviceDef();
+    deviceDef.features.subgroups = true;
+    mrhiDevice* device = OpenWith(deviceDef, true);
+    for (uint32_t capability = 61; capability <= 68; ++capability)
+    {
+        const uint32_t words[] = {CAPABILITY, 61, CAPABILITY, capability};
+        (void)Declaring(words, 4);
+        mrhiShaderDef def = Def();
+        mrhiShaderId shader;
+        CHECK(mrhiCreateShader(device, &def, &shader) ==
+                  (capability == 67 ? mrhi_errorUnsupported : mrhi_success),
+              "the subgroup operations but those over clusters");
+    }
+    Close(device);
+}
+
 // A device granting bindless sampling, and heterogeneous heaps when
 // asked.
 static mrhiDevice* OpenBindless(bool heterogeneous)
@@ -1908,6 +1929,7 @@ int main(int argc, char** argv)
     TestFeatures();
     TestStorageFormats();
     TestCapabilities();
+    TestClusters();
     TestHeapFeatures();
     TestLimits();
     TestTableSize();

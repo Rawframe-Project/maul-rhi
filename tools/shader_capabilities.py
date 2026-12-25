@@ -75,6 +75,8 @@ NEVER = {
     5306: "UniformBufferArrayNonUniformIndexing", 5345: "VulkanMemoryModel",
     5346: "VulkanMemoryModelDeviceScope", 6033: "AtomicFloat32AddEXT",
 }
+# Refused by the library on every device: no program can turn it on.
+REFUSED = {67}
 NARROW = "Compute with 32-bit values, and pack them where they are stored. "
 WAYS_OUT = {
     10: "Compute with 32-bit floats. ",
@@ -110,19 +112,22 @@ def asked(reflection):
     return found
 
 
-def problem(capabilities, reflection, turned_on=()):
+def problem(capabilities, reflection, turned_on=frozenset()):
     """What is wrong with the capabilities of a container's SPIR-V, or None:
     the first that a device may not have on."""
     wanted = asked(reflection)
     # SPIR-V has no name for bgra8_unorm, so a shader writes it without one.
     nameless = any(b.get("format") == "bgra8_unorm" for b in reflection.get("bindings", []))
     for capability in sorted(capabilities):
-        if capability in ALWAYS or capability in FROM_CODE or capability in turned_on or \
-                (capability == NUMBERS["StorageImageWriteWithoutFormat"] and nameless):
+        if capability in ALWAYS or capability in FROM_CODE or capability in turned_on - REFUSED:
+            continue
+        if capability == NUMBERS["StorageImageWriteWithoutFormat"] and nameless:
             continue
         name = NAMES.get(capability, "a capability this tool has no name for")
         said = f"the module declares {name} ({capability}), "
         way = WAYS_OUT.get(capability, "")
+        if capability in REFUSED:
+            return said + f"which the library refuses on every device. {way}".rstrip()
         if capability in FROM_REFLECTION:
             ask = FROM_REFLECTION[capability][1]
             if ask in wanted:
@@ -161,11 +166,12 @@ def self_test():
         ("a base vertex the program turns on", {1, 4427}, plain, (4427,), None),
         ("another than the one turned on", {22, 4427}, plain, (4427,), "Int16 (22)"),
         ("operations over clusters", {61, 67}, plain, (), "GroupNonUniformClustered (67)"),
+        ("those said to be turned on", {61, 67}, plain, (67,), "refuses on every device"),
         ("one without a name", {9999}, plain, (), "--device-has 9999"),
     )
     failed = 0
     for what, capabilities, reflection, turned_on, wanted in cases:
-        told = problem(capabilities, reflection, turned_on)
+        told = problem(capabilities, reflection, set(turned_on))
         if (told is None) != (wanted is None) or (wanted and wanted not in told):
             print(f"shader capabilities: {what}: {told}", file=sys.stderr)
             failed += 1
