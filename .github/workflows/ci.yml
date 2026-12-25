@@ -754,6 +754,25 @@ jobs:
         if: always() && env.EMULATOR_PID != ''
         run: kill "$EMULATOR_PID" || true
 
+  # The library and its tests built for iOS, the oldest it supports, which
+  # refuses a call that only later versions have. It boots no simulator,
+  # as ios-simulator does at night.
+  ios-build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake --preset ios-simulator
+      - name: Build
+        run: cmake --build --preset ios-simulator
+
   # The Metal driver built for iOS, every test in the simulator through
   # simctl spawn, on an iPhone of the newest runtime. Nightly only, as
   # booting the simulator takes minutes.
@@ -819,7 +838,7 @@ jobs:
     if: always()
     needs: [changes, docs, zizmor, checks, build, msvc-headers, android-32-bit, windows-x86,
             web-emscripten, fuzz, fuzz-targets, fuzz-nightly, windows-d3d12-canary, reused-memory,
-            quarantine-d3d12, android-emulator, ios-simulator, prune-caches]
+            quarantine-d3d12, android-emulator, ios-build, ios-simulator, prune-caches]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
