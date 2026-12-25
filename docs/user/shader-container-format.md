@@ -211,6 +211,7 @@ The library checks the structure; each driver's API checks the code itself when 
 - a vertex input or inter-stage variable location past the limits, or a fragment entry reading more inter-stage variables than the limit, counting the builtins `front_facing`, `sample_index`, `sample_mask`, `primitive_index`, `subgroup_invocation_id` and `subgroup_size`;
 - 16-bit floats without `shaderF16`, or `mrhi_builtinPrimitiveIndex`;
 - code needing a feature the device lacks, read from the capabilities the SPIR-V declares before its other instructions: `Float16` and the 16-bit storage capabilities (4433 to 4436) need `shaderF16`, `Int64` needs `shaderInt64`, and `GroupNonUniform` to `GroupNonUniformQuad` (61 to 68) need `subgroups`;
+- `GroupNonUniformClustered` (67), on every device: the operations over clusters are in none of the features, and an adapter may have subgroups without them;
 - the view index without `multiview`; heap uses without `bindlessSampling`, or storage textures or buffers from the heap without `bindlessHeterogeneous`.
 - a storage texture of a format the device does not store (`mrhiFormatCaps.storage`), such as an sRGB format.
 

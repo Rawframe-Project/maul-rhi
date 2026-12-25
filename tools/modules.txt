@@ -145,7 +145,7 @@ outputs:
 container: bytes capabilities_core container_interface container_table invariant label spirv_caps
 container_table: bytes sha256
 container_interface: bytes invariant
-shader: container device_core label outputs
+shader: container device_core label outputs spirv_caps
 reflection: allocator container invariant
 pipeline: device_core invariant label pipeline_build pipeline_core
 pipeline_build: device_core invariant pipeline_core reflection
