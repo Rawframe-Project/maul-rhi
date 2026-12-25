@@ -67,10 +67,12 @@ static uint32_t s_between;
 static uint32_t s_dispatches;
 static uint32_t s_before[RUN_ALL];
 
-// The single draws of a pass, half from each of two buffers, and with the
-// multi-draws after them all of its draws.
+// The single draws of a pass, half from each of two buffers, and the calls
+// they take with the two multi-draws after them: one for all the single
+// ones, whose records the driver writes again one after another.
 #define DRAWS      8
-#define PASS_DRAWS (DRAWS + 2)
+#define PASS_CALLS 3
+
 // The buffers' transitions recorded in a frame, by the kind of list.
 static uint32_t s_moved[4];
 
@@ -604,9 +606,9 @@ static void CheckDraws(mrhiDevice* device, bool sealed)
         CHECK(drawn && mrhiPass_End(device, draws[p]) == mrhi_success, "drawn");
     }
     ClearCounts();
-    s_perPass = PASS_DRAWS;
+    s_perPass = PASS_CALLS;
     FinishFrame(device);
-    CHECK(s_draws == 2 * PASS_DRAWS, "every draw recorded");
+    CHECK(s_draws == 2 * PASS_CALLS, "the single draws of a pass in one call");
     CHECK(s_listTable == nullptr || s_dispatches >= 2, "each pass's records written again");
     if (s_between != 0)
     {
