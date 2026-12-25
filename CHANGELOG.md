@@ -5,6 +5,18 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.45.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.45.0...v0.45.1) (2026-12-25)
+
+
+### Fixed
+
+* **webgpu:** ask the browser for the power preference of a search ([#793](https://github.com/Rawframe-Project/maul-rhi/issues/793)) ([4efc341](https://github.com/Rawframe-Project/maul-rhi/commit/4efc3417d6e42c4586c43451074a296a6824d2ef)), closes [#792](https://github.com/Rawframe-Project/maul-rhi/issues/792)
+
+
+### Changed
+
+* **shader:** take container digests with the processor's instructions ([#797](https://github.com/Rawframe-Project/maul-rhi/issues/797)) ([524d864](https://github.com/Rawframe-Project/maul-rhi/commit/524d864e5550a538fd4176437b515576c13ddc37)), closes [#796](https://github.com/Rawframe-Project/maul-rhi/issues/796)
+
 ## [0.45.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.44.0...v0.45.0) (2026-12-25)
 
 This release lets a program on Direct3D 12 show its first picture sooner, when
