@@ -677,7 +677,7 @@ static void TestWalk(void)
     chunk.commands[0] = (mrhiCommand){.type = mrhiCommandDraw, .payload = 5};
     mrhiDriverPass passes[2] = {
         {.id = {1, 1}, .firstChunk = 2},
-        {.id = {2, 1}, .firstChunk = 1},
+        {.id = {2, 1}, .firstChunk = 1, .commandTypes = MRHI_COMMAND_BIT(mrhiCommandDraw)},
     };
     mrhiDriverFrame frame = {
         .passes = passes,
@@ -690,12 +690,31 @@ static void TestWalk(void)
     chunk.commands[0].payload = 0;
     passes[0].firstChunk = 0;
     CHECK(mrhiWalkFrame(&frame, AnyHandle, nullptr, nullptr) == 0, "a frame that holds");
+    // A type left out would have a driver pass over the command, and one
+    // too many a pass without it.
+    passes[1].commandTypes = 0;
+    CHECK(mrhiWalkFrame(&frame, AnyHandle, nullptr, nullptr) == 1, "a type left out");
+    passes[1].commandTypes = MRHI_COMMAND_BIT(mrhiCommandDraw);
+    passes[0].commandTypes = MRHI_COMMAND_BIT(mrhiCommandClearBuffer);
+    CHECK(mrhiWalkFrame(&frame, AnyHandle, nullptr, nullptr) == 1, "a type no command has");
+}
+
+// The types of the commands in a chunk whose payloads hold.
+static uint64_t TypesIn(const mrhiCommandChunk* chunk)
+{
+    uint64_t types = 0;
+    for (uint32_t i = 0; i < chunk->count; i += 1u + chunk->commands[i].payload)
+    {
+        types |= MRHI_COMMAND_BIT(chunk->commands[i].type);
+    }
+    return types;
 }
 
 // Walks one pass over one chunk of a frame of a buffer (1) and a
 // texture (2): its faults.
-static uint64_t WalkOne(const mrhiCommandChunk* chunk, const mrhiDriverPass* pass)
+static uint64_t WalkOne(const mrhiCommandChunk* chunk, mrhiDriverPass* pass)
 {
+    pass->commandTypes = TypesIn(chunk);
     static const mrhiTextureDef texture = {.width = 4, .height = 4};
     static const mrhiDriverResource resources[2] = {
         {.kind = mrhiDriverDeviceBuffer, .handle = 1, .size = 256},
@@ -796,7 +815,7 @@ static void TestWalkStops(void)
     mrhiCommandBufferSide to = {.object = 1};
     memcpy(&chunk.commands[1], &from, sizeof(from));
     memcpy(&chunk.commands[2], &to, sizeof(to));
-    mrhiDriverPass pass = {.id = {1, 1}, .firstChunk = 1};
+    mrhiDriverPass pass = {.id = {1, 1}, .firstChunk = 1, .commandTypes = TypesIn(&chunk)};
     mrhiDriverFrame frame = {
         .resources = &buffer,
         .resourceCount = 1,
@@ -830,7 +849,7 @@ static uint64_t WalkTextureCopy(uint16_t type, mrhiCommandBufferSide side, uint6
     bool upload = type == mrhiCommandWriteTexture;
     memcpy(&chunk.commands[upload ? 1 : 2], &side, sizeof(side));
     memcpy(&chunk.commands[upload ? 2 : 1], &image, sizeof(image));
-    mrhiDriverPass pass = {.id = {1, 1}, .firstChunk = 1};
+    mrhiDriverPass pass = {.id = {1, 1}, .firstChunk = 1, .commandTypes = TypesIn(&chunk)};
     mrhiDriverFrame frame = {
         .resources = &resource,
         .resourceCount = 1,
@@ -876,7 +895,11 @@ static void TestWalkNegativeKinds(void)
         {.kind = mrhiDriverDeviceBuffer, .handle = 1, .size = 256},
     };
     mrhiDriverAccess access = {.resource = 1, .state = mrhi_stateSealed};
-    mrhiDriverPass pass = {.id = {1, 1}, .firstChunk = 1, .accesses = &access, .accessCount = 1};
+    mrhiDriverPass pass = {.id = {1, 1},
+                           .firstChunk = 1,
+                           .commandTypes = TypesIn(&chunk),
+                           .accesses = &access,
+                           .accessCount = 1};
     mrhiBarrier barrier = {
         .resource = {1, 1}, .before = mrhi_stateUndefined, .after = mrhi_stateSealed};
     mrhiDriverFrame frame = {

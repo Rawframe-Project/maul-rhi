@@ -26,7 +26,7 @@ The installed SPI headers are `driver.h`, `command.h` (the command records), `re
 
 ## Recorded commands
 
-A pass's commands are 32-byte records in the device's arena, each followed by its payload, linked chunk by chunk per pass (`command.h`; [recording.md](recording.md#the-arena)). A driver walks a pass's chunks in order at submission. Every record has been checked against the pass's declarations and WebGPU's rules, so a driver never meets one it cannot translate; a record it does not know is a bug in the core, not input to handle.
+A pass's commands are 32-byte records in the device's arena, each followed by its payload, linked chunk by chunk per pass (`command.h`; [recording.md](recording.md#the-arena)). A driver walks a pass's chunks in order at submission. The pass also names the types of the commands in its chunks (`commandTypes`), so a driver that has to look for a kind before it translates the pass, such as an indirect dispatch or a clear, does so only where there is one. Every record has been checked against the pass's declarations and WebGPU's rules, so a driver never meets one it cannot translate; a record it does not know is a bug in the core, not input to handle.
 
 ## The test driver
 
