@@ -26,14 +26,14 @@
 import struct
 import sys
 
-OP_TYPE_MATRIX = 24
+from spirv_words import Reader, Unreadable
+
 OP_TYPE_ARRAY = 28
 OP_TYPE_RUNTIME_ARRAY = 29
 OP_TYPE_STRUCT = 30
 OP_TYPE_POINTER = 32
 OP_CONSTANT = 43
 OP_CONSTANT_NULL = 46
-OP_FUNCTION = 54
 OP_VARIABLE = 59
 OP_LOAD = 61
 OP_STORE = 62
@@ -178,9 +178,12 @@ def drop_workgroup_layouts(code):
     copied = {t for t in workgroup if types.below([t]) & shared}
     bare = workgroup - buffers
     mend = Mend(header[3], types, copied)
-    pointees, out, inside = {}, [], False
+    pointees, out, reader = {}, [], Reader()
     for x in found:
-        inside = inside or x[0] == OP_FUNCTION
+        try:
+            words = reader.read(x)
+        except Unreadable as refusal:
+            raise LayoutError(str(refusal)) from None
         if is_layout(x) and x[1] in bare:
             continue
         if x[0] == OP_MEMBER_DECORATE and x[1] in copied and x[3] not in MEMBER_LAYOUTS:
@@ -195,18 +198,13 @@ def drop_workgroup_layouts(code):
             out += [x, [x[0], mend.of(x[1]), mend.nulls[x[2]]]]
         else:
             out += used(x, mend, types, pointees)
-        # Only these have a type first and the value they make second.
-        if inside or x[0] == OP_VARIABLE:
-            note_pointer(x, types, pointees)
+        # Notes a value that points into workgroup memory, with what it points
+        # at.
+        storage, pointee = types.pointers.get(words.type, (None, None))
+        if storage == STORAGE_WORKGROUP:
+            pointees[words.result] = pointee
     header[3] = mend.bound
     return join(header, out)
-
-
-def note_pointer(x, types, pointees):
-    """Notes a value that points into workgroup memory, with what it points
-    at."""
-    if len(x) > 2 and x[1] in types.pointers and types.pointers[x[1]][0] == STORAGE_WORKGROUP:
-        pointees[x[2]] = types.pointers[x[1]][1]
 
 
 def used(x, mend, types, pointees):
@@ -214,7 +212,7 @@ def used(x, mend, types, pointees):
     into the type it has there or here."""
     if x[0] == OP_VARIABLE and len(x) > 4 and x[4] in mend.nulls and x[3] == STORAGE_WORKGROUP:
         return [[*x[:4], mend.nulls[x[4]]]]
-    if x[0] == OP_LOAD and len(x) > 3 and pointees.get(x[3]) in mend.copies:
+    if x[0] == OP_LOAD and pointees.get(x[3]) in mend.copies:
         kind = pointees[x[3]]
         loaded = mend.fresh()
         made, whole = mend.turned(loaded, kind, False)

@@ -138,6 +138,8 @@ jobs:
           python3 tools/shader_names.py --self-test
           python3 tools/mrhi_inline.py --self-test
           python3 tools/spirv_layouts.py --self-test
+          python3 tools/spirv_loops.py --self-test
+          python3 tools/spirv_words.py --self-test
       - name: The documentation site builds
         run: python3 tools/build_docs.py
       # The native sources against Linux, the web ones against wasm32-wasi;
