@@ -625,6 +625,33 @@ static void Finish(mrhiDevice* device, uint32_t readbacks)
     Settle(device, token, readbacks);
 }
 
+// The dispatches of a pass that keeps the device at work while the next
+// frame is recorded and submitted.
+#define BUSY_DISPATCHES 400
+// The same where the next frame's work runs on another queue, which has
+// little to do before it.
+#define LONG_DISPATCHES 8000
+
+// Submits the open frame without waiting for it.
+static mrhiRequestId Submit(mrhiDevice* device)
+{
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success, "submitted");
+    return token;
+}
+
+// Waits for two frames, the earlier first, and drains their answers.
+static void SettleTwo(mrhiDevice* device, const mrhiRequestId* tokens)
+{
+    CHECK(WaitFor(device, tokens[0]) == mrhi_success && WaitFor(device, tokens[1]) == mrhi_success,
+          "both finished");
+    mrhiDeviceNotification record;
+    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+    {
+        CHECK(record.outcome == mrhi_success, "a success");
+    }
+}
+
 // Whether the device's driver runs work: the test driver moves no
 // bytes, so only its answers are checked.
 static bool s_runs;
@@ -686,6 +713,7 @@ static Case s_cases[] = {
     {"binding.dispatch_past_limit", 0, 0},
     {"hazards.aliasing", 0, 0},
     {"hazards.pass_classes", 0, 0},
+    {"hazards.frames", 0, 0},
     {"hazards.transient_twin", 0, 0},
     {"hazards.frame_memory", 0, 0},
     {"hazards.read_states", 0, 0},
@@ -1996,6 +2024,147 @@ static mrhiHeapId MakeHeap(mrhiDevice* device, mrhiTextureId texture, mrhiTextur
     return heap;
 }
 
+// What the frames of CheckHeaps read with: the pipeline, its heaps, the
+// buffer each heap holds, the uniform buffer of its table and the sealed
+// texture.
+typedef struct HeapRig
+{
+    mrhiComputePipelineId pipeline;
+    mrhiHeapId heaps[2];
+    mrhiBufferId buffers[2];
+    mrhiBufferId uniform;
+    mrhiTextureId texture;
+} HeapRig;
+
+// Adds a pass that names a heap and writes its buffer.
+static mrhiPassId HeapPass(mrhiDevice* device, const HeapRig* rig, int heap, mrhiResourceId buffer,
+                           mrhiResourceId uniform)
+{
+    const mrhiAccess accesses[2] = {Whole(buffer, mrhi_accessStorageWrite),
+                                    Whole(uniform, mrhi_accessUniform)};
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.accesses = accesses;
+    def.accessCount = 2;
+    def.heap = rig->heaps[heap];
+    def.neverCull = true;
+    LABEL(def, "bindless");
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a pass naming a heap");
+    return pass;
+}
+
+// Records a pass's dispatches through its heap.
+static void DispatchHeap(mrhiDevice* device, const HeapRig* rig, mrhiPassId pass,
+                         mrhiResourceId uniform, uint32_t dispatches)
+{
+    const uint32_t indices[4] = {HEAP_TEXTURE, HEAP_SAMPLER, HEAP_BUFFER, 0};
+    const mrhiBinding table = {.slot = 0, .resource = uniform, .size = MRHI_WHOLE_SIZE};
+    bool recorded =
+        mrhiPass_Begin(device, pass) == mrhi_success &&
+        mrhiPass_SetComputePipeline(device, pass, rig->pipeline) == mrhi_success &&
+        mrhiPass_SetBindings(device, pass, 0, &table, 1) == mrhi_success &&
+        mrhiPass_SetRootBlock(device, pass, 0, indices, sizeof(indices)) == mrhi_success;
+    for (uint32_t i = 0; i < dispatches; ++i)
+    {
+        recorded = mrhiPass_Dispatch(device, pass, 1, 1, 1) == mrhi_success && recorded;
+    }
+    CHECK(recorded && mrhiPass_End(device, pass) == mrhi_success, "dispatched through a heap");
+}
+
+// Three frames, each submitted while the one before runs, that hand the
+// sealed texture on: the first writes it after a long pass, from a buffer
+// that pass wrote, and seals it; the second samples it through a heap,
+// undeclared, in a short pass and then in a long one; the third unseals and
+// overwrites it. The second samples what the first wrote, at once and up to
+// its last dispatch.
+static void CheckHeapFrames(mrhiDevice* device, const HeapRig* rig)
+{
+    static const uint8_t kFirst[8] = {40, 50, 60, 255, 70, 80, 90, 255};
+    static const uint8_t kLater[8] = {1, 2, 3, 255, 4, 5, 6, 255};
+    mrhiRequestId tokens[3];
+    mrhiRequestId written[2] = {{0}, {0}};
+    for (int f = 0; f < 3; ++f)
+    {
+        const mrhiFrameDef frame = mrhiDefaultFrameDef();
+        mrhiResourceId t = {0};
+        mrhiResourceId u = {0};
+        mrhiResourceId b[2] = {{0}, {0}};
+        CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+                  mrhiImportTexture(device, rig->texture, &t) == mrhi_success &&
+                  mrhiImportBuffer(device, rig->uniform, &u) == mrhi_success &&
+                  mrhiImportBuffer(device, rig->buffers[0], &b[0]) == mrhi_success &&
+                  mrhiImportBuffer(device, rig->buffers[1], &b[1]) == mrhi_success,
+              "a frame of the heaps");
+        const mrhiAccess fill = Whole(b[0], mrhi_accessCopyDestination);
+        const mrhiAccess move[2] = {Whole(b[0], mrhi_accessCopySource),
+                                    Whole(t, mrhi_accessCopyDestination)};
+        const mrhiAccess read = Whole(b[1], mrhi_accessCopySource);
+        mrhiPassId passes[3] = {{0}, {0}, {0}};
+        mrhiPassId early[2] = {{0}, {0}};
+        if (f != 1)
+        {
+            passes[0] = CopyPass(device, &fill, 1);
+            passes[1] = f == 0 ? HeapPass(device, rig, 0, b[0], u) : passes[1];
+            CHECK(mrhiResource_Unseal(device, t) == mrhi_success, "unsealed");
+            passes[2] = CopyPass(device, move, 2);
+            CHECK(mrhiResource_Seal(device, t) == mrhi_success, "sealed again");
+        }
+        else
+        {
+            early[0] = HeapPass(device, rig, 1, b[1], u);
+            early[1] = CopyPass(device, &read, 1);
+            passes[1] = HeapPass(device, rig, 1, b[1], u);
+            passes[2] = CopyPass(device, &read, 1);
+        }
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+        // The texels lie past the words the shader writes.
+        const mrhiBufferCopy from = {
+            .resource = b[0],
+            .offset = 128,
+        };
+        const mrhiExtent3d row = {2, 1, 1};
+        if (passes[0].index1 != 0)
+        {
+            CHECK(mrhiPass_Begin(device, passes[0]) == mrhi_success &&
+                      mrhiPass_WriteBuffer(device, passes[0], b[0], 128, f == 0 ? kFirst : kLater,
+                                           sizeof(kFirst)) == mrhi_success &&
+                      mrhiPass_End(device, passes[0]) == mrhi_success,
+                  "the texels uploaded");
+        }
+        if (f == 1)
+        {
+            DispatchHeap(device, rig, early[0], u, 1);
+            CHECK(mrhiPass_Begin(device, early[1]) == mrhi_success &&
+                      mrhiPass_ReadBuffer(device, early[1], b[1], 0, 4, &written[0]) ==
+                          mrhi_success &&
+                      mrhiPass_End(device, early[1]) == mrhi_success,
+                  "read at once");
+        }
+        if (passes[1].index1 != 0)
+        {
+            DispatchHeap(device, rig, passes[1], u, BUSY_DISPATCHES);
+        }
+        bool recorded = mrhiPass_Begin(device, passes[2]) == mrhi_success;
+        for (uint32_t y = 0; f != 1 && y < 2; ++y)
+        {
+            const mrhiTextureCopy to = {.resource = t, .y = y};
+            recorded =
+                mrhiPass_CopyBufferToTexture(device, passes[2], &from, &to, &row) == mrhi_success &&
+                recorded;
+        }
+        recorded = recorded && (f != 1 || mrhiPass_ReadBuffer(device, passes[2], b[1], 0, 4,
+                                                              &written[1]) == mrhi_success);
+        CHECK(recorded && mrhiPass_End(device, passes[2]) == mrhi_success, "copied");
+        tokens[f] = Submit(device);
+        // Room for the next frame, with the one just submitted still running.
+        CHECK(f == 0 || WaitFor(device, tokens[f - 1]) == mrhi_success, "the one before finished");
+    }
+    SettleTwo(device, &tokens[1]);
+    // The second heap's sampler clamps, to the row's last texel.
+    CHECK(Taken(device, written[0], kFirst + 4, 4), "what the frame before sealed, through a heap");
+    CHECK(Taken(device, written[1], kFirst + 4, 4), "and until the frame after unsealed it");
+}
+
 // Texels uploaded to a texture sealed in the same frame, then sampled
 // past its right edge by a compute pipeline in each of two passes, each
 // through its own heap, which holds a repeating or a clamping sampler
@@ -2143,6 +2312,11 @@ static void CheckHeaps(mrhiInstance* instance, mrhiAdapterId adapter, bool nativ
           "the clamped texel, through the other");
     CHECK(!s_runs || (IsNear(taken[0] + 8, kMinified[0]) && IsNear(taken[1] + 8, kMinified[1])),
           "minified, the nearest texel, then a linear blend");
+    CheckHeapFrames(device, &(HeapRig){.pipeline = pipeline,
+                                       .heaps = {heaps[0], heaps[1]},
+                                       .buffers = {buffers[0], buffers[1]},
+                                       .uniform = uniform,
+                                       .texture = texture});
     CHECK(mrhiDestroyHeap(device, heaps[0]) == mrhi_success &&
               mrhiDestroyHeap(device, heaps[1]) == mrhi_success,
           "the heaps destroyed");
@@ -6124,6 +6298,166 @@ static void CheckPassClasses(Scene* scene)
     CHECK(Taken(device, marks, (const uint8_t*)words, sizeof(words)), "the other upload");
 }
 
+// Adds one to each word of the scene's storage buffer many times in a pass.
+static void AddMany(const Scene* scene, mrhiPassId pass, uint32_t times)
+{
+    const float one[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+    mrhiDevice* device = scene->device;
+    bool added = mrhiPass_Begin(device, pass) == mrhi_success &&
+                 mrhiPass_SetComputePipeline(device, pass, scene->adding) == mrhi_success &&
+                 mrhiPass_SetRootBlock(device, pass, 0, one, sizeof(one)) == mrhi_success;
+    BindScene(scene, pass);
+    for (uint32_t i = 0; i < times; ++i)
+    {
+        added = mrhiPass_Dispatch(device, pass, 1, 1, 1) == mrhi_success && added;
+    }
+    CHECK(added && mrhiPass_End(device, pass) == mrhi_success, "added many times");
+}
+
+// Two frames, the second submitted while the first runs, that upload to the
+// same buffer in a transfer pass, add to it many times in a pass of a class,
+// timed by the same two queries where the device writes timestamps, and read
+// it back in a transfer pass: each reads what its own upload and additions
+// make, and its own times.
+static void CheckFramePair(Scene* scene, mrhiQuerySetId times, const mrhiPassClass* classes)
+{
+    mrhiDevice* device = scene->device;
+    bool timed = times.index1 != 0;
+    mrhiRequestId tokens[2];
+    mrhiRequestId sums[2] = {{0}, {0}};
+    mrhiRequestId stamps[2] = {{0}, {0}};
+    for (uint32_t f = 0; f < 2; ++f)
+    {
+        BeginScene(scene);
+        mrhiBufferDef def = mrhiDefaultBufferDef();
+        def.size = 256;
+        mrhiResourceId r = {0};
+        CHECK(mrhiDeclareBuffer(device, &def, &r) == mrhi_success, "a declared buffer");
+        mrhiAccess fill = Whole(scene->d, mrhi_accessCopyDestination);
+        mrhiPassId filled = ClassPass(device, mrhi_passTransfer, &fill, 1);
+        const mrhiAccess uses[3] = {Whole(scene->u, mrhi_accessUniform),
+                                    Whole(scene->d, mrhi_accessStorageReadWrite),
+                                    Whole(scene->w, mrhi_accessSampled)};
+        mrhiPassDef addingDef = mrhiDefaultPassDef();
+        addingDef.passClass = classes[f];
+        addingDef.accesses = uses;
+        addingDef.accessCount = 3;
+        addingDef.timestampQuerySet = times;
+        addingDef.timestampBegin = timed ? 0 : MRHI_NO_QUERY;
+        addingDef.timestampEnd = timed ? 1 : MRHI_NO_QUERY;
+        LABEL(addingDef, "adding");
+        mrhiPassId adding = {0};
+        CHECK(mrhiAddPass(device, &addingDef, &adding) == mrhi_success, "an adding pass");
+        mrhiAccess resolves = Whole(r, mrhi_accessQueryResolve);
+        mrhiPassId resolve = CopyPass(device, &resolves, 1);
+        const mrhiAccess reads[2] = {Whole(scene->d, mrhi_accessCopySource),
+                                     Whole(r, mrhi_accessCopySource)};
+        mrhiPassId read = ClassPass(device, mrhi_passTransfer, reads, 2);
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+        const uint32_t values[4] = {1000 * (f + 1), 2, 3, 4};
+        CHECK(mrhiPass_Begin(device, filled) == mrhi_success &&
+                  mrhiPass_WriteBuffer(device, filled, scene->d, 0, values, sizeof(values)) ==
+                      mrhi_success &&
+                  mrhiPass_End(device, filled) == mrhi_success,
+              "uploaded");
+        AddMany(scene, adding, BUSY_DISPATCHES);
+        CHECK(mrhiPass_Begin(device, resolve) == mrhi_success &&
+                  (!timed ||
+                   mrhiPass_ResolveQueries(device, resolve, times, 0, 2, r, 0) == mrhi_success) &&
+                  mrhiPass_End(device, resolve) == mrhi_success &&
+                  mrhiPass_Begin(device, read) == mrhi_success &&
+                  mrhiPass_ReadBuffer(device, read, scene->d, 0, sizeof(values), &sums[f]) ==
+                      mrhi_success &&
+                  mrhiPass_ReadBuffer(device, read, r, 0, 16, &stamps[f]) == mrhi_success &&
+                  mrhiPass_End(device, read) == mrhi_success,
+              "added, resolved and read");
+        tokens[f] = Submit(device);
+    }
+    SettleTwo(device, tokens);
+    uint64_t ticks[2][2] = {{0}, {0}};
+    for (uint32_t f = 0; f < 2; ++f)
+    {
+        const uint32_t expected[4] = {1000 * (f + 1) + BUSY_DISPATCHES, 2 + BUSY_DISPATCHES,
+                                      3 + BUSY_DISPATCHES, 4 + BUSY_DISPATCHES};
+        CHECK(Taken(device, sums[f], (const uint8_t*)expected, sizeof(expected)),
+              "each frame's own sums");
+        size_t size = 0;
+        CHECK(mrhiRequest_TakeReadback(device, stamps[f], ticks[f], sizeof(ticks[f]), &size) ==
+                  mrhi_success,
+              "each frame's times");
+    }
+    CHECK(!s_runs || !timed ||
+              (ticks[0][0] != 0 && ticks[0][1] >= ticks[0][0] && ticks[1][0] > ticks[0][0] &&
+               ticks[1][1] >= ticks[1][0]),
+          "the second frame's times after the first's");
+}
+
+// Two frames, the second submitted while the first runs: the first uploads
+// and adds many times in a pass of a class, and the second alone reads what
+// that made.
+static void CheckFrameRead(Scene* scene, mrhiPassClass passClass)
+{
+    mrhiDevice* device = scene->device;
+    mrhiRequestId tokens[2];
+    BeginScene(scene);
+    const mrhiAccess fill = Whole(scene->d, mrhi_accessCopyDestination);
+    mrhiPassId filled = ClassPass(device, mrhi_passTransfer, &fill, 1);
+    const mrhiAccess uses[3] = {Whole(scene->u, mrhi_accessUniform),
+                                Whole(scene->d, mrhi_accessStorageReadWrite),
+                                Whole(scene->w, mrhi_accessSampled)};
+    mrhiPassId adding = ClassPass(device, passClass, uses, 3);
+    const uint32_t values[4] = {1, 2, 3, 4};
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, filled) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, filled, scene->d, 0, values, sizeof(values)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, filled) == mrhi_success,
+          "uploaded");
+    AddMany(scene, adding, LONG_DISPATCHES);
+    tokens[0] = Submit(device);
+    BeginScene(scene);
+    const mrhiAccess back = Whole(scene->d, mrhi_accessCopySource);
+    mrhiPassId read = ClassPass(device, mrhi_passTransfer, &back, 1);
+    mrhiRequestId sums = {0};
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, read) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, scene->d, 0, sizeof(values), &sums) ==
+                  mrhi_success &&
+              mrhiPass_End(device, read) == mrhi_success,
+          "read in the next frame");
+    tokens[1] = Submit(device);
+    SettleTwo(device, tokens);
+    const uint32_t expected[4] = {1 + LONG_DISPATCHES, 2 + LONG_DISPATCHES, 3 + LONG_DISPATCHES,
+                                  4 + LONG_DISPATCHES};
+    CHECK(Taken(device, sums, (const uint8_t*)expected, sizeof(expected)),
+          "the sums of the frame before");
+}
+
+// Pairs of frames in a row, each of the pair in every order of the classes
+// that dispatch, so that work crosses the frames on one queue and between
+// two.
+static void CheckFrames(Scene* scene, bool timestamps)
+{
+    mrhiQuerySetId times = {0};
+    if (timestamps)
+    {
+        times = MakeQuerySet(scene->device, mrhi_queryTimestamp, 2);
+    }
+    static const mrhiPassClass classes[4][2] = {
+        {mrhi_passGraphics, mrhi_passGraphics},
+        {mrhi_passGraphics, mrhi_passAsyncCompute},
+        {mrhi_passAsyncCompute, mrhi_passGraphics},
+        {mrhi_passAsyncCompute, mrhi_passAsyncCompute},
+    };
+    for (int i = 0; i < 4; ++i)
+    {
+        CheckFramePair(scene, times, classes[i]);
+    }
+    CheckFrameRead(scene, mrhi_passGraphics);
+    CheckFrameRead(scene, mrhi_passAsyncCompute);
+    CHECK(!timestamps || mrhiDestroyQuerySet(scene->device, times) == mrhi_success, "destroyed");
+}
+
 // Timestamps of a pass of each class besides graphics: an async compute
 // pass's around a dispatch and a transfer pass's around an upload, each
 // pass ending no earlier than it starts.
@@ -6523,6 +6857,7 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     RUN("binding.sampler_tables", CheckSamplerTables(device));
     RUN("binding.sampler_tables_full", CheckSamplerTablesFull(device));
     RUN("hazards.pass_classes", CheckPassClasses(&scene));
+    RUN("hazards.frames", CheckFrames(&scene, timestamps));
     if (features.pipelineStatisticsQuery)
     {
         RUN("api.statistics", CheckStatistics(&scene));
