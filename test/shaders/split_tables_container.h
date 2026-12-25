@@ -5,7 +5,7 @@
 // from test/shaders/split_tables.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:3859714503488fd7ef4cfc46686075e428b23a17d4983d20e606e63dd45da2fa
+// inputs sha256:3a278c6ceecdc8220541c182c5ad7e7b0e7c7935cd213c1321b5217ca63f43c3
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

@@ -107,6 +107,8 @@ source_checks() {
     python3 tools/shader_stages.py --self-test
     python3 tools/shader_capabilities.py --self-test
     python3 tools/shader_names.py --self-test
+    python3 tools/mrhi_inline.py --self-test
+    python3 tools/spirv_layouts.py --self-test
     if [ -f "$org/scripts/docs_check.py" ]; then
         python3 "$org/scripts/docs_check.py" --exclude khronos --exclude directx
     else
