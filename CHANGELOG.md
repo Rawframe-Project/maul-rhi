@@ -7,15 +7,40 @@ may change the API, the ABI and every data format.
 
 ## [0.45.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.45.0...v0.45.1) (2026-12-25)
 
+This release loads shader containers about eight times faster, and makes the
+power preference of an adapter search work in a browser.
+
+**What a program gains.** `mrhiCreateShader` checks each container's SHA-256 at
+every load, and that check was slow. It now uses the processor's own SHA-256
+instructions where it has them: AMD's from Zen on, Intel's desktops from Rocket
+Lake on, and Apple's. The 114 containers of a game, 32 MB, on a Ryzen 9 9950X:
+
+| | Before | This release |
+|---|---|---|
+| Loading all 114 | 206 ms | 25 ms |
+| Of that the check | 178 ms | 14 ms, or 67 ms on a processor without the instructions |
+
+A program changes nothing for it, and every container is checked as before.
+
+**What has to be built again.** Programs have to be compiled again, as for every
+release before 1.0; nothing they use changes, and `contract_version` stays 61.
+**Drivers built outside the tree** have to be changed for version 31 of the
+driver interface: `requestAdapters` takes the search too, which a driver may
+ignore. The conformance list has the same cases. Containers need not be cooked
+again.
 
 ### Fixed
 
-* **webgpu:** ask the browser for the power preference of a search ([#793](https://github.com/Rawframe-Project/maul-rhi/issues/793)) ([4efc341](https://github.com/Rawframe-Project/maul-rhi/commit/4efc3417d6e42c4586c43451074a296a6824d2ef)), closes [#792](https://github.com/Rawframe-Project/maul-rhi/issues/792)
-
+* **webgpu:** a search for low or high power asks the browser for it, and the
+  device opens on the adapter the search found. Before, the browser's default
+  adapter answered every preference. A browser may still ignore the preference
+  ([#793](https://github.com/Rawframe-Project/maul-rhi/issues/793)) ([4efc341](https://github.com/Rawframe-Project/maul-rhi/commit/4efc3417d6e42c4586c43451074a296a6824d2ef)), closes [#792](https://github.com/Rawframe-Project/maul-rhi/issues/792)
 
 ### Changed
 
-* **shader:** take container digests with the processor's instructions ([#797](https://github.com/Rawframe-Project/maul-rhi/issues/797)) ([524d864](https://github.com/Rawframe-Project/maul-rhi/commit/524d864e5550a538fd4176437b515576c13ddc37)), closes [#796](https://github.com/Rawframe-Project/maul-rhi/issues/796)
+* **shader:** a container's digest is taken with the processor's SHA-256
+  instructions, and the code for other processors is faster too
+  ([#797](https://github.com/Rawframe-Project/maul-rhi/issues/797)) ([524d864](https://github.com/Rawframe-Project/maul-rhi/commit/524d864e5550a538fd4176437b515576c13ddc37)), closes [#796](https://github.com/Rawframe-Project/maul-rhi/issues/796)
 
 ## [0.45.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.44.0...v0.45.0) (2026-12-25)
 
