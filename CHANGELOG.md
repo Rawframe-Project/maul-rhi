@@ -5,6 +5,77 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.47.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.46.0...v0.47.0) (2026-12-25)
+
+This release makes many indirect draws cheap on Direct3D 12, checks shaders with
+the processor's own instructions on 64-bit ARM, and refuses two more kinds of
+container.
+
+**For whoever cooks shaders.** Two containers that 0.46.0 took are refused now:
+
+| Refused | By | What to do |
+|---|---|---|
+| A binding whose stages leave out an entry point that uses it **in the WGSL alone** | `tools/mrhi_container.py` | Add the stage to the binding's `stages` in the reflection. A browser refused the pipeline. 0.46.0 looked for such uses in the SPIR-V only |
+| Subgroup operations over clusters (SPIR-V's `GroupNonUniformClustered`) | `mrhiCreateShader`, with `mrhi_errorUnsupported` on every device, and the cook even with `--device-has` | Use operations over the whole subgroup or over a quad, and cook the shader again |
+
+The second is a change for programs too: 0.46.0 made such a shader on any device
+with `subgroups`, and it ran where the card has the operations. On a card without
+them it reached the driver unchecked.
+
+**Indirect draws on Direct3D 12.** Single indirect draws with nothing set between
+them now go to the card in one call, where their arguments follow one another in
+the buffer. If the vertex shader reads the vertex's or the instance's number,
+they go in one call wherever the arguments lie. 4096 of them with such a shader,
+in milliseconds:
+
+| | Submission, 0.46.0 | Now | Wait for the card, 0.46.0 | Now |
+|---|---:|---:|---:|---:|
+| Integrated AMD Radeon | 2.9 | 0.1 | 3.0 | 0.8 |
+| RTX 5080 | 0.3 | 0.1 | 0.2 | 0.2 |
+
+A root block, a table or a pipeline set between each two draws still makes every
+one a call of its own. The guide to frames says which way costs least.
+
+**Shaders on 64-bit ARM.** On Linux and Android the check of a container's digest
+now uses the processor's SHA-256 instructions where it has them, as it did on
+Apple's. How much faster a load gets was not measured there. On an x86 PC the
+same step took loading 114 containers from 206 to 25 ms. Builds for big-endian
+ARM keep the portable code, or go back to it.
+
+**For drivers built outside the tree.** The list a driver must pass has one more
+case, `binding.indirect_runs`: indirect draws in a row, with gaps, backwards, and
+with a state set among them. The SPI stays at version 31.
+
+**What has to be built again.** Programs have to be compiled again, as for every
+release before 1.0; no declaration they use changes, and `contract_version` is
+62. The container format stays at version 4: containers written
+for 0.46.0 load as they are, but for the one refused above.
+
+### ⚠ BREAKING CHANGES
+
+* **shader:** `mrhiCreateShader` refuses a container with subgroup operations over
+  clusters on every device, with `mrhi_errorUnsupported`.
+* **tools:** `tools/mrhi_container.py` refuses a binding whose stages leave out a
+  use that only the WGSL has.
+
+### Changed
+
+* **d3d12:** indirect draws in a row go in one call
+  ([#816](https://github.com/Rawframe-Project/maul-rhi/issues/816)) ([788a8f5](https://github.com/Rawframe-Project/maul-rhi/commit/788a8f51c601ad428e5e086b850a06888b247d38))
+* **shader:** Linux and Android on 64-bit ARM use the processor's SHA-256
+  instructions
+  ([#813](https://github.com/Rawframe-Project/maul-rhi/issues/813)) ([78887ac](https://github.com/Rawframe-Project/maul-rhi/commit/78887aca0ac695a676ceb8e5a33cdeb2fbae8435)), closes [#801](https://github.com/Rawframe-Project/maul-rhi/issues/801)
+
+### Fixed
+
+* **shader:** subgroup operations over clusters no longer reach a driver that lacks
+  them
+  ([#812](https://github.com/Rawframe-Project/maul-rhi/issues/812)) ([b2ecc6c](https://github.com/Rawframe-Project/maul-rhi/commit/b2ecc6c2ba8316d87f1c25d51f246e88e944c944)), closes [#809](https://github.com/Rawframe-Project/maul-rhi/issues/809)
+* **shader:** builds for big-endian ARM check digests with the portable code
+  ([#814](https://github.com/Rawframe-Project/maul-rhi/issues/814)) ([3f7a64e](https://github.com/Rawframe-Project/maul-rhi/commit/3f7a64eb94bd1e2970bca99bc18db2166ecc4127))
+* **tools:** the cook finds the uses of a binding in the WGSL too
+  ([#810](https://github.com/Rawframe-Project/maul-rhi/issues/810)) ([3fb10a4](https://github.com/Rawframe-Project/maul-rhi/commit/3fb10a4fb522c7564eeab2c0319891d4e880dae9)), closes [#803](https://github.com/Rawframe-Project/maul-rhi/issues/803)
+
 ## [0.46.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.45.1...v0.46.0) (2026-12-25)
 
 This release makes the shader cook refuse two kinds of container that Vulkan
