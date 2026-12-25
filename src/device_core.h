@@ -924,6 +924,11 @@ const mrhiTextureDef* mrhiFrameTextureOf(const mrhiFrameResource* resource);
 void mrhiTrackedLayers(const mrhiFrameResource* resource, const mrhiFrameUse* use,
                        uint32_t* baseOut, uint32_t* countOut);
 
+// Whether two uses of a resource meet on a part of it, as the plan tracks
+// its parts.
+MRHI_NODISCARD bool mrhiUsesMeet(const mrhiFrameResource* resource, const mrhiFrameUse* a,
+                                 const mrhiFrameUse* b);
+
 // Links a use in the frame's use table after its resource's others, as
 // made by a pass (its frame pass index): uses are linked as passes are
 // added, so in pass order.

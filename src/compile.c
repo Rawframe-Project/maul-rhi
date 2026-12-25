@@ -219,14 +219,39 @@ static void MarkUsers(mrhiDevice* device, const mrhiFramePass* pass, mrhiPassCla
     }
 }
 
-// Lets a transfer pass run as a class that uses one of its resources:
-// whether there is one. The library's own marks nothing.
+// The classes, a bit each, that use the part of its resource a transfer
+// pass's use covers. The library's own passes count for none.
+static uint32_t UsersOf(const mrhiDevice* device, const mrhiFrameUse* use)
+{
+    const mrhiFrameResource* resource = &device->frameResources[use->resource - 1];
+    if (resource->usedBy == 0 || resource->kind == mrhiFrameBuffer ||
+        resource->kind == mrhiImportedBuffer)
+    {
+        return resource->usedBy;
+    }
+    uint32_t users = 0;
+    for (uint32_t at = resource->firstUse; at != 0 && users != resource->usedBy;)
+    {
+        const mrhiFrameUse* other = &device->frameUses[at - 1];
+        const mrhiFramePass* pass = &device->framePasses[other->pass];
+        if (pass->kept && !pass->library && pass->runs != mrhi_passTransfer &&
+            mrhiUsesMeet(resource, use, other))
+        {
+            users |= 1u << pass->runs;
+        }
+        at = other->next;
+    }
+    return users;
+}
+
+// Lets a transfer pass run as a class that uses what it copies: whether
+// there is one. The library's own marks nothing.
 MRHI_NODISCARD static bool JoinUsers(mrhiDevice* device, mrhiFramePass* pass)
 {
     uint32_t users = 0;
     for (uint32_t i = 0; i < pass->useCount; ++i)
     {
-        users |= device->frameResources[device->frameUses[pass->firstUse + i].resource - 1].usedBy;
+        users |= UsersOf(device, &device->frameUses[pass->firstUse + i]);
     }
     if (users == 0)
     {
@@ -242,13 +267,14 @@ MRHI_NODISCARD static bool JoinUsers(mrhiDevice* device, mrhiFramePass* pass)
 }
 
 // Chooses the class each pass runs as: its own, but for a transfer pass
-// that shares a resource with a pass of another class, which runs as that
-// one, graphics first. On a queue of its own its copies would wait for what
-// used the resource before, and what uses it after would wait for them, so
-// that the two queues took turns. Only copies that nothing else in the frame
-// touches, as those of a level streamed for a later one, run beside it.
-// A transfer pass moved so takes with it those it shares a resource with,
-// but for the library's own, which zeroes the objects of many passes.
+// that shares a buffer, or a part of a texture, with a pass of another class,
+// which runs as that one, graphics first. On a queue of its own its copies
+// would wait for what used the part before, and what uses it after would
+// wait for them, so that the two queues took turns. Only copies of what
+// nothing else in the frame touches run beside it, as those of a level, or
+// of a texture's next mip, streamed for a later one.
+// A transfer pass moved so takes with it those it shares a part with, but
+// for the library's own, which zeroes the objects of many passes.
 static void ChooseQueues(mrhiDevice* device)
 {
     if (!MRHI_CLASS_QUEUES)

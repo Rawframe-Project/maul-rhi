@@ -54,6 +54,19 @@ void mrhiTrackedLayers(const mrhiFrameResource* resource, const mrhiFrameUse* us
     *countOut = volume ? 1 : use->layerCount;
 }
 
+bool mrhiUsesMeet(const mrhiFrameResource* resource, const mrhiFrameUse* a, const mrhiFrameUse* b)
+{
+    uint32_t baseOfA = 0;
+    uint32_t countOfA = 0;
+    uint32_t baseOfB = 0;
+    uint32_t countOfB = 0;
+    mrhiTrackedLayers(resource, a, &baseOfA, &countOfA);
+    mrhiTrackedLayers(resource, b, &baseOfB, &countOfB);
+    return (a->planes & b->planes) != 0 && a->baseMip < b->baseMip + b->mipCount &&
+           b->baseMip < a->baseMip + a->mipCount && baseOfA < baseOfB + countOfB &&
+           baseOfB < baseOfA + countOfA;
+}
+
 uint32_t mrhiFindFrameResource(const mrhiDevice* device, mrhiResourceId id)
 {
     if (id.generation != device->frameSerial || id.index1 == 0 ||
