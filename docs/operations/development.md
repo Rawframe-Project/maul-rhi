@@ -73,7 +73,7 @@ Both generators make only with the pinned tools, compared exactly, and refuse ot
 | Tool | Pinned identity |
 |---|---|
 | `glslangValidator` | glslang 16.2.0 |
-| `spirv-link`, `spirv-val` | SPIRV-Tools v2026.1 |
+| `spirv-link`, `spirv-opt`, `spirv-val` | SPIRV-Tools v2026.1 |
 | `spirv-cross` | Git revision `vulkan-sdk-1.4.341.0` |
 | `dxc`, `libdxcompiler` | libdxcompiler 1.9.0.5180, commit e3554182 |
 

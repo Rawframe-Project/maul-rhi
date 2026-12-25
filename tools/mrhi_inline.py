@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Sirac Ozmen
+#
+# Puts the function calls of chosen entry points of a SPIR-V module in their
+# place, for the Vulkan code of a container. SPIR-V compilers leave the calls in
+# (naga and glslang do), and a driver may run them as calls: on NVIDIA's, a
+# compute kernel of many small functions took six times as long
+# (docs/user/shaders.md). A hint on the functions does not help there, so the
+# code has to be given without calls.
+#
+# --entry names an entry point to inline, once for each. There is no way to say
+# all of them: other kernels measured there got slower, by up to a quarter, and
+# a function that several entry points share is written out in each of them, so
+# a module of many may grow tenfold. Measure, and name those that gain.
+#
+# A cook that wants it hands the output to tools/mrhi_container.py as its
+# SPIRV and leaves tools/mrhi_msl.py and tools/mrhi_dxil.py the module as it
+# was: Apple's compiler and DXC inline themselves, and SPIRV-Cross reads the
+# plainer module. A cook that does not run this tool gets the bytes it got.
+#
+# The tool makes two modules, of the named entry points and of the rest. In the
+# first it runs four passes of spirv-opt (PASSES), in this order: branches never
+# taken go, since the next pass refuses a module with them; a function returns
+# in one place, since the inlining skips one that returns early from a loop,
+# and says so only in a warning; calls are put in their place; functions
+# nothing calls any more go. spirv-link then joins the two. Each half has its
+# own copy of the bindings' variables, as modules linked from single stages have.
+#
+# None of the passes does arithmetic, so what is marked NoContraction (GLSL's
+# and HLSL's precise) gives the same bits as before. What is not may give
+# others: a driver may fuse a multiply and an add, and now also where they stood
+# on two sides of a call. naga marks nothing.
+#
+# naga gives workgroup arrays a stride, which the pinned SPIRV-Tools refuse.
+# tools/spirv_layouts.py takes it off first, in the whole module; every other
+# rule is left to spirv-opt and spirv-val.
+#
+# It then compares the outcome with the module it was given (problem) and
+# refuses it when
+# - a call of a named entry point is left;
+# - an entry point that was not named makes less or more calls than before;
+# - a float operation has no NoContraction that had it before, or an access or
+#   an image operation no NonUniform;
+# - the entry points, what they say of their execution, the capabilities, the
+#   bindings, the locations or the specialization constants differ;
+# - a buffer's memory is laid out otherwise, in any stride or offset;
+# and when spirv-val refuses it. spirv-opt, spirv-link and spirv-val must be on
+# the path, from the SPIRV-Tools this release pins (tools/shader_tools.py).
+#
+# usage: mrhi_inline.py --entry NAME [--entry NAME]... SPIRV OUTPUT
+#        mrhi_inline.py --self-test
+
+import argparse
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import shader_tools  # noqa: E402
+import spirv_layouts  # noqa: E402
+
+PASSES = ("--eliminate-dead-branches", "--merge-return", "--inline-entry-points-exhaustive",
+          "--eliminate-dead-functions")
+ENVIRONMENT = "vulkan1.3"
+MAGIC = 0x07230203
+OP_ENTRY_POINT = 15
+OP_EXECUTION_MODE = 16
+OP_CAPABILITY = 17
+OP_TYPES = range(19, 39)
+OP_TYPE_IMAGE = 25
+OP_TYPE_SAMPLER = 26
+OP_TYPE_SAMPLED_IMAGE = 27
+OP_TYPE_POINTER = 32
+OP_CONSTANT = 43
+OP_FUNCTION = 54
+OP_FUNCTION_END = 56
+OP_FUNCTION_CALL = 57
+OP_VARIABLE = 59
+OP_LOAD = 61
+OP_DECORATE = 71
+OP_MEMBER_DECORATE = 72
+OP_EXECUTION_MODE_ID = 331
+DECORATION_SPEC_ID = 1
+DECORATION_BUILT_IN = 11
+DECORATION_LOCATION = 30
+DECORATION_BINDING = 33
+DECORATION_SET = 34
+DECORATION_NO_CONTRACTION = 42
+DECORATION_NON_UNIFORM = 5300
+# The decorations a pipeline is made by, which no pass may touch.
+INTERFACE = {DECORATION_SPEC_ID: "specialization constants", DECORATION_BUILT_IN: "built-ins",
+             DECORATION_LOCATION: "locations", DECORATION_BINDING: "bindings",
+             DECORATION_SET: "sets"}
+# The float arithmetic NoContraction speaks of.
+ARITHMETIC = {127: "OpFNegate", 129: "OpFAdd", 131: "OpFSub", 133: "OpFMul", 136: "OpFDiv",
+              140: "OpFRem", 141: "OpFMod", 142: "OpVectorTimesScalar",
+              143: "OpMatrixTimesScalar", 144: "OpVectorTimesMatrix", 145: "OpMatrixTimesVector",
+              146: "OpMatrixTimesMatrix", 147: "OpOuterProduct", 148: "OpDot"}
+
+
+# What may carry NonUniform beside a load of an image or a sampler: the inlining
+# adds loads of its own, but none of these.
+SELECTING = {65: "OpAccessChain", 66: "OpInBoundsAccessChain", 86: "OpSampledImage"}
+
+
+class Refused(Exception):
+    """A module this tool does not take or does not give."""
+
+
+class Layouts:
+    """What a module says of its types, for the layout of its buffers."""
+
+    def __init__(self):
+        self.types = {}
+        self.values = {}
+        self.marks = {}
+        self.known = {}
+
+    def note(self, opcode, operands):
+        if opcode in OP_TYPES:
+            self.types[operands[0]] = (opcode, operands[1:])
+        elif opcode == OP_CONSTANT and len(operands) == 3:
+            self.values[operands[1]] = operands[2]
+        elif (opcode == OP_DECORATE and operands[1] == spirv_layouts.ARRAY_STRIDE) or (
+                opcode == OP_MEMBER_DECORATE and operands[2] in spirv_layouts.MEMBER_LAYOUTS):
+            self.marks.setdefault(operands[0], set()).add(operands[1:])
+
+    def of(self, ident, above=()):
+        """A type written out without ids: its kind, its numbers, its
+        strides and offsets, and the types in it. A type behind an address that
+        holds itself is told by how far above it stands."""
+        if ident in above:
+            return ("above", len(above) - above.index(ident))
+        if ident in self.values:
+            return ("value", self.values[ident])
+        if ident not in self.types:
+            return ("other",)
+        if ident not in self.known:
+            opcode, operands = self.types[ident]
+            # Which of the operands name types or constants, by the kind.
+            named = {23: (0,), 24: (0,), 28: (0, 1), 29: (0,), 30: range(len(operands)),
+                     OP_TYPE_POINTER: (1,)}.get(opcode, ())
+            told = (opcode, tuple(sorted(self.marks.get(ident, ()))),
+                    tuple(self.of(operand, (*above, ident)) if i in named else operand
+                          for i, operand in enumerate(operands)))
+            if above:
+                return told
+            self.known[ident] = told
+        return self.known[ident]
+
+
+class Function:
+    """What one function calls, and how many of its instructions, by kind, lack
+    a decoration that must not get lost."""
+
+    def __init__(self):
+        self.calls = Counter()
+        self.loose = Counter()
+
+
+class Module:
+    """What the tool compares of a module."""
+
+    def __init__(self, code):
+        self.entries = {}
+        self.modes = Counter()
+        self.capabilities = set()
+        self.interface = {name: set() for name in INTERFACE.values()}
+        self.interface["buffers' layouts"] = set()
+        self.functions = {}
+        self.wholes = {}
+        marked = {DECORATION_NO_CONTRACTION: set(), DECORATION_NON_UNIFORM: set()}
+        opaque = set()
+        modes = []
+        function = None
+        layouts = Layouts()
+        for opcode, operands in instructions(code):
+            layouts.note(opcode, operands)
+            if opcode == OP_ENTRY_POINT:
+                self.entries[operands[1]] = (operands[0], text(operands[2:]))
+            elif opcode in (OP_EXECUTION_MODE, OP_EXECUTION_MODE_ID):
+                modes.append((opcode, operands))
+            elif opcode == OP_CAPABILITY:
+                self.capabilities.add(operands[0])
+            elif opcode == OP_DECORATE and operands[1] in marked:
+                marked[operands[1]].add(operands[0])
+            elif opcode == OP_DECORATE and operands[1] in INTERFACE:
+                self.interface[INTERFACE[operands[1]]].add(tuple(operands[2:]))
+            elif opcode == OP_VARIABLE and operands[2] in spirv_layouts.LAID_OUT:
+                self.interface["buffers' layouts"].add(layouts.of(operands[0]))
+            elif opcode == OP_FUNCTION:
+                function = self.functions[operands[1]] = Function()
+            elif opcode == OP_FUNCTION_END:
+                function = None
+            elif function is not None and opcode == OP_FUNCTION_CALL:
+                function.calls[operands[2]] += 1
+            elif opcode in (OP_TYPE_IMAGE, OP_TYPE_SAMPLER, OP_TYPE_SAMPLED_IMAGE):
+                opaque.add(operands[0])
+            elif function is not None and opcode in ARITHMETIC:
+                if operands[1] not in marked[DECORATION_NO_CONTRACTION]:
+                    function.loose[f"{ARITHMETIC[opcode]} lost their NoContraction"] += 1
+            elif function is not None and (opcode in SELECTING or
+                                           (opcode == OP_LOAD and operands[0] in opaque)):
+                if operands[1] not in marked[DECORATION_NON_UNIFORM]:
+                    function.loose[f"{SELECTING.get(opcode, 'OpLoad')} lost their "
+                                   "NonUniform"] += 1
+        for opcode, operands in modes:
+            # An id as an operand may get another number, so only their count.
+            said = tuple(operands[1:]) if opcode == OP_EXECUTION_MODE else (operands[1],
+                                                                          len(operands))
+            self.modes[(self.entries.get(operands[0]), opcode, said)] += 1
+
+    def whole(self, function, above=()):
+        """The calls below a function, and its instructions that lack a
+        decoration, each as often as with every call in its place."""
+        if function in above:
+            raise Refused("a function calls itself, which SPIR-V forbids a shader")
+        if function not in self.functions:
+            raise Refused("a call of a function the module does not hold: link it first")
+        if function not in self.wholes:
+            calls, loose = 0, Counter(self.functions[function].loose)
+            for called, times in self.functions[function].calls.items():
+                below, more = self.whole(called, (*above, function))
+                calls += times * (1 + below)
+                for what, count in more.items():
+                    loose[what] += times * count
+            self.wholes[function] = calls, loose
+        return self.wholes[function]
+
+
+def instructions(code):
+    """Each instruction's opcode and operands."""
+    if len(code) < 20 or len(code) % 4 != 0:
+        raise Refused("not a whole SPIR-V module")
+    words = struct.unpack(f"<{len(code) // 4}I", code)
+    if words[0] != MAGIC:
+        raise Refused("not little-endian SPIR-V")
+    at = 5
+    while at < len(words):
+        count = words[at] >> 16
+        if count == 0 or at + count > len(words):
+            raise Refused("a damaged SPIR-V instruction")
+        yield words[at] & 0xFFFF, words[at + 1:at + count]
+        at += count
+
+
+def read(code):
+    """The module, or Refused where an instruction is too short for what it
+    is."""
+    try:
+        return Module(code)
+    except (IndexError, struct.error):
+        raise Refused("a damaged SPIR-V instruction") from None
+
+
+def text(words):
+    """The string that starts the words."""
+    return struct.pack(f"<{len(words)}I", *words).split(b"\0")[0].decode("utf-8", "replace")
+
+
+def only(code, wanted):
+    """The module with those entry points alone whose name is wanted."""
+    header, kept, gone = struct.unpack("<5I", code[:20]), [], set()
+    for opcode, operands in instructions(code):
+        if opcode == OP_ENTRY_POINT and not wanted(text(operands[2:])):
+            gone.add(operands[1])
+        elif opcode not in (OP_EXECUTION_MODE, OP_EXECUTION_MODE_ID) or operands[0] not in gone:
+            kept += [(len(operands) + 1) << 16 | opcode, *operands]
+    return struct.pack(f"<{5 + len(kept)}I", *header, *kept)
+
+
+def problem(before, after, names):
+    """Why the module after is not the module before with the calls of the
+    named entry points in their place, or None."""
+    old, new = read(before), read(after)
+    if sorted(old.entries.values()) != sorted(new.entries.values()):
+        return "the entry points differ"
+    if old.modes != new.modes:
+        return "an entry point's execution modes differ"
+    if old.capabilities != new.capabilities:
+        return "the capabilities differ"
+    for name, found in old.interface.items():
+        if found != new.interface[name]:
+            return f"the {name} differ"
+    ids = {entry: ident for ident, entry in new.entries.items()}
+    for ident, entry in old.entries.items():
+        had, may = old.whole(ident)
+        calls, loose = new.whole(ids[entry])
+        named = entry[1] in names
+        if named and calls > 0:
+            return (f"entry point {entry[1]} has {calls} calls left, which spirv-opt could not "
+                    "put in their place")
+        if not named and calls != had:
+            return f"entry point {entry[1]}, not to be inlined, has {calls} calls and had {had}"
+        for what, count in loose.items():
+            if count > may[what]:
+                return f"in entry point {entry[1]}, {count - may[what]} {what}"
+    return None
+
+
+def run(*command):
+    """Runs a tool; its words are the refusal when it fails."""
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        said = (result.stderr + result.stdout).strip()
+        raise Refused(f"{command[0]} failed:\n{said}")
+
+
+def pinned():
+    """Refuses SPIRV-Tools other than the pin's."""
+    for tool in ("spirv-opt", "spirv-link", "spirv-val"):
+        found = " ".join(shader_tools.output(tool, "--version").split()[:2])
+        if found != shader_tools.PINNED["SPIRV-Tools"]:
+            raise Refused(f"{tool}: installed {found or 'not found'}, pinned "
+                          f"{shader_tools.PINNED['SPIRV-Tools']}")
+
+
+def optimise(code, passes, path):
+    """The module after spirv-opt's passes, left at the path."""
+    with open(path + ".in", "wb") as file:
+        file.write(code)
+    run("spirv-opt", f"--target-env={ENVIRONMENT}", *passes, path + ".in", "-o", path)
+
+
+def inline(source, output, names):
+    """Writes the source with the calls of the named entry points in their
+    place, or raises Refused and writes nothing."""
+    pinned()
+    with open(source, "rb") as file:
+        before = file.read()
+    entries = {name for _, name in read(before).entries.values()}
+    for name in names:
+        if name not in entries:
+            raise Refused(f"no entry point {name}, only {', '.join(sorted(entries))}")
+    try:
+        mended = spirv_layouts.drop_workgroup_layouts(before)
+    except spirv_layouts.LayoutError as wrong:
+        raise Refused(str(wrong)) from None
+    with tempfile.TemporaryDirectory() as work:
+        made = os.path.join(work, "inlined.spv")
+        if entries == set(names):
+            optimise(mended, PASSES, made)
+        else:
+            rest = os.path.join(work, "rest.spv")
+            named = os.path.join(work, "named.spv")
+            optimise(only(mended, lambda name: name in names), PASSES, named)
+            optimise(only(mended, lambda name: name not in names), PASSES[-1:], rest)
+            run("spirv-link", "--target-env", ENVIRONMENT, rest, named, "-o", made)
+        run("spirv-val", "--target-env", ENVIRONMENT, made)
+        with open(made, "rb") as file:
+            after = file.read()
+    wrong = problem(before, after, names)
+    if wrong is not None:
+        raise Refused(wrong)
+    with open(output, "wb") as file:
+        file.write(after)
+
+
+# A vertex entry point 10 ("a") and a compute one 20 ("b", 8 by 8 by 1), a
+# binding, a location and a specialization constant. Function 30 multiplies
+# and 31 adds and calls 30 twice. {} holds decorations, then functions.
+SELF_TEST = """
+    17 1
+    15 0 10 97
+    15 5 20 98
+    16 20 17 8 8 1
+    71 40 34 0
+    71 40 33 {binding}
+    71 41 30 2
+    71 42 1 7
+    71 45 6 4
+    {marks}
+    21 43 32 0
+    29 45 43
+    32 46 12 45
+    59 46 40 12
+    {functions}
+"""
+CALLING = """
+    54 1 10 0 2
+    57 1 50 31
+    129 1 51 6 6
+    56
+    54 1 20 0 2
+    56
+    54 1 30 0 2
+    133 1 52 6 6
+    65 8 56 40 7
+    56
+    54 1 31 0 2
+    129 1 53 6 6
+    57 1 54 30
+    57 1 55 30
+    56
+"""
+INLINED = """
+    54 1 10 0 2
+    129 1 60 6 6
+    133 1 61 6 6
+    65 8 63 40 7
+    133 1 62 6 6
+    65 8 64 40 7
+    129 1 51 6 6
+    56
+    54 1 20 0 2
+    56
+"""
+
+
+def self_test():
+    from spirv_loads import assemble
+
+    def module(functions, *exact, binding=3, change=("", "")):
+        # An access chain among them is not uniform, any other is exact.
+        marks = "\n".join(f"71 {ident} {5300 if ident in (56, 63, 64) else 42}"
+                          for ident in exact)
+        return assemble(SELF_TEST.format(binding=binding, marks=marks,
+                                         functions=functions).replace(*change))
+
+    every, made = (51, 52, 53), (51, 60, 61, 62)
+    calling = module(CALLING, *every)
+    cases = (
+        ("calls in their place", calling, module(INLINED, *made), None),
+        ("nothing exact before or after", module(CALLING), module(INLINED), None),
+        ("more exact than before", module(CALLING), module(INLINED, *made), None),
+        ("one function's exact, the other's not", module(CALLING, 52),
+         module(INLINED, 61, 62), None),
+        ("a branch never taken gone", calling,
+         module(INLINED.replace("133 1 62 6 6", ""), 51, 60, 61), None),
+        ("a call left", calling, calling, "entry point a has 3 calls left"),
+        ("one product no longer exact", calling, module(INLINED, 51, 60, 61),
+         "in entry point a, 1 OpFMul lost"),
+        ("an access no longer marked as not uniform", module(CALLING, *every, 56),
+         module(INLINED, *made, 63), "in entry point a, 1 OpAccessChain lost their NonUniform"),
+        ("both accesses marked", module(CALLING, *every, 56),
+         module(INLINED, *made, 63, 64), None),
+        ("a sum of the entry's own no longer exact", module(CALLING, 51, 53),
+         module(INLINED, 60), "in entry point a, 1 OpFAdd lost"),
+        ("another binding", calling, module(INLINED, *made, binding=4), "the bindings differ"),
+        ("a location gone", calling, module(INLINED, *made, change=("71 41 30 2", "")),
+         "the locations differ"),
+        ("a buffer's stride gone", calling, module(INLINED, *made, change=("71 45 6 4", "")),
+         "the buffers' layouts differ"),
+        ("a buffer's stride another", calling,
+         module(INLINED, *made, change=("71 45 6 4", "71 45 6 16")), "the buffers' layouts differ"),
+        ("a constant gone", calling, module(INLINED, *made, change=("71 42 1 7", "")),
+         "the specialization constants differ"),
+        ("another workgroup", calling, module(INLINED, *made, change=("17 8 8 1", "17 8 4 1")),
+         "an entry point's execution modes differ"),
+        ("an entry point's name", calling, module(INLINED, *made, change=("20 98", "20 99")),
+         "the entry points differ"),
+        ("another capability", calling, module(INLINED, *made, change=("17 1\n", "17 2\n")),
+         "the capabilities differ"),
+        ("a function that calls itself", module(CALLING.replace("57 1 54 30", "57 1 54 31")),
+         module(INLINED), "a function calls itself"),
+        ("a function of another module", module(CALLING.replace("57 1 54 30", "57 1 54 39")),
+         module(INLINED), "a call of a function the module does not hold"),
+        ("a damaged module", calling[:-2], calling, "not a whole SPIR-V module"),
+        ("an instruction too short", calling, calling + struct.pack("<I", 1 << 16 | 15),
+         "a damaged SPIR-V instruction"),
+        ("an instruction past the end", calling, calling + struct.pack("<I", 5 << 16 | 1),
+         "a damaged SPIR-V instruction"),
+    )
+    # Entry point b, which is not named, calls 30, and still does after.
+    second = "54 1 20 0 2\n    56"
+    keeps = "54 1 20 0 2\n    57 1 70 30\n    56"
+    product = "54 1 30 0 2\n    133 1 52 6 6\n    56\n"
+    both = module(CALLING.replace(second, keeps), *every)
+    halves = module(INLINED.replace(second, keeps) + product, *made, 52)
+    named = (
+        ("one entry point inlined, the other as it was", both, halves, None),
+        ("the other inlined as well", both,
+         module(INLINED.replace(second, keeps.replace("57 1 70 30", "133 1 70 6 6")), *made, 70),
+         "entry point b, not to be inlined, has 0 calls and had 1"),
+        ("the named one as it was", both, both, "entry point a has 3 calls left"),
+        ("the other's product no longer exact", both,
+         module(INLINED.replace(second, keeps) + product, *made),
+         "in entry point b, 1 OpFMul lost"),
+    )
+    failed = 0
+    for what, before, after, wanted in cases + named:
+        try:
+            told = problem(before, after, ("a",) if (what, before, after, wanted) in named else ("a", "b"))
+        except Refused as refusal:
+            told = str(refusal)
+        if told is not wanted and (wanted is None or told is None or not told.startswith(wanted)):
+            print(f"mrhi_inline: {what}: told {told}, not {wanted}", file=sys.stderr)
+            failed += 1
+    one = Module(only(both, lambda name: name == "b"))
+    if set(one.entries) != {20} or [mode[0][1] for mode in one.modes] != ["b"]:
+        print("mrhi_inline: a module with one entry point alone is not that", file=sys.stderr)
+        failed += 1
+    print(f"mrhi_inline: {failed} of the self-test's cases failed" if failed else
+          "mrhi_inline: self-test passed")
+    return 1 if failed else 0
+
+
+def main():
+    if sys.argv[1:] == ["--self-test"]:
+        return self_test()
+    parser = argparse.ArgumentParser(prog="mrhi_inline.py")
+    parser.add_argument("--entry", metavar="NAME", action="append", required=True,
+                        help="an entry point to inline, once for each")
+    parser.add_argument("spirv", metavar="SPIRV")
+    parser.add_argument("output", metavar="OUTPUT")
+    arguments = parser.parse_args()
+    try:
+        inline(arguments.spirv, arguments.output, tuple(arguments.entry))
+    except (Refused, OSError) as refusal:
+        sys.exit(f"mrhi_inline.py: {arguments.spirv}: {refusal}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
