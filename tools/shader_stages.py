@@ -2,24 +2,29 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Sirac Ozmen
 #
-# Finds the slots each entry point of a SPIR-V module uses, for
+# Finds the slots each entry point of a SPIR-V or a WGSL module uses, for
 # tools/mrhi_container.py: the library shows a binding to the stages the
 # reflection names, and a driver may do anything with an entry point that
-# uses one its stage is not shown. NVIDIA's Vulkan driver ends the process.
+# uses one its stage is not shown. NVIDIA's Vulkan driver ends the process,
+# and a browser refuses the pipeline. Both modules are read, since an
+# optimizer may take a use out of the SPIR-V that the WGSL still has.
 #
 # An entry point uses what its function and those it calls name, whether or
 # not a branch around it is ever taken, as Vulkan and WebGPU count it. What
 # only another entry point uses, or the entry point's interface lists, does
-# not count.
+# not count. In WGSL a parameter or a local declaration may take a variable's
+# name for itself, and then the name does not use the variable.
 #
 # usage: shader_stages.py --self-test
 
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from shader_pairs import (DECORATION_BINDING, DECORATION_SET, OP_DECORATE,  # noqa: E402
-                          OP_ENTRY_POINT, OP_FUNCTION, OP_FUNCTION_CALL, OP_PHI, instructions)
+from shader_pairs import (DECORATION_BINDING, DECORATION_SET, FUNCTION,  # noqa: E402
+                          OP_DECORATE, OP_ENTRY_POINT, OP_FUNCTION, OP_FUNCTION_CALL, OP_PHI,
+                          VARIABLE, arguments_of, closing, instructions, mark_templates, number_of)
 
 # The operands that name a variable, by opcode: of an image's texel and of a
 # load, both pointers of a copy, the base of an access chain, of an array's
@@ -62,20 +67,92 @@ def spirv_uses(code):
             names[function].update(named(opcode, operands))
             if opcode == OP_FUNCTION_CALL:
                 calls[function].add(operands[2])
-    found = {}
-    for name, start in entries.items():
-        seen, pending, used = set(), [start], set()
-        while pending:
-            at = pending.pop()
-            if at not in seen:
-                seen.add(at)
-                used |= names.get(at, set())
-                pending += calls.get(at, ())
-        found[name] = {(sets.get(i, 0), slots[i]) for i in used if i in slots}
+    return {name: {(sets.get(i, 0), slots[i]) for i in reached(start, names, calls) if i in slots}
+            for name, start in entries.items()}
+
+
+def reached(start, names, calls):
+    """What a function names, itself or in one it calls."""
+    seen, pending, found = set(), [start], set()
+    while pending:
+        at = pending.pop()
+        if at not in seen:
+            seen.add(at)
+            found |= names.get(at, set())
+            pending += calls.get(at, ())
     return found
 
 
-def problem(uses, entries, bindings):
+# WGSL, without its comments and with its template lists marked.
+
+# A name that is no member, attribute or part of a number.
+NAME = re.compile(r"(?<![\w.@])[^\W\d]\w*")
+MEMBER = re.compile(r"\.\s+[^\W\d]\w*")
+# A declaration in a function, by its name.
+LOCAL = re.compile(r"\b(?:let|const|var)\b\s*(?:\x01[^\x02]*\x02)?\s*([^\W\d]\w*)")
+STEP = re.compile(r"[{};]|\bfor\b|" + LOCAL.pattern + r"|(?<![\w.@])([^\W\d]\w*)")
+
+
+def resolved(body, taken, wanted):
+    """The wanted module names a function's body uses, where parameters or
+    local declarations take some of them: a declaration has its name from the
+    end of its statement to that of its block, or of its loop."""
+    found = set()
+    scopes = [set(taken)]
+    waiting = []  # the names declared in the statement being read
+    loops = {}  # by the place of the bracket that opens its body, a for loop
+    at = 0
+    while match := STEP.search(body, at):
+        at = match.end()
+        word, local, name = match.group(), match.group(1), match.group(2)
+        if local:
+            waiting.append(local)
+        elif word == ";":
+            scopes[-1].update(waiting)
+            waiting = []
+        elif word == "{":
+            scopes.append(set())
+        elif word == "}":
+            scopes.pop()
+            if loops.pop(len(scopes), False):
+                scopes.pop()
+        elif word == "for":
+            scopes.append(set())
+            loops[len(scopes)] = True
+        elif name in wanted and not any(name in scope for scope in scopes):
+            found.add(name)
+    return found
+
+
+def wgsl_uses(text):
+    """Each entry point's slots (table, slot)."""
+    text = MEMBER.sub(".m", mark_templates(text))
+    slots = {}
+    for match in VARIABLE.finditer(text):
+        slot = number_of(match.group(1), "group"), number_of(match.group(1), "binding")
+        if None not in slot:
+            slots[match.group(2)] = slot
+    functions = {match.group(2): match for match in FUNCTION.finditer(text)}
+    wanted = set(slots) | set(functions)
+    names, entries = {}, []
+    for name, match in functions.items():
+        end = closing(text, match.end() - 1)
+        start = text.index("{", end)
+        body = text[start:closing(text, start) + 1]
+        parameters = {re.sub(r"@\w+\s*(?:\([^)]*\))?\s*", "", p).split(":")[0].strip()
+                      for p in arguments_of(text[match.end():end])}
+        used = wanted & set(NAME.findall(body))
+        if used & (parameters | set(LOCAL.findall(body))):
+            used = resolved(body, parameters, wanted)
+        names[name] = used
+        if re.search(r"@(vertex|fragment|compute)\b", match.group(1)):
+            entries.append(name)
+    calls = {name: used & set(functions) for name, used in names.items()}
+    return {name: {slots[i] for i in reached(name, names, calls) if i in slots}
+            for name in entries}
+
+
+def problem(uses, entries, bindings, harm="a driver may crash on"):
     """What is wrong with the stages of a reflection's bindings, or None:
     the first entry point that uses a binding its stage is not named for."""
     for entry in entries:
@@ -83,9 +160,12 @@ def problem(uses, entries, bindings):
             stages = bindings.get(key, {}).get("stages")
             if stages is not None and entry["stage"] not in stages:
                 return (f"entry {entry['name']} uses binding {key[0]}.{key[1]}, whose stages are "
-                        f"{', '.join(stages)}. Name \"{entry['stage']}\" there too: a driver may "
-                        "crash on a pipeline that uses a binding its stage is not shown")
+                        f"{', '.join(stages)}. Name \"{entry['stage']}\" there too: {harm} a "
+                        "pipeline that uses a binding its stage is not shown")
     return None
+
+
+HARMS = {"SPIR-V": "a driver may crash on", "WGSL": "a browser refuses"}
 
 
 # The self-test: modules in the words spirv_loads.assemble reads, an opcode
@@ -119,6 +199,58 @@ def cases():
     )
 
 
+# WGSL's variables a to d are at slots 0.0 to 0.3, and f is a function that an
+# entry point may call.
+WGSL_HEAD = ("@group(0) @binding(0) var<uniform> a: vec4f;\n"
+             "@group(0) @binding(1) var<storage, read> b: array<u32>;\n"
+             "@binding(2) @group(0) var c: texture_2d<f32>;\n"
+             "@group(0) @binding(3) var<storage, read_write> d: array<u32>;\n"
+             "var<private> p: u32;\nstruct S { a: u32, b: u32 }\n")
+
+
+def wgsl_cases():
+    return (
+        ("nothing", "", "", set()),
+        ("a variable in an expression", "let x = a.x + f32(b[0]);", "", {0, 1}),
+        ("a member of the same name", "var s: S; s.a = 1u; s . b = p;", "", set()),
+        ("by a call", "f(1u);", "_ = c;", {2}),
+        ("a function no one calls", "", "_ = c;", set()),
+        ("a pointer handed on", "g(&d);", "", {3}),
+        ("behind a branch never taken", "if (false) { d[0] = 1u; }", "", {3}),
+        ("a parameter that takes the name", "f(1u);", "_ = q;", set()),
+        ("a local that takes the name", "let a = 1.0; let x = a;", "", set()),
+        ("a local made from the variable", "let a = a.x; let x = a;", "", {0}),
+        ("a use before the local", "let x = a; let a = 1.0;", "", {0}),
+        ("a local of an inner block", "{ let a = 1.0; } let x = a;", "", {0}),
+        ("a local of an outer block", "let a = 1.0; { let x = a; }", "", set()),
+        ("a var with a template", "var<function> a: vec2<f32>; let x = a;", "", set()),
+        ("a loop's own", "for (var a = 0u; a < 4u; a++) { p = a; }", "", set()),
+        ("after a loop's own", "for (var a = 0u; a < 4u; a++) { if (a > 1u) { p = a; } } "
+         "let x = a;", "", {0}),
+        ("a loop within a loop", "for (var a = 0u; a < 4u; a++) { for (var b = a; b < 4u; b++) "
+         "{ p = b; } let y = b[0]; }", "", {1}),
+        ("a comparison that is no template", "let x = p < b[0]; let y = p > b[1];", "", {1}),
+        ("a local that takes the function's name", "let f = 1u; let x = f;", "_ = c;", set()),
+    )
+
+
+def wgsl_failures():
+    failed = 0
+    for what, first, called, wanted in wgsl_cases():
+        parameter = "q: u32" if "parameter" not in what else "a: u32, q: u32"
+        call = first if "parameter" not in what else "f(1u, 1u);"
+        inner = called if "parameter" not in what else "p = a + q;"
+        text = WGSL_HEAD + (f"fn f({parameter}) {{ {inner} }}\n"
+                            "fn g(q: ptr<storage, array<u32>, read_write>) { (*q)[0] = 1u; }\n"
+                            f"@vertex fn e() -> @builtin(position) vec4f {{ {call} "
+                            "return vec4f(); }\n@compute @workgroup_size(1) fn o() {}\n")
+        uses = wgsl_uses(text)
+        if uses != {"e": {(0, i) for i in wanted}, "o": set()}:
+            print(f"shader stages: WGSL, {what}: {uses}, not {wanted}", file=sys.stderr)
+            failed += 1
+    return failed
+
+
 def self_test():
     from spirv_loads import assemble
     failed = 0
@@ -128,6 +260,7 @@ def self_test():
         if uses != wanted:
             print(f"shader stages: {what}: {uses}, not {wanted}", file=sys.stderr)
             failed += 1
+    failed += wgsl_failures()
     entries = [{"name": "a", "stage": "vertex"}, {"name": "b", "stage": "fragment"}]
     bindings = {(0, 0): {"stages": ["fragment"]}, (0, 1): {"stages": ["vertex", "fragment"]}}
     told = problem({"a": {(0, 0)}, "b": {(0, 0)}}, entries, bindings)

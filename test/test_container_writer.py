@@ -548,6 +548,13 @@ def main():
         check(status == 1 and not os.path.exists(output) and
               f"{output}: SPIR-V: entry vs uses binding 0.2, whose stages are fragment" in errors,
               f"refused by name: a binding whose stages leave out its user: {errors}")
+        # The WGSL alone uses one: the fragment entry the vertex stage's 0.0.
+        shaded = WGSL.replace("return textureSample(albedo, linear, uv);",
+                              "return camera.view * textureSample(albedo, linear, uv);")
+        status, errors, output = write(folder, code, shaded, REFLECTION)
+        check(status == 1 and not os.path.exists(output) and
+              f"{output}: WGSL: entry fs uses binding 0.0, whose stages are vertex" in errors,
+              f"refused by name: a stage left out that only the WGSL uses: {errors}")
         refused("damaged SPIR-V", code=code[:-2])
         refused("a repeated binding",
                 change=lambda r: r["bindings"].append(dict(r["bindings"][0])))
