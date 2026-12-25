@@ -5,7 +5,7 @@
 // from test/shaders/storage_rgba32_float.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:3c581301fa8675a8b72bfdee63114cb7f270b8a0d9de647c1cc4ace6c97545bb
+// inputs sha256:4e6fce78f20fdf513e291a80b5425a8306f29a91159734820c0ef370382536d2
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0
