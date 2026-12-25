@@ -155,9 +155,10 @@ def name_words(name):
     return list(struct.unpack(f"<{len(raw) // 4}I", raw))
 
 
-def spirv(entries, bindings, capabilities=()):
-    """A module header, OpCapabilities, OpEntryPoints and binding
-    decorations: all the writer reads."""
+def spirv(entries, bindings, capabilities=(), loads=()):
+    """A module header, OpCapabilities, OpEntryPoints, binding decorations
+    and, for each (entry, binding) of loads, a function that loads it: all
+    the writer reads."""
     words = [0x07230203, 0x00010300, 0, 100, 0]
     for capability in capabilities:
         words += instruction(17, capability)
@@ -167,6 +168,10 @@ def spirv(entries, bindings, capabilities=()):
     for i, (group, slot) in enumerate(bindings):
         words += instruction(71, 50 + i, 34, group)
         words += instruction(71, 50 + i, 33, slot)
+    for entry, binding in loads:
+        words += instruction(54, 1, 10 + entry, 0, 2)
+        words += instruction(61, 1, 90, 50 + binding)
+        words += instruction(56)
     return struct.pack(f"<{len(words)}I", *words)
 
 
@@ -513,6 +518,16 @@ def main():
                            SPIRV_BINDINGS))
         refused("a SPIR-V binding the reflection lacks",
                 code=spirv(SPIRV_ENTRIES, SPIRV_BINDINGS + [(3, 3)]))
+        # The reflection names the vertex stage alone for 0.0, the fragment
+        # stage alone for 0.2.
+        used = spirv(SPIRV_ENTRIES, SPIRV_BINDINGS, loads=((0, 0), (1, 1)))
+        status, errors, _ = write(folder, used, WGSL, REFLECTION)
+        check(status == 0, f"entries that use the bindings of their stages are written: {errors}")
+        used = spirv(SPIRV_ENTRIES, SPIRV_BINDINGS, loads=((0, 1),))
+        status, errors, output = write(folder, used, WGSL, REFLECTION)
+        check(status == 1 and not os.path.exists(output) and
+              f"{output}: SPIR-V: entry vs uses binding 0.2, whose stages are fragment" in errors,
+              f"refused by name: a binding whose stages leave out its user: {errors}")
         refused("damaged SPIR-V", code=code[:-2])
         refused("a repeated binding",
                 change=lambda r: r["bindings"].append(dict(r["bindings"][0])))

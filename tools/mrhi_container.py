@@ -12,7 +12,9 @@
 #   WGSL binding's kind, and a texture's dimension, match it.
 # A module may leave out a binding it does not use. It also refuses an
 # entry that reads a texture of a sample type other than float through a
-# filtering sampler, as WebGPU refuses its pipeline (tools/shader_pairs.py).
+# filtering sampler, as WebGPU refuses its pipeline (tools/shader_pairs.py),
+# and one that uses a binding whose stages leave out its own, which a driver
+# may crash on (tools/shader_stages.py).
 #
 # An entry may read the pass's heap, listing its "heap_uses"
 # ("sampled_textures", "storage_textures", "storage_buffers", "samplers",
@@ -541,6 +543,15 @@ def check_spirv(code, reflection, bindings):
              f"SPIR-V binds {key[0]}.{key[1]}, which the reflection does not")
 
 
+def check_stages(code, reflection, bindings):
+    """Refuses an entry of the SPIR-V that uses a binding its stage is not
+    named for."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import shader_stages
+    wrong = shader_stages.problem(shader_stages.spirv_uses(code), reflection["entries"], bindings)
+    need(wrong is None, f"SPIR-V: {wrong}")
+
+
 def check_pairs(language, code, bindings):
     """Refuses an entry of a module, SPIR-V or WGSL without its comments,
     that reads a texture through a sampler as WebGPU does not allow."""
@@ -837,6 +848,7 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None):
     need(len(binding_records) <= MAX_RECORDS and len(constants) <= MAX_RECORDS,
          "too many records")
     check_spirv(spirv, reflection, bindings)
+    check_stages(spirv, reflection, bindings)
     check_pairs("SPIR-V", spirv, bindings)
     heaps = any(e.get("heap_uses") for e in reflection["entries"])
     views = any("view_index" in e.get("builtins", []) for e in reflection["entries"])
@@ -937,7 +949,7 @@ def main(argv=None):
                 metallib = f.read()
         container = build(spirv, wgsl, reflection, enums, msl, metallib, dxil)
     except (OSError, ValueError, ContainerError) as error:
-        print(f"mrhi_container: {error}", file=sys.stderr)
+        print(f"mrhi_container: {output_path}: {error}", file=sys.stderr)
         return 1
     with open(output_path, "wb") as f:
         f.write(container)

@@ -68,7 +68,7 @@ PINS = (PINNED["glslang"], PINNED["SPIRV-Tools"], PINNED["spirv-cross"], *shader
 SCRIPTS = ("tools/gen_test_shaders.py", "tools/shader_stamp.py", "tools/shader_tools.py",
            "tools/mrhi_container.py", "tools/mrhi_dxil.py", "tools/mrhi_msl.py",
            "tools/spirv_loads.py", "tools/shader_names.py", "tools/shader_words.py",
-           "tools/shader_pairs.py", shader_stamp.CONTRACT_VALUES)
+           "tools/shader_pairs.py", "tools/shader_stages.py", shader_stamp.CONTRACT_VALUES)
 # Each container: its directory, its name, its stages' sources and
 # entries, and whether it has WGSL (a container reading heaps or the
 # view index has none); every container has MSL and DXIL.
