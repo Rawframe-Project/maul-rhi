@@ -5,6 +5,15 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.48.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.47.0...v0.48.0) (2026-12-25)
+
+
+### Changed
+
+* **graph:** keep a streamed mip's copies on a queue of their own ([#828](https://github.com/Rawframe-Project/maul-rhi/issues/828)) ([55b0d5f](https://github.com/Rawframe-Project/maul-rhi/commit/55b0d5f72b058b408240af82013981ba951c60a4)), refs [#825](https://github.com/Rawframe-Project/maul-rhi/issues/825)
+* **graph:** run copies on the queue of the passes that use them ([#826](https://github.com/Rawframe-Project/maul-rhi/issues/826)) ([784c824](https://github.com/Rawframe-Project/maul-rhi/commit/784c824b1dd8a53fafc1e17af7eeb4fe66ac4462)), refs [#825](https://github.com/Rawframe-Project/maul-rhi/issues/825)
+* **metal:** let vertices run beside the pixels before them ([#822](https://github.com/Rawframe-Project/maul-rhi/issues/822)) ([ffa562f](https://github.com/Rawframe-Project/maul-rhi/commit/ffa562fa2e8d23fdeb84de167de1af91a664f970)), refs [#820](https://github.com/Rawframe-Project/maul-rhi/issues/820)
+
 ## [0.47.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.46.0...v0.47.0) (2026-12-25)
 
 This release makes many indirect draws cheap on Direct3D 12, checks shaders with
