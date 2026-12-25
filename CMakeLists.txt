@@ -502,10 +502,12 @@ if(MAUL_RHI_BUILD_TESTS)
         add_test(NAME conformance_worker
                  COMMAND node ${PROJECT_SOURCE_DIR}/test/web_runner.cjs --worker
                          $<TARGET_FILE:test_conformance>)
-        # The power preference of a search, as the browser gets it.
+        # The power preference of each search and device, as the browser
+        # gets it.
         add_test(NAME web_search
                  COMMAND node ${PROJECT_SOURCE_DIR}/test/web_runner.cjs --asked
-                         none,low-power,high-performance $<TARGET_FILE:test_web_search>)
+                         low-power,none,none,high-performance,high-performance,low-power,high-performance
+                         $<TARGET_FILE:test_web_search>)
         # hygiene: no adapter is exit 77, and CI fails any skipped test
         set_tests_properties(conformance conformance_worker web_search PROPERTIES SKIP_RETURN_CODE 77)
     else()

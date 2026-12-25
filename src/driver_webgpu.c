@@ -100,7 +100,7 @@ EM_JS(int, mrhiJsCreateState, (void), {
             });
         },
     });
-    return gpu.add({settled: [], adapter: null});
+    return gpu.add({settled: [], adapter: null, power: undefined, listedPower: undefined});
 });
 
 EM_JS(void, mrhiJsDestroyState, (int state), {
@@ -111,9 +111,11 @@ EM_JS(void, mrhiJsDestroyState, (int state), {
 // either way.
 EM_JS(void, mrhiJsRequestAdapter, (int state, uint32_t slot, int preference), {
     const self = Module.mrhiGpu.states[state];
+    const powerPreference = [undefined, 'low-power', 'high-performance'][preference];
     const settle = adapter => {
         if (Module.mrhiGpu.states[state] === self) {
             self.adapter = adapter || null;
+            self.power = powerPreference;
             self.settled.push([slot, 0]);
         }
     };
@@ -121,7 +123,6 @@ EM_JS(void, mrhiJsRequestAdapter, (int state, uint32_t slot, int preference), {
         settle(null);
         return;
     }
-    const powerPreference = [undefined, 'low-power', 'high-performance'][preference];
     navigator.gpu.requestAdapter({powerPreference}).then(settle, () => settle(null));
 });
 
@@ -135,8 +136,12 @@ EM_JS(int, mrhiJsTakeSettled, (int state, int32_t* outcomeOut), {
     return next[0];
 });
 
-EM_JS(bool, mrhiJsHasAdapter, (int state), {
-    return Module.mrhiGpu.states[state].adapter !== null;
+// Lists the adapter found last: whether there is one. A device opens by the
+// preference that found the listed one.
+EM_JS(bool, mrhiJsListAdapter, (int state), {
+    const self = Module.mrhiGpu.states[state];
+    self.listedPower = self.power;
+    return self.adapter !== null;
 });
 
 EM_JS(bool, mrhiJsAdapterHas, (int state, const char* feature), {
@@ -197,7 +202,7 @@ EM_JS_DEPS(mrhi_webgpu_driver, "$UTF8ToString,$stringToUTF8");
 // WebGPU's core features: false otherwise.
 MRHI_NODISCARD static bool Describe(const WebGpuDriver* driver, mrhiDriverAdapter* adapterOut)
 {
-    if (!mrhiJsHasAdapter(driver->state) ||
+    if (!mrhiJsListAdapter(driver->state) ||
         !mrhiJsAdapterHas(driver->state, "core-features-and-limits"))
     {
         return false;
