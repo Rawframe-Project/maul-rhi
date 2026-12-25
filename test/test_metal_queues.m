@@ -4,18 +4,18 @@
 // The Metal driver's queues, seen from Metal's side: the suite wraps the
 // command buffers' commit, event waits and signals and encoder openings,
 // swapping the methods of their class in this process, and puts them
-// back after each check. A frame of a transfer, an async compute and a
-// graphics pass runs on the transfer, async compute and graphics queues,
-// each command buffer waiting for the queue before's signal; the next
-// frame's first command buffer on a lane waits for every lane's work
-// before; a lane's second command buffer waits for its first; a frame of
-// graphics passes alone commits one command buffer; and a native pass's
-// command buffer comes after one that only waits for what it follows,
-// and signals an event that the graphics work after it waits for. A pass
-// opens no command buffer for a wait its queue has had in the frame. A pass
-// that writes an unsealed buffer is in a command buffer of its own that
-// waits for its lane's before, where one of its passes names a heap and
-// so may have read the buffer unseen by Metal.
+// back after each check. An async compute pass runs on a queue of its own,
+// and every other pass on the graphics queue, whose command buffers wait
+// for each other at their ends alone, before they signal, so that Metal may
+// run a pass's vertices beside the pixels before them. At its start a
+// command buffer waits for the other queue's work that it follows, or that
+// ran before the frame, and for its own queue's only where Metal sees no
+// hazard: where it writes an object that a pass before it, or a frame, may
+// have read through a heap; where it reads through one what a frame before
+// sealed; and where it writes a timestamp set the frame before resolved. A
+// native pass's command buffer comes after one that only waits for what it
+// follows, and signals an event that the graphics work after it waits for.
+// A pass opens no command buffer for a wait its queue has had in the frame.
 // Every check reads its words back. Skipped where there is no Metal
 // adapter, unless MAUL_RHI_REQUIRE_METAL is set.
 
@@ -45,7 +45,6 @@ enum
 {
     LANE_GRAPHICS,
     LANE_COMPUTE,
-    LANE_TRANSFER,
     LANES,
 };
 
@@ -78,6 +77,8 @@ typedef void (*CommitFn)(id, SEL);
 typedef id (*EncoderFn)(id, SEL);
 typedef id (*ComputeFn)(id, SEL, MTLDispatchType);
 typedef id (*RenderFn)(id, SEL, MTLRenderPassDescriptor*);
+typedef id (*TimedComputeFn)(id, SEL, MTLComputePassDescriptor*);
+typedef id (*TimedBlitFn)(id, SEL, MTLBlitPassDescriptor*);
 
 // The methods swapped and their implementations as they were, and the
 // command buffers seen.
@@ -87,12 +88,16 @@ static Method s_commitMethod;
 static Method s_computeMethod;
 static Method s_blitMethod;
 static Method s_renderMethod;
+static Method s_timedComputeMethod;
+static Method s_timedBlitMethod;
 static EventFn s_wait;
 static EventFn s_signal;
 static CommitFn s_commit;
 static ComputeFn s_compute;
 static EncoderFn s_blit;
 static RenderFn s_render;
+static TimedComputeFn s_timedCompute;
+static TimedBlitFn s_timedBlit;
 static Seen s_seen[BUFFERS];
 static uint32_t s_seenCount;
 static uint32_t s_commitCount;
@@ -109,10 +114,6 @@ static int LaneOf(id<MTLCommandBuffer> buffer)
     if ([label hasSuffix:@"(async compute)"])
     {
         return LANE_COMPUTE;
-    }
-    if ([label hasSuffix:@"(transfer)"])
-    {
-        return LANE_TRANSFER;
     }
     return [label isEqualToString:@LABEL] ? LANE_GRAPHICS : -1;
 }
@@ -212,6 +213,27 @@ static id RenderHook(id self, SEL command, MTLRenderPassDescriptor* descriptor)
     return s_render(self, command, descriptor);
 }
 
+// A timed pass's encoders are opened from a descriptor.
+static id TimedComputeHook(id self, SEL command, MTLComputePassDescriptor* descriptor)
+{
+    Seen* seen = See(self);
+    if (seen != nullptr)
+    {
+        ++seen->compute;
+    }
+    return s_timedCompute(self, command, descriptor);
+}
+
+static id TimedBlitHook(id self, SEL command, MTLBlitPassDescriptor* descriptor)
+{
+    Seen* seen = See(self);
+    if (seen != nullptr)
+    {
+        ++seen->blit;
+    }
+    return s_timedBlit(self, command, descriptor);
+}
+
 // Swaps a method of the command buffers' class, keeping the one it was.
 static Method Swap(Class class_, SEL selector, IMP hook, IMP* was)
 {
@@ -250,6 +272,10 @@ static void Hook(mrhiDevice* device)
     s_blitMethod = Swap(class_, @selector(blitCommandEncoder), (IMP)BlitHook, (IMP*)&s_blit);
     s_renderMethod = Swap(class_, @selector(renderCommandEncoderWithDescriptor:), (IMP)RenderHook,
                           (IMP*)&s_render);
+    s_timedComputeMethod = Swap(class_, @selector(computeCommandEncoderWithDescriptor:),
+                                (IMP)TimedComputeHook, (IMP*)&s_timedCompute);
+    s_timedBlitMethod = Swap(class_, @selector(blitCommandEncoderWithDescriptor:),
+                             (IMP)TimedBlitHook, (IMP*)&s_timedBlit);
 }
 
 // Prints the command buffers seen: lane, place among the commits,
@@ -289,6 +315,8 @@ static void Unhook(void)
     method_setImplementation(s_computeMethod, (IMP)s_compute);
     method_setImplementation(s_blitMethod, (IMP)s_blit);
     method_setImplementation(s_renderMethod, (IMP)s_render);
+    method_setImplementation(s_timedComputeMethod, (IMP)s_timedCompute);
+    method_setImplementation(s_timedBlitMethod, (IMP)s_timedBlit);
     s_commitMethod = nullptr;
 }
 
@@ -354,8 +382,23 @@ static const Seen* Working(int lane)
     return nullptr;
 }
 
+// Whether a command buffer waits for its queue's one before, by its place
+// among those of the queue, before any encoder it opens.
+static bool WaitsForOwn(const Seen* seen)
+{
+    for (uint32_t i = 0; seen != nullptr && i < seen->waitCount; ++i)
+    {
+        if (seen->waitEvents[i] == seen->signalEvent && seen->encodedBeforeWait[i] < Encoded(seen))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Whether every committed command buffer signals its lane's event last,
-// after its encoders, one event per lane.
+// after its encoders, one event per lane, and waits after its encoders for
+// the value before the one it signals.
 static bool SignalsLast(void)
 {
     const void* events[LANES] = {0};
@@ -366,7 +409,14 @@ static bool SignalsLast(void)
         {
             continue;
         }
-        if (seen->encodedBeforeSignal != Encoded(seen) ||
+        bool follows = seen->signal == 1;
+        for (uint32_t w = 0; w < seen->waitCount; ++w)
+        {
+            follows = follows || (seen->waitEvents[w] == seen->signalEvent &&
+                                  seen->waitValues[w] == seen->signal - 1 &&
+                                  seen->encodedBeforeWait[w] == Encoded(seen));
+        }
+        if (!follows || seen->encodedBeforeSignal != Encoded(seen) ||
             (events[seen->lane] != nullptr && events[seen->lane] != seen->signalEvent))
         {
             return false;
@@ -466,28 +516,12 @@ static bool Took(mrhiDevice* device, mrhiRequestId request, const void* expected
 static const uint32_t kWords[8] = {1, 2, 3, 4, 5, 6, 7, 8};
 static const uint32_t kOther[8] = {9, 10, 11, 12, 13, 14, 15, 16};
 
-// The signal of the last committed command buffer of a lane, with its
-// event in *eventOut.
-static uint64_t LastSignal(int lane, const void** eventOut)
-{
-    const Seen* seen = nullptr;
-    uint32_t count = Committed(lane, UINT32_MAX, nullptr);
-    if (count > 0)
-    {
-        (void)Committed(lane, count - 1, &seen);
-    }
-    *eventOut = seen != nullptr ? seen->signalEvent : nullptr;
-    return seen != nullptr ? seen->signal : 0;
-}
-
-// Two frames. The first: an upload in a transfer pass, a dispatch in an
-// async compute pass and a readback in a graphics pass, each following
-// the one before, so each runs on its lane's queue after a wait for the
-// signal of the one before. The second: an upload in a transfer pass, a
-// dispatch and a readback in a transfer pass after it. Its first
-// transfer command buffer waits for the first frame's last signal on
-// every lane, and its second for its first.
-static void CheckLanes(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipelineId pipeline)
+// Records a frame of an upload in a transfer pass, a dispatch in an async
+// compute pass and a readback in a pass of a class, each following the one
+// before.
+static mrhiRequestId RecordLanes(mrhiDevice* device, mrhiBufferId buffer,
+                                 mrhiComputePipelineId pipeline, mrhiPassClass reading,
+                                 const uint32_t* words)
 {
     mrhiResourceId b = Begin(device, buffer);
     mrhiAccess write = Whole(b, mrhi_accessCopyDestination);
@@ -495,84 +529,88 @@ static void CheckLanes(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipel
     mrhiAccess read = Whole(b, mrhi_accessCopySource);
     mrhiPassId upload = AddPass(device, mrhi_passTransfer, &write, false);
     mrhiPassId compute = AddPass(device, mrhi_passAsyncCompute, &storage, false);
-    mrhiPassId back = AddPass(device, mrhi_passGraphics, &read, false);
-    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the first frame compiled");
-    Upload(device, upload, b, kWords, sizeof(kWords));
+    mrhiPassId back = AddPass(device, reading, &read, false);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the frame compiled");
+    Upload(device, upload, b, words, sizeof(kWords));
     Dispatch(device, compute, pipeline);
-    mrhiRequestId first = ReadBack(device, back, b, sizeof(kWords));
-    Hook(device);
-    Finish(device);
-    const Seen* transfer = Working(LANE_TRANSFER);
-    const Seen* dispatched = Working(LANE_COMPUTE);
-    const Seen* graphics = Working(LANE_GRAPHICS);
-    CHECK(transfer != nullptr && transfer->blit > 0, "the upload on the transfer queue");
-    CHECK(dispatched != nullptr && dispatched->compute > 0,
-          "the dispatch on the async compute queue");
-    CHECK(graphics != nullptr && graphics->blit > 0, "the readback on the graphics queue");
-    CHECK(LaneWaitsFor(dispatched, transfer), "the async compute queue waits for the transfer");
-    CHECK(LaneWaitsFor(graphics, dispatched), "the graphics queue waits for the dispatch");
-    const void* events[LANES] = {0};
-    uint64_t lasts[LANES] = {0};
-    for (int lane = 0; lane < LANES; ++lane)
-    {
-        lasts[lane] = LastSignal(lane, &events[lane]);
-    }
-    uint32_t before = Committed(LANE_TRANSFER, UINT32_MAX, nullptr);
-    uint32_t dispatches = Committed(LANE_COMPUTE, UINT32_MAX, nullptr);
-    b = Begin(device, buffer);
-    write = Whole(b, mrhi_accessCopyDestination);
-    storage = Whole(b, mrhi_accessStorageReadWrite);
-    read = Whole(b, mrhi_accessCopySource);
-    upload = AddPass(device, mrhi_passTransfer, &write, false);
-    compute = AddPass(device, mrhi_passAsyncCompute, &storage, false);
-    back = AddPass(device, mrhi_passTransfer, &read, false);
-    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the second frame compiled");
-    Upload(device, upload, b, kOther, sizeof(kOther));
-    Dispatch(device, compute, pipeline);
-    mrhiRequestId second = ReadBack(device, back, b, sizeof(kOther));
-    Finish(device);
-    const Seen* opening = nullptr;
-    const Seen* closing = nullptr;
-    const Seen* between = nullptr;
-    CHECK(Committed(LANE_TRANSFER, UINT32_MAX, nullptr) == before + 2,
-          "two command buffers on the transfer queue");
-    (void)Committed(LANE_TRANSFER, before, &opening);
-    (void)Committed(LANE_TRANSFER, before + 1, &closing);
-    (void)Committed(LANE_COMPUTE, dispatches, &between);
-    bool all = opening != nullptr;
-    for (int lane = 0; all && lane < LANES; ++lane)
-    {
-        all = lasts[lane] == 0 || WaitsFor(opening, events[lane], lasts[lane]);
-    }
-    CHECK(all, "the next frame's first transfer waits for the frame before on every lane");
-    CHECK(LaneWaitsFor(between, opening) && LaneWaitsFor(closing, between),
-          "the dispatch between the transfers waits for the first, the second for it");
-    CHECK(LaneWaitsFor(closing, opening), "the transfer queue's second waits for its first");
-    CHECK(SignalsLast(), "each command buffer signals its lane's event last");
-    Unhook();
-    CHECK(Took(device, first, kWords, sizeof(kWords)), "the first frame's words");
-    CHECK(Took(device, second, kOther, sizeof(kOther)), "the second frame's words");
+    return ReadBack(device, back, b, sizeof(kWords));
 }
 
-// A frame of graphics passes alone, an upload and a readback: one
-// command buffer, on the graphics queue.
-static void CheckGraphics(mrhiDevice* device, mrhiBufferId buffer)
+// Two such frames. In each the upload runs on the graphics queue, the
+// dispatch on the async compute queue after a wait for the upload's signal,
+// and the readback on the graphics queue after a wait for the dispatch's.
+// The second frame's first graphics command buffer waits at its start for
+// the first frame's dispatch, and for nothing of its own queue.
+static void CheckLanes(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipelineId pipeline)
 {
-    mrhiResourceId b = Begin(device, buffer);
-    mrhiAccess write = Whole(b, mrhi_accessCopyDestination);
-    mrhiAccess read = Whole(b, mrhi_accessCopySource);
-    mrhiPassId upload = AddPass(device, mrhi_passGraphics, &write, false);
-    mrhiPassId back = AddPass(device, mrhi_passGraphics, &read, false);
-    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the frame compiled");
-    Upload(device, upload, b, kWords, sizeof(kWords));
-    mrhiRequestId request = ReadBack(device, back, b, sizeof(kWords));
+    mrhiRequestId requests[2];
+    requests[0] = RecordLanes(device, buffer, pipeline, mrhi_passGraphics, kWords);
     Hook(device);
     Finish(device);
-    CHECK(Committed(-1, UINT32_MAX, nullptr) == 1 &&
-              Committed(LANE_GRAPHICS, UINT32_MAX, nullptr) == 1,
-          "one command buffer, on the graphics queue");
+    requests[1] = RecordLanes(device, buffer, pipeline, mrhi_passTransfer, kOther);
+    Finish(device);
+    CHECK(Committed(LANE_GRAPHICS, UINT32_MAX, nullptr) == 4 &&
+              Committed(LANE_COMPUTE, UINT32_MAX, nullptr) == 2 &&
+              Committed(-1, UINT32_MAX, nullptr) == 6,
+          "a frame's copies on the graphics queue, its dispatch on the async compute queue");
+    const Seen* before = nullptr;
+    for (uint32_t frame = 0; frame < 2; ++frame)
+    {
+        const Seen* upload = nullptr;
+        const Seen* dispatch = nullptr;
+        const Seen* back = nullptr;
+        (void)Committed(LANE_GRAPHICS, frame * 2, &upload);
+        (void)Committed(LANE_COMPUTE, frame, &dispatch);
+        (void)Committed(LANE_GRAPHICS, frame * 2 + 1, &back);
+        CHECK(upload != nullptr && upload->blit > 0 && dispatch != nullptr &&
+                  dispatch->compute > 0 && back != nullptr && back->blit > 0,
+              "the upload, the dispatch and the readback, each on its queue");
+        CHECK(LaneWaitsFor(dispatch, upload), "the async compute queue waits for the upload");
+        CHECK(LaneWaitsFor(back, dispatch), "the graphics queue waits for the dispatch");
+        CHECK(!WaitsForOwn(upload) && !WaitsForOwn(back) && !WaitsForOwn(dispatch),
+              "at its start none waits for its own queue");
+        CHECK(frame == 0 || LaneWaitsFor(upload, before),
+              "the next frame waits for the other queue's work before it");
+        before = dispatch;
+    }
+    CHECK(SignalsLast(), "each command buffer ends with a wait for the one before and a signal");
     Unhook();
-    CHECK(Took(device, request, kWords, sizeof(kWords)), "the words");
+    CHECK(Took(device, requests[0], kWords, sizeof(kWords)), "the first frame's words");
+    CHECK(Took(device, requests[1], kOther, sizeof(kOther)), "the second frame's words");
+}
+
+// Two frames of an upload in a transfer pass and a readback in a graphics
+// pass: one command buffer each, on the graphics queue, the second waiting
+// at its start for nothing of that queue.
+static void CheckGraphics(mrhiDevice* device, mrhiBufferId buffer)
+{
+    const uint32_t* words[2] = {kWords, kOther};
+    mrhiRequestId requests[2];
+    for (uint32_t frame = 0; frame < 2; ++frame)
+    {
+        mrhiResourceId b = Begin(device, buffer);
+        mrhiAccess write = Whole(b, mrhi_accessCopyDestination);
+        mrhiAccess read = Whole(b, mrhi_accessCopySource);
+        mrhiPassId upload = AddPass(device, mrhi_passTransfer, &write, false);
+        mrhiPassId back = AddPass(device, mrhi_passGraphics, &read, false);
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the frame compiled");
+        Upload(device, upload, b, words[frame], sizeof(kWords));
+        requests[frame] = ReadBack(device, back, b, sizeof(kWords));
+        if (frame == 0)
+        {
+            Hook(device);
+        }
+        Finish(device);
+    }
+    const Seen* second = nullptr;
+    CHECK(Committed(-1, UINT32_MAX, nullptr) == 2 && Committed(LANE_GRAPHICS, 1, &second) == 2,
+          "one command buffer a frame, on the graphics queue");
+    CHECK(second != nullptr && !WaitsForOwn(second), "the second waits not at its start");
+    CHECK(SignalsLast(), "each ends with a wait for the one before and a signal");
+    Unhook();
+    CHECK(Took(device, requests[0], kWords, sizeof(kWords)) &&
+              Took(device, requests[1], kOther, sizeof(kOther)),
+          "the words");
 }
 
 // An upload in a transfer pass, a native pass reading what it wrote, and
@@ -626,16 +664,16 @@ static void CheckNative(mrhiDevice* device, mrhiBufferId buffer)
                 ? seen
                 : after;
     }
-    const Seen* transfer = Working(LANE_TRANSFER);
+    const Seen* uploaded = Working(LANE_GRAPHICS);
     CHECK(program != nullptr && program->committed != 0 && program->signal != 0,
           "the program's command buffer committed, signalling an event");
     CHECK(gate != nullptr && gate->lane == LANE_GRAPHICS && Encoded(gate) == 0 &&
-              gate->signal == 0 && LaneWaitsFor(gate, transfer),
+              gate->signal == 0 && LaneWaitsFor(gate, uploaded),
           "right after one that only waits, for the upload among the rest");
     CHECK(after != nullptr && program != nullptr &&
               WaitsFor(after, program->signalEvent, program->signal),
           "the readback after the program's signal");
-    CHECK(LaneWaitsFor(after, transfer), "and after the upload by a wait of its own");
+    CHECK(LaneWaitsFor(after, uploaded), "and after the upload by a wait of its own");
     Unhook();
     [commands release];
     CHECK(Took(device, request, kWords, sizeof(kWords)), "the words");
@@ -659,7 +697,7 @@ static void FinishCrossed(mrhiDevice* device, const CrossedFrame* crossed, uint3
 
 // Frames whose passes follow passes on other queues: a pass opens a
 // command buffer only for a wait its queue has not had in the frame, each
-// time the frame runs.
+// time the frame runs. Uploads among a picture's passes split nothing.
 static void CheckCrossed(mrhiDevice* device)
 {
     CrossedFrame crossed;
@@ -668,13 +706,15 @@ static void CheckCrossed(mrhiDevice* device)
     for (int run = 0; run < 2; ++run)
     {
         RecordCrossed(device, &crossed, kGameFrame, sizeof(kGameFrame) / sizeof(kGameFrame[0]));
-        FinishCrossed(device, &crossed, 7);
+        FinishCrossed(device, &crossed, 1);
         RecordCrossed(device, &crossed, kThreeQueues,
                       sizeof(kThreeQueues) / sizeof(kThreeQueues[0]));
-        FinishCrossed(device, &crossed, 7);
-        // The frame's first, the upload's, and one for the four passes.
+        // The uploads, the passes that follow the first dispatch, the pass
+        // that follows none, those that follow the second, and a command
+        // buffer for each dispatch.
+        FinishCrossed(device, &crossed, 6);
         RecordCrossed(device, &crossed, kOneUpload, sizeof(kOneUpload) / sizeof(kOneUpload[0]));
-        FinishCrossed(device, &crossed, 3);
+        FinishCrossed(device, &crossed, 1);
     }
     EndCrossed(device, &crossed);
 }
@@ -738,6 +778,87 @@ static void CheckUnsealed(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePi
     Unhook();
 }
 
+// Runs a frame of one graphics pass and gives whether the command buffer it
+// is in waits for its queue's work at its start.
+static bool WaitsAlone(mrhiDevice* device, mrhiPassId pass, mrhiComputePipelineId pipeline)
+{
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the frame compiled");
+    if (pass.index1 != 0)
+    {
+        Dispatch(device, pass, pipeline);
+    }
+    Hook(device);
+    Finish(device);
+    const Seen* seen = Working(LANE_GRAPHICS);
+    bool waits = WaitsForOwn(seen);
+    CHECK((seen != nullptr) == (pass.index1 != 0) && SignalsLast(), "the pass's command buffer");
+    Unhook();
+    return waits;
+}
+
+static mrhiPassId AddHeaped(mrhiDevice* device, mrhiHeapId heap)
+{
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.heap = heap;
+    def.neverCull = true;
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a pass naming a heap");
+    return pass;
+}
+
+// Frames on the graphics queue between which Metal may see no hazard: a
+// write that a pass naming a heap follows once a frame sealed the buffer,
+// and a write of the buffer, unsealed, after that pass. Each waits at its
+// start for its own queue.
+static void CheckHeapFrames(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipelineId pipeline,
+                            mrhiHeapId heap)
+{
+    mrhiResourceId b = Begin(device, buffer);
+    mrhiAccess write = Whole(b, mrhi_accessStorageReadWrite);
+    mrhiPassId writer = AddPass(device, mrhi_passGraphics, &write, false);
+    CHECK(mrhiResource_Seal(device, b) == mrhi_success, "sealed");
+    CHECK(!WaitsAlone(device, writer, pipeline), "the write waits for nothing");
+    for (uint32_t after = 1; after <= 3; ++after)
+    {
+        (void)Begin(device, buffer);
+        bool waits = WaitsAlone(device, AddHeaped(device, heap), pipeline);
+        CHECK(waits == (after < 3), "a pass naming a heap waits for the frame that sealed, until "
+                                    "as many frames later as may run");
+    }
+    b = Begin(device, buffer);
+    write = Whole(b, mrhi_accessStorageReadWrite);
+    CHECK(mrhiResource_Unseal(device, b) == mrhi_success, "unsealed");
+    writer = AddPass(device, mrhi_passGraphics, &write, false);
+    CHECK(WaitsAlone(device, writer, pipeline), "the write waits for what may have read it");
+}
+
+// Two frames of a pass timed by the same queries, on the graphics queue:
+// Metal tracks no timestamp set, so the second waits at its start for the
+// first, which could still resolve it.
+static void CheckTimedFrames(mrhiDevice* device, mrhiBufferId buffer,
+                             mrhiComputePipelineId pipeline)
+{
+    mrhiQuerySetDef queries = mrhiDefaultQuerySetDef();
+    queries.kind = mrhi_queryTimestamp;
+    queries.count = 2;
+    mrhiQuerySetId times = {0};
+    CHECK(mrhiCreateQuerySet(device, &queries, &times) == mrhi_success, "a timestamp set");
+    for (uint32_t frame = 0; frame < 2; ++frame)
+    {
+        (void)Begin(device, buffer);
+        mrhiPassDef def = mrhiDefaultPassDef();
+        def.neverCull = true;
+        def.timestampQuerySet = times;
+        def.timestampBegin = 0;
+        def.timestampEnd = 1;
+        mrhiPassId pass = {0};
+        CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a timed pass");
+        CHECK(WaitsAlone(device, pass, pipeline) == (frame == 1),
+              "a timed pass waits for the frame before that wrote its set");
+    }
+    CHECK(mrhiDestroyQuerySet(device, times) == mrhi_success, "the set ended");
+}
+
 static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
@@ -745,6 +866,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     mrhiFeatures features;
     CHECK(mrhiAdapter_GetFeatures(instance, adapter, &features) == mrhi_success, "the features");
     def.features.bindlessSampling = features.bindlessSampling;
+    def.features.timestampQuery = features.timestampQuery;
     def.limits.heapSize = features.bindlessSampling ? 16 : 0;
     def.label = LABEL;
     def.labelLength = strlen(LABEL);
@@ -770,6 +892,10 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     CheckGraphics(device, buffer);
     CheckNative(device, buffer);
     CheckCrossed(device);
+    if (features.timestampQuery)
+    {
+        CheckTimedFrames(device, buffer, pipeline);
+    }
     if (features.bindlessSampling)
     {
         mrhiHeapDef heapDef = mrhiDefaultHeapDef();
@@ -777,8 +903,11 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
         heapDef.samplers = 0;
         mrhiHeapId heap = {0};
         CHECK(mrhiCreateHeap(device, &heapDef, &heap) == mrhi_success, "a heap");
-        CheckUnsealed(device, buffer, pipeline, heap);
+        // Without a heap first, since a frame's passes follow the heaps that
+        // the frames before it read.
         CheckUnsealed(device, buffer, pipeline, (mrhiHeapId){0});
+        CheckUnsealed(device, buffer, pipeline, heap);
+        CheckHeapFrames(device, buffer, pipeline, heap);
         CHECK(mrhiDestroyHeap(device, heap) == mrhi_success, "the heap ended");
     }
     CHECK(mrhiDestroyBuffer(device, buffer) == mrhi_success &&

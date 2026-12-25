@@ -45,6 +45,8 @@ The options a developer uses besides the user's: `MAUL_RHI_SANITIZE` (AddressSan
 
 `maul-rhi_bench` times single calls. `maul-rhi_bench_frame` times a game's frame, for comparing one release with the next: its header says what the frame holds and which frame of rawframe-engine it was counted from. It prints the CPU time of each step and the time on the GPU, with a frame right after the other and at 60 frames a second. The second is the one a game sees, and some calls cost far more there.
 
+`maul-rhi_bench_overlap` tells whether a picture's vertices run beside the pixels before them, and whether a small copy before each pass keeps them from it: its header says how to read what it prints. It is run by hand, after a change to how a driver orders passes, and builds as the other one does.
+
 | Driver | How to build and run it |
 |---|---|
 | Direct3D 12, on Windows | `cmake -S . -B out/bench -T ClangCL -DMAUL_RHI_SEAM=OFF -DMAUL_RHI_BUILD_TESTS=OFF`, then `cmake --build out/bench --config Release --target maul-rhi_bench_frame` and `out/bench/Release/maul-rhi_bench_frame.exe` |

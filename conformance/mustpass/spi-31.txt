@@ -45,6 +45,7 @@ binding.heap_depth
 binding.dispatch_past_limit
 hazards.aliasing
 hazards.pass_classes
+hazards.frames
 hazards.transient_twin
 hazards.frame_memory
 hazards.read_states
