@@ -7,17 +7,74 @@ may change the API, the ABI and every data format.
 
 ## [0.46.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.45.1...v0.46.0) (2026-12-25)
 
+This release makes the shader cook refuse two kinds of container that Vulkan
+forbids and no driver has to report. One of them ended a game on NVIDIA's
+Vulkan driver.
+
+**For whoever cooks shaders.** `tools/mrhi_container.py` may now refuse a
+container it wrote before. Each refusal begins with the container's path and
+says what to change:
+
+| Refused | What to do |
+|---|---|
+| A binding whose stages leave out an entry point that uses it | Add the stage to the binding's `stages` in the reflection. A use behind a branch that is never taken counts |
+| SPIR-V that declares a capability the library asks of no device, such as `DrawParameters`, `ImageGatherExtended`, `Int16`, `Int8`, `ClipDistance`, `GroupNonUniformClustered`, or a storage texture without a format | Follow the message. In Slang `SV_VulkanVertexID` takes the place of `SV_VertexID`, which adds `DrawParameters` |
+| SPIR-V with a capability whose feature the reflection does not ask for, such as non-uniform indexing without `heap_uses` | Name the use in the reflection |
+
+A program that turns on more of the device itself, with
+`mrhiDeviceVulkanExtensions`, is cooked for with the new `--device-has` and the
+capability's name or number. The first check reads the SPIR-V alone; a use that
+only the WGSL has is still refused by the browser and not by the cook
+([#803](https://github.com/Rawframe-Project/maul-rhi/issues/803)).
+
+**The crash on NVIDIA's Vulkan driver**
+([#798](https://github.com/Rawframe-Project/maul-rhi/issues/798)) was such a
+container, and not the driver's fault: the vertex stage read a buffer that the
+reflection gave to the fragment stage alone. With 95 of the game's 114 recorded
+shaders cooked again, all that crashed among them, an RTX 5080 with driver 617.14
+makes all 214 of its pipelines on Vulkan. That is the compiling, where it
+crashed; a picture drawn by the game on that driver is still to be seen.
+
+**What a program may notice on Vulkan.** The driver now asks an adapter for
+every feature it uses:
+
+* A device has the features on that a discarded fragment needs. Shaders with
+  `discard` ran before on the drivers we know, against Vulkan's rules.
+* An adapter that claims Vulkan 1.3 and lacks a feature 1.3 requires is no longer
+  listed. 0.45.1 still opened one that lacked only the four features for
+  shaders.
+* `bindlessSampling` and `bindlessHeterogeneous` need the features for an index
+  that is no constant.
+* `mrhi_formatBgra8Unorm` loses its `storage` capability, and no other format
+  does, on an adapter that cannot write it without naming the format.
+
+We know of no driver that any of the last three concerns.
+
+**What has to be built again.** Programs have to be compiled again, as for every
+release before 1.0; nothing they use changes, and `contract_version` stays 61.
+Containers stay as they are, unless the cook refuses them now: those were never
+right and should be cooked again. **Drivers built outside the tree** keep version
+31 of the driver interface; its conformance list has one more case,
+`binding.discard`, which draws with shaders that discard fragments.
 
 ### Added
 
-* **tools:** refuse SPIR-V that asks more than a device has on ([#807](https://github.com/Rawframe-Project/maul-rhi/issues/807)) ([3e5424a](https://github.com/Rawframe-Project/maul-rhi/commit/3e5424a01f8f55afc5f79b7f2ad119a419d60cb1)), closes [#805](https://github.com/Rawframe-Project/maul-rhi/issues/805)
-
+* **tools:** the cook refuses SPIR-V that asks more of a device than the library
+  has on, by the capability's name and with a way around it. `--device-has` names
+  one that the program turns on itself
+  ([#807](https://github.com/Rawframe-Project/maul-rhi/issues/807)) ([3e5424a](https://github.com/Rawframe-Project/maul-rhi/commit/3e5424a01f8f55afc5f79b7f2ad119a419d60cb1)), closes [#805](https://github.com/Rawframe-Project/maul-rhi/issues/805)
 
 ### Fixed
 
-* **tools:** refuse a binding whose stages leave out its user ([#799](https://github.com/Rawframe-Project/maul-rhi/issues/799)) ([62793b9](https://github.com/Rawframe-Project/maul-rhi/commit/62793b90b56d2ae319561575d7694fa3f3ba5ca4)), closes [#798](https://github.com/Rawframe-Project/maul-rhi/issues/798)
-* **vulkan:** ask the adapter for every feature the driver uses ([#808](https://github.com/Rawframe-Project/maul-rhi/issues/808)) ([ddc0a79](https://github.com/Rawframe-Project/maul-rhi/commit/ddc0a79a3d118da081a5927821d32029b6211c43)), closes [#806](https://github.com/Rawframe-Project/maul-rhi/issues/806)
-* **vulkan:** turn on the features a discarded fragment needs ([#802](https://github.com/Rawframe-Project/maul-rhi/issues/802)) ([0718dd8](https://github.com/Rawframe-Project/maul-rhi/commit/0718dd8b17821b7f7462500970c058119f6ffb4a)), closes [#800](https://github.com/Rawframe-Project/maul-rhi/issues/800)
+* **tools:** the cook refuses a binding whose stages leave out an entry point
+  that uses it, and every refusal names the container
+  ([#799](https://github.com/Rawframe-Project/maul-rhi/issues/799)) ([62793b9](https://github.com/Rawframe-Project/maul-rhi/commit/62793b90b56d2ae319561575d7694fa3f3ba5ca4)), closes [#798](https://github.com/Rawframe-Project/maul-rhi/issues/798)
+* **vulkan:** an adapter is listed, and has the heap features and the `storage`
+  of `bgra8Unorm`, only with every feature the driver uses for them
+  ([#808](https://github.com/Rawframe-Project/maul-rhi/issues/808)) ([ddc0a79](https://github.com/Rawframe-Project/maul-rhi/commit/ddc0a79a3d118da081a5927821d32029b6211c43)), closes [#806](https://github.com/Rawframe-Project/maul-rhi/issues/806)
+* **vulkan:** a device has the features on that a shader's `discard` needs, which
+  the validation layer reported before
+  ([#802](https://github.com/Rawframe-Project/maul-rhi/issues/802)) ([0718dd8](https://github.com/Rawframe-Project/maul-rhi/commit/0718dd8b17821b7f7462500970c058119f6ffb4a)), closes [#800](https://github.com/Rawframe-Project/maul-rhi/issues/800)
 
 ## [0.45.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.45.0...v0.45.1) (2026-12-25)
 
