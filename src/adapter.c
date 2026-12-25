@@ -161,8 +161,8 @@ MRHI_NODISCARD static bool Suits(const mrhiInstance* instance, const mrhiPending
 }
 
 // Fills the instance's found adapters with those that suit the search,
-// best first and no more than it asks for: how many, and whether there
-// were more than the instance has room for.
+// best first and no more than it asks for: how many, and whether some that
+// the instance has no room for may belong among them.
 static size_t Gather(mrhiInstance* instance, const mrhiPending* search, bool* fullOut)
 {
     *fullOut = false;
@@ -171,11 +171,11 @@ static size_t Gather(mrhiInstance* instance, const mrhiPending* search, bool* fu
         return 0;
     }
     const uint32_t room = instance->limits.adapters;
-    const uint32_t most = search->maxAdapters < room ? search->maxAdapters : room;
+    const uint32_t wanted = search->maxAdapters;
     mrhiDriverSearch asked = {
         .preference = search->preference,
         .allowSoftware = search->allowSoftware,
-        .most = most,
+        .most = wanted <= room ? wanted : room + 1,
     };
     for (;;)
     {
@@ -191,16 +191,20 @@ static size_t Gather(mrhiInstance* instance, const mrhiPending* search, bool* fu
             }
         }
         // A driver that found as many as it was asked for may know more, in
-        // place of those that did not suit.
-        if (most > 0 && kept < most && total == asked.most && asked.most < room)
+        // place of those that did not suit. One past the room tells that
+        // there are some.
+        if (kept < wanted && total == asked.most && asked.most <= room)
         {
-            uint32_t more = asked.most + (most - (uint32_t)kept);
-            asked.most = more < room ? more : room;
+            const uint32_t missing = wanted - (uint32_t)kept;
+            asked.most = missing <= room - asked.most ? asked.most + missing : room + 1;
             continue;
         }
         SortFound(instance, kept, search->preference);
-        *fullOut = total > room && (search->maxAdapters == 0 || kept < search->maxAdapters);
-        return most > 0 && kept > most ? most : kept;
+        // One that was not read may be better than those kept, unless the
+        // driver's own order is the one asked for.
+        *fullOut = total > room &&
+                   (wanted == 0 || kept < wanted || search->preference != mrhi_powerDefault);
+        return wanted > 0 && kept > wanted ? wanted : kept;
     }
 }
 

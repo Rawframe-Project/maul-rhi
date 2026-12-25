@@ -274,8 +274,10 @@ extern "C"
     enum
     {
         // An adapter request is answered: its outcome is mrhi_success, and
-        // mrhiInstance_GetAdapters lists the adapters, mrhi_errorStale when its
-        // compatible surface ended before the answer, or another error.
+        // mrhiInstance_GetAdapters lists the adapters, mrhi_errorCapacity when
+        // one the instance has no room for may belong among them,
+        // mrhi_errorStale when its compatible surface ended before the answer,
+        // or another error.
         mrhi_instanceAdaptersFound = 0,
         // A device finished opening: its outcome is mrhi_success and the device
         // is ready, or an error and the device failed. A device destroyed while
@@ -460,7 +462,8 @@ extern "C"
     /// @param requestOut  Receives the request's id; the null id on any
     ///                    failure.
     /// @return `mrhi_success` with the request accepted; `mrhi_errorInvalid`
-    /// for a NULL argument or a def without its cookie; `mrhi_errorStale` for a
+    /// for a NULL argument or a def without its cookie, with an unknown
+    /// preference or with limits below the floor; `mrhi_errorStale` for a
     /// compatible surface the instance no longer has; `mrhi_errorUnsupported`
     /// for a critical extension the library does not know; `mrhi_errorCapacity`
     /// when the notification queue has no room for the answer; `mrhi_errorBusy`

@@ -164,6 +164,22 @@ static void TestTheBest(void)
     instance = Create(64, 1, true);
     CHECK(strcmp(Best(instance, mrhi_powerDefault, true, false, 1), "s") == 0, "one of one");
     CHECK(Find(instance, mrhi_powerDefault, true) == mrhi_errorCapacity, "all find no room");
+    // With room for the first alone, a better one or the next goes unread.
+    mrhiAdapterRequestDef one = mrhiDefaultAdapterRequestDef();
+    one.maxAdapters = 1;
+    one.preference = mrhi_powerHigh;
+    CHECK(FindBy(instance, &one) == mrhi_errorCapacity, "the best may be another");
+    one.preference = mrhi_powerDefault;
+    one.limits.textureDimension2d = 16384;
+    CHECK(FindBy(instance, &one) == mrhi_errorCapacity, "the next may have what the first lacks");
+    size_t count = 1;
+    CHECK(mrhiInstance_GetAdapters(instance, nullptr, 0, &count) == mrhi_success && count == 0,
+          "and the first is not listed");
+    one.limits = mrhiDefaultLimits();
+    one.maxAdapters = 2;
+    CHECK(FindBy(instance, &one) == mrhi_errorCapacity, "room for one of two");
+    one.maxAdapters = UINT32_MAX;
+    CHECK(FindBy(instance, &one) == mrhi_errorCapacity, "or of any number");
     mrhiDestroyInstance(instance);
 }
 

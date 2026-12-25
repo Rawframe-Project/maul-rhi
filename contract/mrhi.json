@@ -2702,7 +2702,7 @@
             {
               "name": "instance_adapters_found",
               "value": 0,
-              "doc": "An adapter request is answered: its outcome is mrhi_success, and mrhiInstance_GetAdapters lists the adapters, mrhi_errorStale when its compatible surface ended before the answer, or another error."
+              "doc": "An adapter request is answered: its outcome is mrhi_success, and mrhiInstance_GetAdapters lists the adapters, mrhi_errorCapacity when one the instance has no room for may belong among them, mrhi_errorStale when its compatible surface ended before the answer, or another error."
             },
             {
               "name": "instance_device_ready",
@@ -3049,7 +3049,7 @@
           "doc": "Asks the instance's drivers for adapters. The request is answered by one mrhi_instanceAdaptersFound record; until then, mrhiInstance_GetAdapters lists the adapters found before.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` with the request accepted; `mrhi_errorInvalid` for a NULL argument or a def without its cookie; `mrhi_errorStale` for a compatible surface the instance no longer has; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorCapacity` when the notification queue has no room for the answer; `mrhi_errorBusy` for a call from inside the instance's allocator; or the status a driver refuses the search with, in which case no answer follows."
+            "doc": "`mrhi_success` with the request accepted; `mrhi_errorInvalid` for a NULL argument or a def without its cookie, with an unknown preference or with limits below the floor; `mrhi_errorStale` for a compatible surface the instance no longer has; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorCapacity` when the notification queue has no room for the answer; `mrhi_errorBusy` for a call from inside the instance's allocator; or the status a driver refuses the search with, in which case no answer follows."
           },
           "args": [
             {
