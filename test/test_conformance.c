@@ -33,6 +33,7 @@
 #include "shaders/culling_container.h"
 #include "shaders/depth_heap_container.h"
 #include "shaders/depth_read_container.h"
+#include "shaders/discards_container.h"
 #include "shaders/dual_container.h"
 #include "shaders/f16_container.h"
 #include "shaders/instanced_container.h"
@@ -666,6 +667,7 @@ static Case s_cases[] = {
     {"binding.draws", 0, 0},
     {"binding.vertex_slots", 0, 0},
     {"binding.vertex_sets", 0, 0},
+    {"binding.discard", 0, 0},
     {"binding.culling", 0, 0},
     {"binding.culled_draw", 0, 0},
     {"binding.render_state", 0, 0},
@@ -4357,6 +4359,82 @@ static void CheckVertexSlots(Scene* scene)
           "destroyed");
 }
 
+// Whether white covers the scene's target but for what a fragment entry of
+// the discards container discards: the left four columns, or the top four
+// rows, which stay as the clear left them.
+MRHI_NODISCARD static bool IsDiscarded(const uint8_t* pixels, bool columns)
+{
+    static const uint8_t kBlack[4] = {0, 0, 0, 255};
+    static const uint8_t kWhite[4] = {255, 255, 255, 255};
+    bool right = true;
+    for (int at = 0; at < 64; ++at)
+    {
+        int place = columns ? at % 8 : at / 8;
+        right = right && IsNear(pixels + at * 4, place < 4 ? kBlack : kWhite);
+    }
+    return right;
+}
+
+// Fragments a shader discards write nothing: ones that go on as helpers,
+// and ones that end.
+static void CheckDiscard(Scene* scene)
+{
+    mrhiDevice* device = scene->device;
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_discardsContainer;
+    shaderDef.byteCount = sizeof(s_discardsContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "the discards shader");
+    static const char* const kEntries[2] = {"demoted", "ended"};
+    mrhiGraphicsPipelineId pipelines[2] = {0};
+    for (int i = 0; i < 2; ++i)
+    {
+        mrhiGraphicsPipelineDef def = GraphicsDef(shader);
+        def.fragmentEntry = kEntries[i];
+        def.fragmentEntryLength = strlen(kEntries[i]);
+        mrhiRequestId request = {0};
+        CHECK(mrhiCreateGraphicsPipeline(device, &def, &pipelines[i], &request) == mrhi_success,
+              kEntries[i]);
+    }
+    AwaitPipelines(device, 2, 0);
+    for (int i = 0; i < 2; ++i)
+    {
+        BeginScene(scene);
+        mrhiPassDef passDef = mrhiDefaultPassDef();
+        passDef.colorTargets[0] = (mrhiColorTarget){
+            .resource = scene->t,
+            .load = mrhi_loadClear,
+            .clear = {0.0f, 0.0f, 0.0f, 1.0f},
+        };
+        passDef.colorTargetCount = 1;
+        mrhiPassId draw = {0};
+        CHECK(mrhiAddPass(device, &passDef, &draw) == mrhi_success, "a pass");
+        mrhiAccess read = Whole(scene->t, mrhi_accessCopySource);
+        mrhiPassId reading = CopyPass(device, &read, 1);
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+        CHECK(mrhiPass_Begin(device, draw) == mrhi_success &&
+                  mrhiPass_SetGraphicsPipeline(device, draw, pipelines[i]) == mrhi_success &&
+                  mrhiPass_Draw(device, draw, 3, 1, 0, 0) == mrhi_success &&
+                  mrhiPass_End(device, draw) == mrhi_success &&
+                  mrhiPass_Begin(device, reading) == mrhi_success,
+              "drawn");
+        mrhiRequestId color = ReadTarget(scene, reading);
+        CHECK(mrhiPass_End(device, reading) == mrhi_success, "read");
+        Finish(device, 1);
+        uint8_t pixels[256];
+        size_t size = 0;
+        CHECK(mrhiRequest_TakeReadback(device, color, pixels, sizeof(pixels), &size) ==
+                      mrhi_success &&
+                  size == sizeof(pixels),
+              "the pixels");
+        CHECK(!s_runs || IsDiscarded(pixels, i == 0), "white but for the discarded fragments");
+    }
+    CHECK(mrhiDestroyGraphicsPipeline(device, pipelines[0]) == mrhi_success &&
+              mrhiDestroyGraphicsPipeline(device, pipelines[1]) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
 // Vertex buffers across pipelines and sets: a pipeline of another stride
 // reads the buffers set before it by its own, a buffer set alone leaves
 // the other in place, and one set again as it stands changes nothing. A
@@ -6233,6 +6311,7 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     }
     RUN("binding.vertex_slots", CheckVertexSlots(&scene));
     RUN("binding.vertex_sets", CheckVertexSets(&scene));
+    RUN("binding.discard", CheckDiscard(&scene));
     RUN("transfers.clear", {
         CheckClear(&scene);
         CheckIntegerClear(device);
