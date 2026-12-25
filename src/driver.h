@@ -20,10 +20,10 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 29
+#define MRHI_SPI_VERSION 30
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: 5f5034acc23352f628149c0935f32e6f6aa64ad7d1219b1711ba2eb83357acca
+// SPI digest: 2c1b48df9a1bff2f58f18c4caf1e86f32d98a1c1fabbdcdf632fcf57dceaade0
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -215,7 +215,11 @@ typedef struct mrhiDriverPass
     uint64_t heap;
     const mrhiDriverAccess* accesses;
     uint32_t accessCount;
+    // Its first chunk of commands, an index plus one, 0 for a pass without
+    // any; and the types of the commands in its chunks, a MRHI_COMMAND_BIT
+    // for each, so that a driver looks for a kind only where there is one.
     uint32_t firstChunk;
+    uint64_t commandTypes;
     // A native pass's command buffer, which the driver runs in its place
     // instead of a command stream; 0 for any other pass, and for a native
     // pass the program gave none (NULL).
