@@ -133,6 +133,7 @@ jobs:
           python3 tools/gen_kernels.py --self-test
           python3 tools/spirv_loads.py --self-test
           python3 tools/shader_pairs.py --self-test
+          python3 tools/shader_stages.py --self-test
           python3 tools/shader_names.py --self-test
       - name: The documentation site builds
         run: python3 tools/build_docs.py

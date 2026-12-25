@@ -5,7 +5,7 @@
 // from test/shaders/late_loads.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:5788d2f42020ca278179dc3d4305feeaf6ece3bd3bfc4152585844badc091056
+// inputs sha256:09fe7dde58ed389ba743bf181d6c393794a52bf3cae3ed16330e2e784a389465
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0
