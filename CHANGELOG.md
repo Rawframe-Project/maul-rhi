@@ -5,6 +5,25 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.47.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.46.0...v0.47.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **shader:** `mrhiCreateShader` refuses a container whose SPIR-V declares `GroupNonUniformClustered`, subgroup operations over clusters, with `mrhi_errorUnsupported` on every device. In 0.46.0 it took one on any device with `subgroups`, and the shader ran where the card has the operations. Write the shader with operations over the whole subgroup or over a quad and cook it again. `tools/mrhi_container.py` refuses it even with `--device-has 67`.
+
+### Fixed
+
+* **shader:** keep big-endian ARM on the portable digest code ([#814](https://github.com/Rawframe-Project/maul-rhi/issues/814)) ([3f7a64e](https://github.com/Rawframe-Project/maul-rhi/commit/3f7a64eb94bd1e2970bca99bc18db2166ecc4127)), closes [#801](https://github.com/Rawframe-Project/maul-rhi/issues/801)
+* **shader:** refuse subgroup operations over clusters ([#812](https://github.com/Rawframe-Project/maul-rhi/issues/812)) ([b2ecc6c](https://github.com/Rawframe-Project/maul-rhi/commit/b2ecc6c2ba8316d87f1c25d51f246e88e944c944)), closes [#809](https://github.com/Rawframe-Project/maul-rhi/issues/809)
+* **tools:** check a binding's stages against the WGSL too ([#810](https://github.com/Rawframe-Project/maul-rhi/issues/810)) ([3fb10a4](https://github.com/Rawframe-Project/maul-rhi/commit/3fb10a4fb522c7564eeab2c0319891d4e880dae9)), closes [#803](https://github.com/Rawframe-Project/maul-rhi/issues/803)
+
+
+### Changed
+
+* **d3d12:** make indirect draws in a row with one call ([#816](https://github.com/Rawframe-Project/maul-rhi/issues/816)) ([788a8f5](https://github.com/Rawframe-Project/maul-rhi/commit/788a8f51c601ad428e5e086b850a06888b247d38))
+* **shader:** use ARM's SHA-256 instructions on Linux and Android ([#813](https://github.com/Rawframe-Project/maul-rhi/issues/813)) ([78887ac](https://github.com/Rawframe-Project/maul-rhi/commit/78887aca0ac695a676ceb8e5a33cdeb2fbae8435)), closes [#801](https://github.com/Rawframe-Project/maul-rhi/issues/801)
+
 ## [0.46.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.45.1...v0.46.0) (2026-12-25)
 
 This release makes the shader cook refuse two kinds of container that Vulkan
