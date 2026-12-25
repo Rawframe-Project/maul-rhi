@@ -5,6 +5,20 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.46.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.45.1...v0.46.0) (2026-12-25)
+
+
+### Added
+
+* **tools:** refuse SPIR-V that asks more than a device has on ([#807](https://github.com/Rawframe-Project/maul-rhi/issues/807)) ([3e5424a](https://github.com/Rawframe-Project/maul-rhi/commit/3e5424a01f8f55afc5f79b7f2ad119a419d60cb1)), closes [#805](https://github.com/Rawframe-Project/maul-rhi/issues/805)
+
+
+### Fixed
+
+* **tools:** refuse a binding whose stages leave out its user ([#799](https://github.com/Rawframe-Project/maul-rhi/issues/799)) ([62793b9](https://github.com/Rawframe-Project/maul-rhi/commit/62793b90b56d2ae319561575d7694fa3f3ba5ca4)), closes [#798](https://github.com/Rawframe-Project/maul-rhi/issues/798)
+* **vulkan:** ask the adapter for every feature the driver uses ([#808](https://github.com/Rawframe-Project/maul-rhi/issues/808)) ([ddc0a79](https://github.com/Rawframe-Project/maul-rhi/commit/ddc0a79a3d118da081a5927821d32029b6211c43)), closes [#806](https://github.com/Rawframe-Project/maul-rhi/issues/806)
+* **vulkan:** turn on the features a discarded fragment needs ([#802](https://github.com/Rawframe-Project/maul-rhi/issues/802)) ([0718dd8](https://github.com/Rawframe-Project/maul-rhi/commit/0718dd8b17821b7f7462500970c058119f6ffb4a)), closes [#800](https://github.com/Rawframe-Project/maul-rhi/issues/800)
+
 ## [0.45.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.45.0...v0.45.1) (2026-12-25)
 
 This release loads shader containers about eight times faster, and makes the
