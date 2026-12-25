@@ -5,6 +5,85 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.48.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.47.0...v0.48.0) (2026-12-25)
+
+This release lets more of a frame's work run at once: pictures on Metal overlap
+again, and copies in transfer passes no longer hold up a frame on any driver.
+The API does not change.
+
+**Pictures overlap on Metal.** An Apple GPU can run a pass's vertices beside the
+pixels of the passes before it, and of the picture before. Up to 0.47.0 the
+library's waits kept it from that at each picture's start, and wherever a pass
+followed a transfer pass. Eight passes of 6 million vertices each and 24 layers
+of pixels, 1920 by 1080, on an M5 Pro, in milliseconds a frame:
+
+| | 0.47.0 | Now |
+|---|---:|---:|
+| With a copy before each pass | 6.7 | 4.0 to 4.2 |
+| Without copies | 4.3 | 4.0 |
+
+A game built on the library went from 32.6 to 36.6 pictures a second there.
+
+**Transfer passes run where their copies are used.** A transfer pass had a queue
+of its own on Direct3D 12 and Vulkan, whatever it copied. That queue first waits
+for the frame before, and the passes that read the copies wait for the queue. Now
+the library chooses for each frame:
+
+| What the pass copies | Where it runs |
+|---|---|
+| Something a graphics pass of the frame uses | With the graphics passes |
+| Something only async compute passes of the frame use | With those |
+| Something nothing else in the frame touches, as textures streamed for a later one | Beside the frame, on a queue of its own, as before |
+
+A texture counts by its mips and layers. On Vulkan a mip streamed into a texture
+whose other mips the frame samples still runs beside the frame, as long as the
+frame's accesses name only the mips they sample. On Direct3D 12 it runs with the
+graphics passes, as before, since a texture they sampled stays on their queue.
+
+The library's zeroing of new buffers and textures follows the same rule. In a
+frame of 4.3 ms on an RTX 5080, uploads at the start and a new buffer each frame
+cost 0.2 ms before, and a copy before each of eight passes 0.2 to 0.4 ms. Now none
+of them costs more than two runs differ, with Direct3D 12 and Vulkan alike.
+
+Metal has no queue for copies. Transfer passes run with the graphics passes there,
+but for those that share what they copy with async compute passes alone, which run
+with them. A pass that only copies no longer opens an empty compute encoder.
+
+Nothing needs to change in a program. One that put its copies in graphics passes
+to get around this can move them back. What a transfer pass may record is the
+same.
+
+**On the web, mind the stack.** A WebAssembly program has 64 KiB of stack unless
+its link says otherwise, and the library's calls take up to 20 KiB of it. A
+program that runs past the end may write over its own data without a word. The
+guide to platforms has the link options that give more and make it stop instead.
+This is not new in this release, only written down.
+
+**For drivers built outside the tree.** The list a driver must pass has one more
+case, `hazards.frames`: two frames in a row that write and read the same buffers,
+count into the same query set and time their passes, each of which must see what
+the one before left. A pass that the program declared as a transfer may now come
+with the class of the passes that use its copies. The SPI's version is still 31.
+
+**For measuring.** The new `maul-rhi_bench_overlap` times how well vertices and
+pixels overlap, with and without copies.
+
+**What has to be built again.** Programs have to be compiled again, as for every
+release before 1.0; no declaration they use changes, and `contract_version` is
+63. The container format stays at version 4: containers written for 0.47.0 load
+as they are.
+
+### Changed
+
+* **graph:** a transfer pass runs with the passes that use what it copies, and on a
+  queue of its own only where none does
+  ([#826](https://github.com/Rawframe-Project/maul-rhi/issues/826)) ([784c824](https://github.com/Rawframe-Project/maul-rhi/commit/784c824b1dd8a53fafc1e17af7eeb4fe66ac4462)), closes [#825](https://github.com/Rawframe-Project/maul-rhi/issues/825)
+* **graph:** a mip or layer streamed into a texture keeps a queue of its own while the
+  frame samples the texture's other parts
+  ([#828](https://github.com/Rawframe-Project/maul-rhi/issues/828)) ([55b0d5f](https://github.com/Rawframe-Project/maul-rhi/commit/55b0d5f72b058b408240af82013981ba951c60a4)), refs [#825](https://github.com/Rawframe-Project/maul-rhi/issues/825)
+* **metal:** vertices run beside the pixels before them, across pictures too
+  ([#822](https://github.com/Rawframe-Project/maul-rhi/issues/822)) ([ffa562f](https://github.com/Rawframe-Project/maul-rhi/commit/ffa562fa2e8d23fdeb84de167de1af91a664f970)), closes [#820](https://github.com/Rawframe-Project/maul-rhi/issues/820)
+
 ## [0.47.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.46.0...v0.47.0) (2026-12-25)
 
 This release makes many indirect draws cheap on Direct3D 12, checks shaders with
