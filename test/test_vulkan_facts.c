@@ -41,7 +41,10 @@ static mrhiVulkanFacts Full(void)
     f12->descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
     f12->shaderStorageImageArrayNonUniformIndexing = VK_TRUE;
     f12->shaderStorageBufferArrayNonUniformIndexing = VK_TRUE;
-    facts.features13.dynamicRendering = facts.features13.synchronization2 = VK_TRUE;
+    VkPhysicalDeviceVulkan13Features* f13 = &facts.features13;
+    f13->dynamicRendering = f13->synchronization2 = VK_TRUE;
+    f13->shaderDemoteToHelperInvocation = f13->shaderTerminateInvocation = VK_TRUE;
+    f13->shaderIntegerDotProduct = f13->shaderZeroInitializeWorkgroupMemory = VK_TRUE;
     facts.mutableType.mutableDescriptorType = VK_TRUE;
     VkPhysicalDeviceLimits* limits = &facts.properties.properties.limits;
     limits->timestampComputeAndGraphics = VK_TRUE;
@@ -123,6 +126,10 @@ static const Taken s_taken[] = {
     TAKEN(CORE(shaderStorageImageExtendedFormats), Floor),
     TAKEN(F13(dynamicRendering), Floor),
     TAKEN(F13(synchronization2), Floor),
+    TAKEN(F13(shaderDemoteToHelperInvocation), Floor),
+    TAKEN(F13(shaderTerminateInvocation), Floor),
+    TAKEN(F13(shaderIntegerDotProduct), Floor),
+    TAKEN(F13(shaderZeroInitializeWorkgroupMemory), Floor),
     TAKEN(F12(timelineSemaphore), Floor),
     TAKEN(F12(bufferDeviceAddress), Floor),
     TAKEN(F12(descriptorIndexing), Floor),
@@ -136,9 +143,12 @@ static const Taken s_taken[] = {
     TAKEN(F12(descriptorBindingPartiallyBound), Sampling),
     TAKEN(F12(descriptorBindingUpdateUnusedWhilePending), Sampling),
     TAKEN(F12(descriptorBindingSampledImageUpdateAfterBind), Sampling),
+    TAKEN(CORE(shaderSampledImageArrayDynamicIndexing), Sampling),
     TAKEN(F12(shaderSampledImageArrayNonUniformIndexing), Sampling),
     TAKEN(F12(descriptorBindingStorageImageUpdateAfterBind), Heterogeneous),
     TAKEN(F12(descriptorBindingStorageBufferUpdateAfterBind), Heterogeneous),
+    TAKEN(CORE(shaderStorageImageArrayDynamicIndexing), Heterogeneous),
+    TAKEN(CORE(shaderStorageBufferArrayDynamicIndexing), Heterogeneous),
     TAKEN(F12(shaderStorageImageArrayNonUniformIndexing), Heterogeneous),
     TAKEN(F12(shaderStorageBufferArrayNonUniformIndexing), Heterogeneous),
     TAKEN(CORE(shaderStorageImageReadWithoutFormat), Heterogeneous),

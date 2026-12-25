@@ -84,9 +84,12 @@ static void Enable(const mrhiFeatures* granted, mrhiVulkanEnabled* enabled)
     indexing->descriptorBindingPartiallyBound = sampling;
     indexing->descriptorBindingUpdateUnusedWhilePending = sampling;
     indexing->descriptorBindingSampledImageUpdateAfterBind = sampling;
+    core->shaderSampledImageArrayDynamicIndexing = sampling;
     indexing->shaderSampledImageArrayNonUniformIndexing = sampling;
     indexing->descriptorBindingStorageImageUpdateAfterBind = heterogeneous;
     indexing->descriptorBindingStorageBufferUpdateAfterBind = heterogeneous;
+    core->shaderStorageImageArrayDynamicIndexing = heterogeneous;
+    core->shaderStorageBufferArrayDynamicIndexing = heterogeneous;
     indexing->shaderStorageImageArrayNonUniformIndexing = heterogeneous;
     indexing->shaderStorageBufferArrayNonUniformIndexing = heterogeneous;
     core->shaderStorageImageReadWithoutFormat = heterogeneous;
