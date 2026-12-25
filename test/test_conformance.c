@@ -6432,6 +6432,80 @@ static void CheckFrameRead(Scene* scene, mrhiPassClass passClass, uint32_t adds)
           "the sums of the frame before");
 }
 
+// Two frames, the second submitted while the first runs, that count into
+// the same occlusion query and share nothing else: the first draws pixels
+// after a long pass, the second nothing. Each reads its own count.
+static void CheckFrameOcclusion(Scene* scene)
+{
+    mrhiDevice* device = scene->device;
+    mrhiQuerySetId set = MakeQuerySet(device, mrhi_queryOcclusion, 1);
+    mrhiRequestId tokens[2];
+    mrhiRequestId counts[2] = {{0}, {0}};
+    for (uint32_t f = 0; f < 2; ++f)
+    {
+        BeginScene(scene);
+        mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+        bufferDef.size = 256;
+        mrhiTextureDef targetDef = mrhiDefaultTextureDef();
+        targetDef.format = mrhi_formatRgba8Unorm;
+        targetDef.width = 8;
+        targetDef.height = 8;
+        mrhiResourceId r = {0};
+        mrhiResourceId target = {0};
+        CHECK(mrhiDeclareBuffer(device, &bufferDef, &r) == mrhi_success &&
+                  mrhiDeclareTexture(device, &targetDef, &target) == mrhi_success,
+              "a buffer and a target");
+        const mrhiAccess uses[3] = {Whole(scene->u, mrhi_accessUniform),
+                                    Whole(scene->d, mrhi_accessStorageReadWrite),
+                                    Whole(scene->w, mrhi_accessSampled)};
+        mrhiPassId adding =
+            f == 0 ? ClassPass(device, mrhi_passGraphics, uses, 3) : (mrhiPassId){0};
+        mrhiPassDef def = DrawDef(scene, uses);
+        def.accessCount = f == 0 ? 3 : 0;
+        def.colorTargets[0].resource = target;
+        def.occlusionQuerySet = set;
+        def.neverCull = true;
+        mrhiPassId counting = {0};
+        CHECK(mrhiAddPass(device, &def, &counting) == mrhi_success, "a counting pass");
+        const mrhiAccess resolves = Whole(r, mrhi_accessQueryResolve);
+        mrhiPassId resolve = CopyPass(device, &resolves, 1);
+        const mrhiAccess back = Whole(r, mrhi_accessCopySource);
+        mrhiPassId read = CopyPass(device, &back, 1);
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+        if (f == 0)
+        {
+            AddMany(scene, adding, BUSY_DISPATCHES);
+        }
+        CHECK(mrhiPass_Begin(device, counting) == mrhi_success &&
+                  mrhiPass_BeginOcclusionQuery(device, counting, 0) == mrhi_success,
+              "a query begun");
+        if (f == 0)
+        {
+            DrawWith(scene, counting, scene->draw, 2);
+        }
+        CHECK(mrhiPass_EndOcclusionQuery(device, counting) == mrhi_success &&
+                  mrhiPass_End(device, counting) == mrhi_success &&
+                  mrhiPass_Begin(device, resolve) == mrhi_success &&
+                  mrhiPass_ResolveQueries(device, resolve, set, 0, 1, r, 0) == mrhi_success &&
+                  mrhiPass_End(device, resolve) == mrhi_success &&
+                  mrhiPass_Begin(device, read) == mrhi_success &&
+                  mrhiPass_ReadBuffer(device, read, r, 0, 8, &counts[f]) == mrhi_success &&
+                  mrhiPass_End(device, read) == mrhi_success,
+              "counted, resolved and read");
+        tokens[f] = Submit(device);
+    }
+    SettleTwo(device, tokens);
+    uint64_t values[2] = {0};
+    for (uint32_t f = 0; f < 2; ++f)
+    {
+        size_t size = 0;
+        CHECK(mrhiRequest_TakeReadback(device, counts[f], &values[f], 8, &size) == mrhi_success,
+              "a count");
+    }
+    CHECK(!s_runs || (values[0] != 0 && values[1] == 0), "each frame's own count");
+    CHECK(mrhiDestroyQuerySet(device, set) == mrhi_success, "destroyed");
+}
+
 // Pairs of frames in a row, each of the pair in every order of the classes
 // that dispatch, so that work crosses the frames on one queue and between
 // two.
@@ -6453,6 +6527,10 @@ static void CheckFrames(Scene* scene, bool timestamps)
         CheckFramePair(scene, times, classes[i]);
     }
     CheckFrameRead(scene, mrhi_passGraphics, BUSY_DISPATCHES);
+    for (int i = 0; i < 4; ++i)
+    {
+        CheckFrameOcclusion(scene);
+    }
     // Between two queues a missing wait shows in about every other try.
     for (int i = 0; i < 4; ++i)
     {

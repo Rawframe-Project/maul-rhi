@@ -223,6 +223,7 @@ typedef struct Frame
 #define INDEX   mrhi_accessIndex
 #define DRAW    mrhi_passGraphics
 #define MOVE    mrhi_passTransfer
+#define BESIDE  mrhi_passAsyncCompute
 
 static const Frame kFrames[] = {
     {"reads of several kinds, apart and together",
@@ -259,18 +260,23 @@ static const Frame kFrames[] = {
      0,
      0,
      1},
-    {"written on the copy queue, read on the graphics queue",
+    {"written in a transfer pass, read on the graphics queue, where both run",
      {{MOVE, {WRITTEN}, Act_Write}, {DRAW, {COPIED}, Act_Read}},
+     1,
+     0,
+     0},
+    {"written on the compute queue, read on the graphics queue",
+     {{BESIDE, {WRITTEN}, Act_Write}, {DRAW, {COPIED}, Act_Read}},
      0,
      0,
      0},
     {"cleared on the compute queue, read on the graphics queue",
-     {{MOVE, {WRITTEN}, Act_Clear}, {DRAW, {COPIED}, Act_Read}},
+     {{BESIDE, {WRITTEN}, Act_Clear}, {DRAW, {COPIED}, Act_Read}},
      0,
      2,
      0},
     {"written on the graphics queue, cleared on the compute queue, read on the first",
-     {{DRAW, {WRITTEN}, Act_Write}, {MOVE, {WRITTEN}, Act_Clear}, {DRAW, {COPIED}, Act_Read}},
+     {{DRAW, {WRITTEN}, Act_Write}, {BESIDE, {WRITTEN}, Act_Clear}, {DRAW, {COPIED}, Act_Read}},
      0,
      2,
      0},

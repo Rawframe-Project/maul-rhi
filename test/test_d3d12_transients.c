@@ -414,7 +414,7 @@ static uint32_t RunBuffer(mrhiDevice* device, bool besideOthers)
         others[i] = ClearedPass(device, &one);
     }
     const mrhiAccess read = Whole(buffer, mrhi_accessCopySource);
-    mrhiPassId back = AddedPass(device, mrhi_passGraphics, &read, 1);
+    mrhiPassId back = AddedPass(device, mrhi_passTransfer, &read, 1);
     mrhiRequestId request = {0};
     mrhiRequestId token = {0};
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
@@ -495,10 +495,10 @@ static mrhiPassId ClearedMip(mrhiDevice* device, mrhiResourceId target, uint32_t
     return pass;
 }
 
-// Each frame a transfer pass writes a texture and a graphics pass samples
-// it last, so the frame leaves it in a state no compute list takes. In parts,
-// a graphics pass writes the first mip before, and the transfer pass the
-// second. Shared, another target had the memory earlier in the frame: the
+// Each frame an async compute pass writes a texture and a graphics pass
+// samples it last, so the frame leaves it in a state no compute list takes.
+// In parts, a graphics pass writes the first mip before, and the async one
+// the second. Shared, another target had the memory earlier in the frame: the
 // aliasing barrier is on the graphics queue, and the second mip's pass on
 // the compute queue.
 static void CheckAsyncStart(mrhiDevice* device, bool parts, bool shared)
@@ -530,7 +530,7 @@ static void CheckAsyncStart(mrhiDevice* device, bool parts, bool shared)
             first = AddedPass(device, mrhi_passGraphics, &write, 1);
             write.range.baseMip = 1;
         }
-        mrhiPassId upload = AddedPass(device, mrhi_passTransfer, &write, 1);
+        mrhiPassId upload = AddedPass(device, mrhi_passAsyncCompute, &write, 1);
         const mrhiAccess source = Whole(texture, mrhi_accessCopySource);
         mrhiPassId reading = AddedPass(device, mrhi_passGraphics, &source, 1);
         const mrhiAccess sample = Whole(texture, mrhi_accessSampled);

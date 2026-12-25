@@ -9,8 +9,9 @@
 // class's resources; an object the frame unseals, which a heap may have
 // read undeclared; native passes; timed passes and the passes that may
 // resolve their queries; and passes of one class, which follow one
-// another by order alone. Each frame is captured as the test driver is
-// handed it.
+// another by order alone. A transfer pass is handed over as the class of
+// the passes that use what it copies, and as its own where none does. Each
+// frame is captured as the test driver is handed it.
 
 #include "device_core.h"
 #include "test_device_setup.h"
@@ -24,6 +25,7 @@ static const mrhiDeviceDriverVtable* s_handedTo;
 #define MAX_PASSES 16
 static mrhiPassId s_waits[MAX_PASSES + 1][MRHI_PASS_CLASSES];
 static bool s_handed[MAX_PASSES + 1];
+static mrhiPassClass s_classes[MAX_PASSES + 1];
 
 static mrhiResult Capture(void* self, const mrhiDriverFrame* frame, uint64_t tag,
                           mrhiDiagnosticCode* budgetOut)
@@ -38,6 +40,7 @@ static mrhiResult Capture(void* self, const mrhiDriverFrame* frame, uint64_t tag
         CHECK(pass->id.index1 <= MAX_PASSES, "a pass the test made");
         uint32_t index = pass->id.index1 <= MAX_PASSES ? pass->id.index1 : 0;
         s_handed[index] = true;
+        s_classes[index] = pass->passClass;
         for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
         {
             s_waits[index][c] = pass->waitFor[c];
@@ -84,6 +87,13 @@ static bool Waits(mrhiPassId pass, mrhiPassId graphics, mrhiPassId compute, mrhi
                s_waits[pass.index1][c].generation == expected[c].generation;
     }
     return same;
+}
+
+// Whether a pass was handed the driver as a class.
+static bool Runs(mrhiPassId pass, mrhiPassClass passClass)
+{
+    return pass.index1 <= MAX_PASSES && s_handed[pass.index1] &&
+           s_classes[pass.index1] == passClass;
 }
 
 // The frame's first pass, the library's own, which zeroes the buffers no
@@ -224,13 +234,12 @@ static void TestUnsealed(void)
     mrhiPassId copy = Pass(mrhi_passTransfer, Access(buffer, mrhi_accessCopyDestination, 0), true);
     Submit();
     CHECK(Waits(write, kNone, reader, kNone), "the write follows what may have read it");
-    CHECK(Waits(copy, write, reader, kNone), "and so does a later class's first use");
+    CHECK(Waits(copy, kNone, reader, kNone), "and so does a copy after it, on the write's queue");
     Close(s_device);
 }
 
-// A write follows every class's last read since the state was set: a read
-// in the setter's own class after it, which a third class's read does not
-// follow, among them.
+// A write follows another class's last read since the state was set, not
+// the read that set it, which a read of the write's own class follows.
 static void TestLaterReader(void)
 {
     Open();
@@ -243,7 +252,7 @@ static void TestLaterReader(void)
     mrhiPassId write = Pass(mrhi_passTransfer, Access(buffer, mrhi_accessCopyDestination, 0), true);
     Submit();
     CHECK(Waits(read, kNone, set, kNone), "the graphics read follows the read that set the state");
-    CHECK(Waits(write, read, later, kNone), "the write follows the last read of each class");
+    CHECK(Waits(write, kNone, later, kNone), "the write follows the last read of the other class");
     Close(s_device);
 }
 
@@ -261,14 +270,14 @@ static void TestReadStates(void)
     mrhiPassId write = Pass(mrhi_passGraphics, Access(buffer, mrhi_accessStorageWrite, 0), true);
     Submit();
     CHECK(Waits(copy, kNone, compute, kNone), "the copy follows the read in the other state");
-    CHECK(Waits(write, kNone, kNone, copy), "the write follows the copy, which set the state");
+    CHECK(Waits(write, kNone, kNone, kNone), "the write follows the copy by order alone");
     Close(s_device);
 }
 
-// A write after reads in two other classes follows the last of each. The
-// first read follows the first write; the second, in the same state,
-// needs no barrier after the first, so it follows the pass whose barrier
-// set the state.
+// A write after reads in two classes follows the last of the other one. The
+// first read follows the first write; the second, in the same state, needs
+// no barrier after the first, so it follows the pass whose barrier set the
+// state.
 static void TestWriteAfterReads(void)
 {
     Open();
@@ -282,9 +291,9 @@ static void TestWriteAfterReads(void)
     mrhiPassId second =
         Pass(mrhi_passTransfer, Access(buffer, mrhi_accessCopyDestination, 0), true);
     Submit();
-    CHECK(Waits(compute, kNone, kNone, first), "the first read follows the first write");
+    CHECK(Waits(compute, first, kNone, kNone), "the first read follows the first write");
     CHECK(Waits(graphics, kNone, compute, kNone), "the second read follows the first");
-    CHECK(Waits(second, graphics, compute, kNone), "the second write follows both reads");
+    CHECK(Waits(second, kNone, compute, kNone), "the second write follows the other class's read");
     Close(s_device);
 }
 
@@ -301,7 +310,7 @@ static void TestReadAfterRead(void)
     mrhiPassId copy = Pass(mrhi_passTransfer, Access(buffer, mrhi_accessCopySource, 0), true);
     Submit();
     CHECK(Waits(read, kNone, write, kNone), "the first read follows the write");
-    CHECK(Waits(copy, read, kNone, kNone), "the second read follows the first");
+    CHECK(Waits(copy, kNone, kNone, kNone), "the second read follows the first by order alone");
     Close(s_device);
 }
 
@@ -356,7 +365,7 @@ static void TestPlanes(void)
     mrhiPassId copy = Pass(mrhi_passTransfer, stencilOnly, true);
     Submit();
     CHECK(Waits(sample, write, kNone, kNone), "the depth read follows the write");
-    CHECK(Waits(copy, write, kNone, kNone), "the stencil read follows the write alone");
+    CHECK(Waits(copy, kNone, kNone, kNone), "the stencil read follows the write by order alone");
     Close(s_device);
 }
 
@@ -384,8 +393,7 @@ static void TestAliasing(void)
     CHECK(Waits(write, kNone, kNone, kNone), "the first use follows nothing");
     CHECK(Waits(copy, kNone, read, kNone),
           "the new resource's first use follows the old one's last");
-    CHECK(Waits(graphics, kNone, read, copy),
-          "its read follows that use too, beside the write before it");
+    CHECK(Waits(graphics, kNone, read, kNone), "its read follows that use too");
     Close(s_device);
 }
 
@@ -488,14 +496,72 @@ static void TestTimestamps(void)
         Pass(mrhi_passTransfer,
              Access(Imported(mrhi_bufferCopyDestination), mrhi_accessCopyDestination, 0), true);
     Submit();
-    CHECK(Waits(plain, kNone, kNone, Zeroing(plain)),
-          "a graphics pass that resolves nothing follows only its new buffer's zeroing");
+    CHECK(Waits(plain, kNone, kNone, kNone),
+          "a graphics pass that resolves nothing follows none on another queue");
     CHECK(Waits(resolve, kNone, compute, transfer), "the resolving pass follows the timed passes");
-    CHECK(Waits(later, resolve, kNone, Zeroing(later)),
-          "a later timed pass follows the resolving pass, and its new buffer's zeroing");
-    CHECK(Waits(untimed, kNone, kNone, kNone), "an untimed pass follows none");
+    CHECK(Waits(later, resolve, kNone, kNone), "a later timed pass follows the resolving pass");
+    CHECK(Waits(untimed, Zeroing(untimed), kNone, kNone),
+          "an untimed pass follows only its new buffer's zeroing");
     Close(s_device);
     s_adapter.features.timestampQuery = false;
+}
+
+// A transfer pass that writes or reads a buffer.
+static mrhiPassId Copied(mrhiResourceId resource, bool writes)
+{
+    return Pass(mrhi_passTransfer,
+                Access(resource, writes ? mrhi_accessCopyDestination : mrhi_accessCopySource, 0),
+                true);
+}
+
+// The classes transfer passes are handed over as. One whose copies nothing
+// else touches keeps its own, as an upload for a later frame. One that
+// writes what a graphics pass reads, or reads what one wrote, runs as
+// graphics, as does the copy that feeds it, but not another beside them. One
+// that shares with async compute passes alone runs as those. The library's
+// zeroing runs as what uses the objects first, and takes no copy with it.
+static void TestTransferClasses(void)
+{
+    const mrhiBufferUsage usage =
+        mrhi_bufferStorage | mrhi_bufferCopySource | mrhi_bufferCopyDestination;
+    Open();
+    Begin();
+    mrhiPassId alone = Copied(Imported(usage), true);
+    Submit();
+    CHECK(Runs(alone, mrhi_passTransfer) && Runs(Zeroing(alone), mrhi_passTransfer),
+          "a copy for a later frame on its own, and the zeroing with it");
+    Begin();
+    mrhiResourceId drawn = Imported(usage);
+    mrhiResourceId fed = Imported(usage);
+    mrhiResourceId streamed = Imported(usage);
+    mrhiResourceId computed = Imported(usage);
+    mrhiPassId feeding = Copied(fed, true);
+    const mrhiAccess moves[2] = {Access(fed, mrhi_accessCopySource, 0),
+                                 Access(drawn, mrhi_accessCopyDestination, 0)};
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.passClass = mrhi_passTransfer;
+    def.accesses = moves;
+    def.accessCount = 2;
+    mrhiPassId moving = {0};
+    CHECK(mrhiAddPass(s_device, &def, &moving) == mrhi_success, "a copy between two buffers");
+    mrhiPassId streaming = Copied(streamed, true);
+    mrhiPassId uploading = Copied(computed, true);
+    mrhiPassId drawing = Pass(mrhi_passGraphics, Access(drawn, mrhi_accessStorageRead, 0), true);
+    mrhiPassId computing =
+        Pass(mrhi_passAsyncCompute, Access(computed, mrhi_accessStorageReadWrite, 0), true);
+    mrhiPassId reading = Copied(computed, false);
+    Submit();
+    CHECK(Runs(Zeroing(drawing), mrhi_passGraphics), "the zeroing with the draws");
+    CHECK(Runs(moving, mrhi_passGraphics) && Runs(feeding, mrhi_passGraphics),
+          "a copy with the pass that reads it, and the copy before it too");
+    CHECK(Runs(streaming, mrhi_passTransfer), "a copy for a later frame beside them");
+    CHECK(Runs(uploading, mrhi_passAsyncCompute) && Runs(reading, mrhi_passAsyncCompute),
+          "copies with the async compute pass alone that uses them");
+    CHECK(Waits(drawing, kNone, kNone, kNone) && Waits(computing, kNone, kNone, kNone) &&
+              Waits(uploading, Zeroing(drawing), kNone, kNone) &&
+              Waits(streaming, Zeroing(drawing), kNone, kNone),
+          "nothing waits for another queue but for the zeroing");
+    Close(s_device);
 }
 
 // Passes of one class follow one another by order alone.
@@ -528,6 +594,7 @@ int main(void)
     TestAliasing();
     TestNative();
     TestTimestamps();
+    TestTransferClasses();
     TestOneClass();
     return s_failures == 0 ? 0 : 1;
 }

@@ -845,6 +845,7 @@ mrhiResult mrhiAddPass(mrhiDevice* device, const mrhiPassDef* def, mrhiPassId* p
     mrhiFramePass* pass = &device->framePasses[device->framePassCount++];
     *pass = (mrhiFramePass){
         .passClass = def->passClass,
+        .runs = def->passClass,
         .neverCull = def->neverCull,
         .native = def->native,
         .firstUse = device->frameUseCount,
