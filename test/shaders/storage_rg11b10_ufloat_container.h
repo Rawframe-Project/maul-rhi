@@ -5,7 +5,7 @@
 // from test/shaders/storage_rg11b10_ufloat.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:309d513f9ca1ece20d848dd1544ac0fa6128249dbc78ec481883d56a8324f1d2
+// inputs sha256:3ab2a70738090be12a86a28b6bc50f4d378aa45016b693545c3a520fabdc9122
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

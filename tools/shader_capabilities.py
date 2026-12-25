@@ -9,7 +9,7 @@
 # (vk.xml), and what the library turns on is in src/vulkan_recipe.c.
 #
 # A capability is on for every device, or with a feature of the contract, or
-# the library never turns on what it needs. The last is refused, unless the
+# the library neither turns on nor asks for what it needs. The last is refused, unless the
 # cook says that its program turns it on (mrhiDeviceVulkanExtensions). One of
 # the second kind is refused where the library cannot see that the shader
 # needs the feature: it reads the need for 16-bit floats, 64-bit integers and
@@ -34,9 +34,8 @@ ALWAYS = {
 FROM_CODE = {
     9: "Float16", 11: "Int64", 61: "GroupNonUniform", 62: "GroupNonUniformVote",
     63: "GroupNonUniformArithmetic", 64: "GroupNonUniformBallot", 65: "GroupNonUniformShuffle",
-    66: "GroupNonUniformShuffleRelative", 67: "GroupNonUniformClustered",
-    68: "GroupNonUniformQuad", 4433: "StorageBuffer16BitAccess",
-    4434: "UniformAndStorageBuffer16BitAccess",
+    66: "GroupNonUniformShuffleRelative", 68: "GroupNonUniformQuad",
+    4433: "StorageBuffer16BitAccess", 4434: "UniformAndStorageBuffer16BitAccess",
 }
 # On with a feature the library reads from the reflection: the name, and what
 # of the reflection asks for it.
@@ -58,14 +57,16 @@ ASKS = {
     HEAP: "the heap_uses of an entry",
     STORAGE_HEAP: "storage_textures or storage_buffers among the heap_uses of an entry",
 }
-# Never turned on: the name, for the ones a compiler is likely to write.
+# Neither turned on nor asked for: the name, for the ones a compiler is
+# likely to write. Clustered subgroup operations are among them, since a
+# device grants subgroups without them.
 NEVER = {
     2: "Geometry", 3: "Tessellation", 10: "Float64", 12: "Int64Atomics", 22: "Int16",
     25: "ImageGatherExtended", 27: "StorageImageMultisample",
     28: "UniformBufferArrayDynamicIndexing", 32: "ClipDistance", 33: "CullDistance", 39: "Int8",
     41: "SparseResidency", 42: "MinLod", 48: "ImageMSArray", 57: "MultiViewport",
-    69: "ShaderLayer", 70: "ShaderViewportIndex", 4427: "DrawParameters",
-    4435: "StoragePushConstant16", 4436: "StorageInputOutput16",
+    67: "GroupNonUniformClustered", 69: "ShaderLayer", 70: "ShaderViewportIndex",
+    4427: "DrawParameters", 4435: "StoragePushConstant16", 4436: "StorageInputOutput16",
     4441: "VariablePointersStorageBuffer", 4442: "VariablePointers",
     4448: "StorageBuffer8BitAccess", 4449: "UniformAndStorageBuffer8BitAccess",
     4450: "StoragePushConstant8", 4464: "DenormPreserve", 4465: "DenormFlushToZero",
@@ -82,6 +83,7 @@ WAYS_OUT = {
     32: "Discard the fragments past the plane. ", 33: "Discard the fragments past the plane. ",
     55: "Name the texture's format in the shader, as the reflection does. ",
     56: "Name the texture's format in the shader, as the reflection does. ",
+    67: "Use operations over the whole subgroup or over a quad. ",
     4427: "Read Vulkan's own vertex and instance index, which count from the draw's first ones "
           "(in Slang SV_VulkanVertexID and SV_VulkanInstanceID). ",
     4435: "Hold 32-bit values in the root block. ",
@@ -127,8 +129,8 @@ def problem(capabilities, reflection, turned_on=()):
                 continue
             return said + f"which a device has on only for {ASKS[ask]}, and the reflection has " \
                           f"none. {way}".rstrip()
-        return said + f"which the library turns on for no device. {way}A program that turns on " \
-                      "what it needs (mrhiDeviceVulkanExtensions) is cooked for with " \
+        return said + f"which the library asks of no device. {way}A program that sees to it " \
+                      "itself (mrhiDeviceVulkanExtensions) is cooked for with " \
                       f"--device-has {capability}"
     return None
 
@@ -158,6 +160,7 @@ def self_test():
         ("a base vertex", {1, 4427}, plain, (), "DrawParameters (4427)"),
         ("a base vertex the program turns on", {1, 4427}, plain, (4427,), None),
         ("another than the one turned on", {22, 4427}, plain, (4427,), "Int16 (22)"),
+        ("operations over clusters", {61, 67}, plain, (), "GroupNonUniformClustered (67)"),
         ("one without a name", {9999}, plain, (), "--device-has 9999"),
     )
     failed = 0
