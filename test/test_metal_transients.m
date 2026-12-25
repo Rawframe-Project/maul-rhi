@@ -303,12 +303,10 @@ static void CheckPurged(mrhiDevice* device)
     Ran ran = Submitted(device, 64, event);
     CHECK(InState(MTLPurgeableStateNonVolatile) == OWN, "and not while one runs");
     event.signaledValue = 1;
-    // Without a call of the library: a program in the background makes
-    // none.
-    for (uint32_t i = 0; i < 2000 && InState(MTLPurgeableStateVolatile) != OWN; ++i)
-    {
-        usleep(1000); // hygiene: Metal's completion, which the test may not wait for by a call
-    }
+    // Without a call of the library: a program in the background makes none.
+    // The held command buffer is the frame's last, and Metal's wait returns
+    // once its completion handlers, the driver's among them, have run.
+    [ran.waiting waitUntilCompleted];
     CHECK(InState(MTLPurgeableStateVolatile) == OWN, "purgeable once the frame has finished");
     Finish(device, &ran);
     for (uint32_t i = 0; i < OWN; ++i)
