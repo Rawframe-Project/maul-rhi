@@ -2,18 +2,26 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // SHA-256 against the Secure Hash Standard's examples and the padding's
-// edges.
+// edges, with the processor's instructions, where it has them, and
+// without.
 
 #include "sha256.h"
 #include "test_harness.h"
 
+#include <stdio.h>
 #include <string.h>
 
 // Whether the digest of the bytes has the hexadecimal form given.
 static bool Hashes(const void* bytes, size_t length, const char* hex)
 {
     uint8_t digest[32];
+    uint8_t portable[32];
     mrhiSha256(bytes, length, digest);
+    mrhiSha256Portable(bytes, length, portable);
+    if (memcmp(digest, portable, sizeof(digest)) != 0)
+    {
+        return false;
+    }
     char text[65];
     static const char kDigits[] = "0123456789abcdef";
     for (int i = 0; i < 32; ++i)
@@ -25,8 +33,32 @@ static bool Hashes(const void* bytes, size_t length, const char* hex)
     return strcmp(text, hex) == 0;
 }
 
+// Many blocks of bytes that differ, from places on no boundary, both ways.
+static void TestBothWays(void)
+{
+    static uint8_t bytes[4096 + 16];
+    uint32_t value = 1;
+    for (size_t i = 0; i < sizeof(bytes); ++i)
+    {
+        value = value * 1664525u + 1013904223u;
+        bytes[i] = (uint8_t)(value >> 24);
+    }
+    for (size_t offset = 0; offset < 16; ++offset)
+    {
+        uint8_t digest[32];
+        uint8_t portable[32];
+        size_t length = 4096 - offset * 61;
+        mrhiSha256(bytes + offset, length, digest);
+        mrhiSha256Portable(bytes + offset, length, portable);
+        CHECK(memcmp(digest, portable, sizeof(digest)) == 0, "the same both ways");
+    }
+}
+
 int main(void)
 {
+    printf("the processor's SHA-256 instructions: %s\n",
+           mrhiSha256HasInstructions() ? "used" : "none, the portable code alone");
+    TestBothWays();
     CHECK(Hashes(nullptr, 0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
           "nothing");
     CHECK(Hashes("abc", 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
