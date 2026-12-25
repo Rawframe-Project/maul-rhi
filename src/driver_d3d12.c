@@ -6,8 +6,10 @@
 // floor's storage formats, each under its LUID, so an
 // adapter found again keeps its id; WARP, DXGI's software adapter, is
 // one of them. A search opens a device on each adapter to read it, which
-// D3D12 keeps as the adapter's one device while it is held. Searches and
-// device openings are answered at the next poll. Limits are WebGPU's
+// D3D12 keeps as the adapter's one device while it is held. Making it takes
+// a tenth of a second and more, so the driver holds those of the last
+// search until the program opens one. Searches and device openings are
+// answered at the next poll. Limits are WebGPU's
 // floor, raised where every device at the floor goes further. Feature
 // level 12_0 grants timestamps on the direct queue, BC textures,
 // filtering of 32-bit floats, rg11b10ufloat targets, dual-source
@@ -42,12 +44,26 @@
 #define D3D12_WARP_VENDOR_ID 0x1414
 #define D3D12_WARP_DEVICE_ID 0x8C
 
+// The devices of a search that the driver holds at most; an adapter past
+// them has its device made again when the program opens it.
+#define MOST_HELD 8
+
+// The devices the last search made, by their adapters' handles.
+typedef struct Held
+{
+    uint32_t count;
+    uint64_t handles[MOST_HELD];
+    ID3D12Device* devices[MOST_HELD];
+} Held;
+
 typedef struct D3d12Driver
 {
     mrhiAllocator allocator;
     size_t bytes;
     mrhiD3d12Api api;
     IDXGIFactory4* factory;
+    // In the driver's own block; a search fills it anew.
+    Held* held;
     mrhiDriverEvent* pending;
     uint32_t pendingCount;
     uint32_t pendingLimit;
@@ -282,11 +298,50 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
     return moved;
 }
 
+static void LetGo(Held* held)
+{
+    for (uint32_t i = 0; i < held->count; ++i)
+    {
+        ID3D12Device_Release(held->devices[i]);
+    }
+    held->count = 0;
+}
+
+// Keeps a device the search has read, or releases it when there is no
+// room.
+static void Hold(Held* held, uint64_t handle, ID3D12Device* device)
+{
+    if (held->count == MOST_HELD)
+    {
+        ID3D12Device_Release(device);
+        return;
+    }
+    held->handles[held->count] = handle;
+    held->devices[held->count++] = device;
+}
+
+// The device held for an adapter, with a reference for the caller:
+// nullptr when there is none, or when it was lost meanwhile.
+static ID3D12Device* HeldFor(const Held* held, uint64_t handle)
+{
+    for (uint32_t i = 0; i < held->count; ++i)
+    {
+        if (held->handles[i] == handle &&
+            ID3D12Device_GetDeviceRemovedReason(held->devices[i]) == S_OK)
+        {
+            ID3D12Device_AddRef(held->devices[i]);
+            return held->devices[i];
+        }
+    }
+    return nullptr;
+}
+
 // Lists every adapter at the floor, in DXGI's order.
 static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t capacity)
 {
     const D3d12Driver* driver = self;
     size_t found = 0;
+    LetGo(driver->held);
     IDXGIAdapter1* adapter = nullptr;
     for (UINT i = 0; IDXGIFactory4_EnumAdapters1(driver->factory, i, &adapter) == S_OK; ++i)
     {
@@ -308,7 +363,7 @@ static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t 
                 };
             }
             ++found;
-            ID3D12Device_Release(device);
+            Hold(driver->held, HandleOf(&desc, i), device);
         }
         IDXGIAdapter1_Release(adapter);
     }
@@ -373,10 +428,14 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
     {
         return mrhi_errorCapacity;
     }
-    IDXGIAdapter1* found = AdapterOf(driver, adapter);
-    ID3D12Device* device = found != nullptr ? OpenDevice(driver, found) : nullptr;
+    ID3D12Device* device = HeldFor(driver->held, adapter);
+    // A lost device goes before another is made on its adapter, and a
+    // program that has opened one needs the rest no longer.
+    LetGo(driver->held);
+    IDXGIAdapter1* found = device == nullptr ? AdapterOf(driver, adapter) : nullptr;
     if (found != nullptr)
     {
+        device = OpenDevice(driver, found);
         IDXGIAdapter1_Release(found);
     }
     if (device == nullptr)
@@ -396,6 +455,7 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
 static void Destroy(void* self)
 {
     D3d12Driver* driver = self;
+    LetGo(driver->held);
     IDXGIFactory4_Release(driver->factory);
     mrhiCloseD3d12(&driver->api);
     mrhiAllocator allocator = driver->allocator;
@@ -434,6 +494,7 @@ mrhiResult mrhiCreateD3d12Driver(const mrhiAllocator* allocator, uint32_t pendin
     mrhiLayout layout = {.size = sizeof(D3d12Driver)};
     size_t pendingAt =
         mrhiLayoutAdd(&layout, pendingLimit, sizeof(mrhiDriverEvent), alignof(mrhiDriverEvent));
+    size_t heldAt = mrhiLayoutAdd(&layout, 1, sizeof(Held), alignof(Held));
     D3d12Driver* driver =
         layout.overflow ? nullptr : mrhiAllocate(allocator, layout.size, alignof(D3d12Driver));
     if (driver == nullptr)
@@ -447,9 +508,11 @@ mrhiResult mrhiCreateD3d12Driver(const mrhiAllocator* allocator, uint32_t pendin
         .bytes = layout.size,
         .api = api,
         .factory = factory,
+        .held = (Held*)((unsigned char*)driver + heldAt),
         .pending = (mrhiDriverEvent*)((unsigned char*)driver + pendingAt),
         .pendingLimit = pendingLimit,
     };
+    *driver->held = (Held){0};
     *driverOut = (mrhiInstanceDriver){.vtable = &s_vtable, .self = driver};
     return mrhi_success;
 }

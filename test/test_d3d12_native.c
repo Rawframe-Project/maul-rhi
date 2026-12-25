@@ -902,6 +902,68 @@ static void CheckLentMemory(mrhiInstance* instance, mrhiAdapterId adapter)
     }
 }
 
+// The references D3D12's own device has.
+static ULONG CountOf(ID3D12Device* native)
+{
+    ID3D12Device_AddRef(native);
+    return ID3D12Device_Release(native);
+}
+
+// A search holds the device it made on an adapter, so that opening it does
+// not make it again, and lets go of it once a device is opened or the
+// instance ends.
+static void CheckHeld(mrhiInstance* lasting, mrhiAdapterId known)
+{
+    ULONG none = LeftAfter(lasting, known, false);
+    mrhiInstanceDef def = mrhiDefaultInstanceDef();
+    mrhiInstance* instance = nullptr;
+    CHECK(mrhiCreateInstance(&def, &instance) == mrhi_success, "another instance");
+    const mrhiAdapterRequestDef request = mrhiDefaultAdapterRequestDef();
+    mrhiRequestId searched = {0};
+    mrhiInstanceNotification record;
+    mrhiDeviceDef deviceDef = mrhiDefaultDeviceDef();
+    size_t count = 0;
+    mrhiDevice* device = nullptr;
+    void* native = nullptr;
+    void* queue = nullptr;
+    CHECK(mrhiInstance_RequestAdapters(instance, &request, &searched) == mrhi_success &&
+              mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+              mrhiInstance_GetAdapters(instance, &deviceDef.adapter, 1, &count) == mrhi_success &&
+              mrhiCreateDevice(instance, &deviceDef, &device, &searched) == mrhi_success &&
+              mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+              mrhiDevice_GetD3d12Device(device, &native, &queue) == mrhi_success,
+          "a device after a search");
+    if (native != nullptr)
+    {
+        ID3D12Device* own = (ID3D12Device*)native;
+        ID3D12Device_AddRef(own);
+        ULONG open = CountOf(own);
+        CHECK(mrhiInstance_RequestAdapters(instance, &request, &searched) == mrhi_success &&
+                  mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+                  CountOf(own) == open + 1,
+              "held by a search");
+        CHECK(mrhiInstance_RequestAdapters(instance, &request, &searched) == mrhi_success &&
+                  mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+                  CountOf(own) == open + 1,
+              "once, however many");
+        mrhiDestroyDevice(device);
+        CHECK(mrhiCreateDevice(instance, &deviceDef, &device, &searched) == mrhi_success &&
+                  mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+                  mrhiDevice_GetD3d12Device(device, &native, &queue) == mrhi_success &&
+                  native == (void*)own && CountOf(own) == open,
+              "the same one opened, and held no more");
+        CHECK(mrhiInstance_RequestAdapters(instance, &request, &searched) == mrhi_success &&
+                  mrhiInstance_TakeNotification(instance, &record) == mrhi_success,
+              "held again");
+        mrhiDestroyDevice(device);
+        mrhiDestroyInstance(instance);
+        CHECK(ID3D12Device_Release(own) == none, "and gone with the instance");
+        return;
+    }
+    mrhiDestroyDevice(device);
+    mrhiDestroyInstance(instance);
+}
+
 int main(void)
 {
     // Before the library opens a device, as the debug layer needs.
@@ -925,6 +987,7 @@ int main(void)
         CheckDevice(instance, adapter);
         CheckLentMemory(instance, adapter);
         CheckLeftAlive(instance, adapter);
+        CheckHeld(instance, adapter);
     }
     else
     {
