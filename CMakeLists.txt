@@ -510,6 +510,7 @@ if(MAUL_RHI_BUILD_TESTS)
                          $<TARGET_FILE:test_web_search>)
         # hygiene: no adapter is exit 77, and CI fails any skipped test
         set_tests_properties(conformance conformance_worker web_search PROPERTIES SKIP_RETURN_CODE 77)
+        set_tests_properties(web_search PROPERTIES LABELS web_search)
     else()
         maul_add_test(conformance)
         if(MAUL_RHI_METAL_DRIVER)
