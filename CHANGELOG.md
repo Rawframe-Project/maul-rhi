@@ -32,8 +32,8 @@ only the WGSL has is still refused by the browser and not by the cook
 container, and not the driver's fault: the vertex stage read a buffer that the
 reflection gave to the fragment stage alone. With 95 of the game's 114 recorded
 shaders cooked again, all that crashed among them, an RTX 5080 with driver 617.14
-makes all 214 of its pipelines on Vulkan. That is the compiling, where it
-crashed; a picture drawn by the game on that driver is still to be seen.
+makes all 214 of its pipelines on Vulkan, and the game, cooked again in full,
+starts there and draws. Its picture was judged by eye, not compared.
 
 **What a program may notice on Vulkan.** The driver now asks an adapter for
 every feature it uses:
