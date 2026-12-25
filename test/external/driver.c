@@ -40,9 +40,11 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
     return 1;
 }
 
-static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t capacity)
+static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
+                          size_t capacity)
 {
     (void)self;
+    (void)search;
     if (capacity > 0)
     {
         adapters[0] = (mrhiDriverAdapter){

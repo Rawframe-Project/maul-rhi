@@ -119,9 +119,10 @@ static mrhiResult AnswerElsewhere(void* self, uint64_t tag)
     return s_made.vtable->requestAdapters(self, tag + 1000);
 }
 
-static size_t ListTwice(const void* self, mrhiDriverAdapter* adapters, size_t capacity)
+static size_t ListTwice(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
+                        size_t capacity)
 {
-    size_t total = s_made.vtable->getAdapters(self, adapters, capacity);
+    size_t total = s_made.vtable->getAdapters(self, search, adapters, capacity);
     if (total == 1 && capacity >= 2)
     {
         adapters[1] = adapters[0];

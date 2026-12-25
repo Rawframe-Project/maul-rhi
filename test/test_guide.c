@@ -39,6 +39,7 @@ static bool OpenDevice(mrhiInstance** instanceOut, mrhiDevice** deviceOut)
     // on a later frame.
     mrhiAdapterRequestDef request = mrhiDefaultAdapterRequestDef();
     request.allowSoftware = true;
+    request.maxAdapters = 1;
     mrhiRequestId searched;
     mrhiInstanceNotification record;
     mrhiAdapterId adapter;
