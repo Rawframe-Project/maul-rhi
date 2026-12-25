@@ -526,7 +526,7 @@ def main():
         used = spirv(SPIRV_ENTRIES, SPIRV_BINDINGS, loads=((0, 1),))
         status, errors, output = write(folder, used, WGSL, REFLECTION)
         check(status == 1 and not os.path.exists(output) and
-              "entry vs uses binding 0.2, whose stages are fragment" in errors,
+              f"{output}: SPIR-V: entry vs uses binding 0.2, whose stages are fragment" in errors,
               f"refused by name: a binding whose stages leave out its user: {errors}")
         refused("damaged SPIR-V", code=code[:-2])
         refused("a repeated binding",

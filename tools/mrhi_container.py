@@ -949,7 +949,7 @@ def main(argv=None):
                 metallib = f.read()
         container = build(spirv, wgsl, reflection, enums, msl, metallib, dxil)
     except (OSError, ValueError, ContainerError) as error:
-        print(f"mrhi_container: {error}", file=sys.stderr)
+        print(f"mrhi_container: {output_path}: {error}", file=sys.stderr)
         return 1
     with open(output_path, "wb") as f:
         f.write(container)
