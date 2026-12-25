@@ -7,20 +7,67 @@ may change the API, the ABI and every data format.
 
 ## [0.45.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.44.0...v0.45.0) (2026-12-25)
 
+This release lets a program on Direct3D 12 show its first picture sooner, when
+it asks for the one graphics card it will use, and mends a write past the end of
+a table that has been there since 0.0.1.
+
+**What a program gains, and how.** On Direct3D 12 a search for graphics cards
+opens every card to read it, which takes a tenth of a second and more for each,
+and opening the chosen one did the same work again. Set `maxAdapters = 1` in the
+search's request: it opens no more cards than it needs, and `mrhiCreateDevice`
+takes the one it opened. From making the instance to the open device, on a PC
+with an integrated Radeon and Windows' software rasterizer, the middle of seven
+runs each:
+
+| | Time |
+|---|---|
+| Before | 431 ms |
+| This release, one adapter asked for | 247 ms |
+
+A program that changes nothing gains nothing. Other cards in the PC should make
+the difference larger, since each one had to be opened; that is not measured
+here. Vulkan and Metal open nothing in a search, so there the time stays.
+
+After a search with `maxAdapters`, open a device or end the instance. Until then
+a card that is lost cannot be opened again by another instance in the program
+([the guide](https://github.com/Rawframe-Project/maul-rhi/blob/main/docs/user/devices.md#finding-adapters)).
+
+**What has to be built again.** Programs have to be compiled again, as for every
+release before 1.0; one that builds its request with
+`mrhiDefaultAdapterRequestDef` changes nothing. `contract_version` rises to 61.
+**Drivers built outside the tree** have to be changed for version 30 of the
+driver interface: `getAdapters` takes the search, which a driver may ignore, and
+every pass says which commands it holds (`commandTypes`). Containers need not be
+cooked again.
 
 ### Added
 
-* **instance:** search for the best adapters alone ([#791](https://github.com/Rawframe-Project/maul-rhi/issues/791)) ([2491cd5](https://github.com/Rawframe-Project/maul-rhi/commit/2491cd502e531da864f4b95b96a1392c7311fd6a)), closes [#785](https://github.com/Rawframe-Project/maul-rhi/issues/785)
-
-
-### Fixed
-
-* **instance:** keep the adapter table in bounds when its adapters change ([#790](https://github.com/Rawframe-Project/maul-rhi/issues/790)) ([c789c61](https://github.com/Rawframe-Project/maul-rhi/commit/c789c614d1a6603fd58f0a4be6ca115bb191b2b2)), closes [#788](https://github.com/Rawframe-Project/maul-rhi/issues/788)
-
+* **instance:** an adapter request takes the most adapters to list
+  (`maxAdapters`) and the `features` and `limits` each must grant. The best by
+  the preference is taken, and one that lacks something leaves its place to the
+  next; `mrhiAdapter_GetInfo` tells which one you got. If `mrhiCreateDevice`
+  fails on it, search for all and try the next
+  ([#791](https://github.com/Rawframe-Project/maul-rhi/issues/791)) ([2491cd5](https://github.com/Rawframe-Project/maul-rhi/commit/2491cd502e531da864f4b95b96a1392c7311fd6a)), closes [#785](https://github.com/Rawframe-Project/maul-rhi/issues/785)
 
 ### Changed
 
-* **spi:** tell a driver which commands a pass holds ([#786](https://github.com/Rawframe-Project/maul-rhi/issues/786)) ([dd7bfaa](https://github.com/Rawframe-Project/maul-rhi/commit/dd7bfaad2748582491ded618a6eec4c0e0d74021))
+* **d3d12:** a search for low or high power takes the adapters in Windows' own
+  order for it, within each kind of card
+  ([#791](https://github.com/Rawframe-Project/maul-rhi/issues/791)) ([2491cd5](https://github.com/Rawframe-Project/maul-rhi/commit/2491cd502e531da864f4b95b96a1392c7311fd6a))
+* **spi:** the core tells a driver which commands a pass holds, so that the
+  drivers no longer walk each pass to find out. Submitting a frame takes about
+  1 % less time
+  ([#786](https://github.com/Rawframe-Project/maul-rhi/issues/786)) ([dd7bfaa](https://github.com/Rawframe-Project/maul-rhi/commit/dd7bfaad2748582491ded618a6eec4c0e0d74021))
+
+### Fixed
+
+* **instance:** a second search no longer writes past the end of the instance's
+  table of adapters when the table is full and a card is new to it; the program
+  also got an id that names nothing. With room for one adapter
+  (`limits.adapters = 1`) that happened when a card's driver was updated while
+  the program ran; with the default room it took 16 adapters. It was there since
+  0.0.1
+  ([#790](https://github.com/Rawframe-Project/maul-rhi/issues/790)) ([c789c61](https://github.com/Rawframe-Project/maul-rhi/commit/c789c614d1a6603fd58f0a4be6ca115bb191b2b2)), closes [#788](https://github.com/Rawframe-Project/maul-rhi/issues/788)
 
 ## [0.44.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.43.2...v0.44.0) (2026-12-24)
 
