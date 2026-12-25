@@ -227,14 +227,18 @@ jobs:
   # warnings as errors, and the core's and the D3D12 driver's sources for
   # 32-bit Windows, which no runner here links, checked against
   # MinGW-w64's headers. A change that breaks a 32-bit build fails on its
-  # own pull request.
-  android-32-bit:
+  # own pull request. Nightly and by hand also the NDK's arm64-v8a, which
+  # phones run: the linux-arm64 job holds most of its code on every request.
+  android-libraries:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
-        preset: [android-x86, android-armv7]
+        preset: >-
+          ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+          && '["android-x86", "android-armv7", "android-arm64"]'
+          || '["android-x86", "android-armv7"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -262,6 +266,35 @@ jobs:
         run: cmake --build --preset "$PRESET"
         env:
           PRESET: ${{ matrix.preset }}
+
+  # Linux on 64-bit ARM: the library with warnings as errors, and the
+  # container digests, which ask the kernel for the processor's SHA-256
+  # instructions there. The runner's processor has them, so a program that
+  # does not find them fails.
+  linux-arm64:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: GCC 14
+        run: |
+          command -v g++-14 && command -v ninja ||
+            { sudo apt-get update && sudo apt-get install -y g++-14 ninja-build; }
+      - name: Configure
+        run: cmake --preset linux-gcc-14
+      - name: Build
+        run: cmake --build --preset linux-gcc-14 --target maul-rhi test_sha256 test_shader
+      - name: The digests, with the processor's instructions
+        run: |
+          out/linux-gcc-14/test_sha256 | tee out/sha256.txt
+          grep -q "SHA-256 instructions: used" out/sha256.txt
+          out/linux-gcc-14/test_shader
 
   windows-x86:
     needs: changes
@@ -838,9 +871,10 @@ jobs:
   # job never touches the ruleset.
   required:
     if: always()
-    needs: [changes, docs, zizmor, checks, build, msvc-headers, android-32-bit, windows-x86,
-            web-emscripten, fuzz, fuzz-targets, fuzz-nightly, windows-d3d12-canary, reused-memory,
-            quarantine-d3d12, android-emulator, ios-build, ios-simulator, prune-caches]
+    needs: [changes, docs, zizmor, checks, build, msvc-headers, android-libraries, linux-arm64,
+            windows-x86, web-emscripten, fuzz, fuzz-targets, fuzz-nightly, windows-d3d12-canary,
+            reused-memory, quarantine-d3d12, android-emulator, ios-build, ios-simulator,
+            prune-caches]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
