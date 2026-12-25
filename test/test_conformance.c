@@ -6395,7 +6395,7 @@ static void CheckFramePair(Scene* scene, mrhiQuerySetId times, const mrhiPassCla
 // Two frames, the second submitted while the first runs: the first uploads
 // and adds many times in a pass of a class, and the second alone reads what
 // that made.
-static void CheckFrameRead(Scene* scene, mrhiPassClass passClass)
+static void CheckFrameRead(Scene* scene, mrhiPassClass passClass, uint32_t adds)
 {
     mrhiDevice* device = scene->device;
     mrhiRequestId tokens[2];
@@ -6413,7 +6413,7 @@ static void CheckFrameRead(Scene* scene, mrhiPassClass passClass)
                   mrhi_success &&
               mrhiPass_End(device, filled) == mrhi_success,
           "uploaded");
-    AddMany(scene, adding, LONG_DISPATCHES);
+    AddMany(scene, adding, adds);
     tokens[0] = Submit(device);
     BeginScene(scene);
     const mrhiAccess back = Whole(scene->d, mrhi_accessCopySource);
@@ -6427,8 +6427,7 @@ static void CheckFrameRead(Scene* scene, mrhiPassClass passClass)
           "read in the next frame");
     tokens[1] = Submit(device);
     SettleTwo(device, tokens);
-    const uint32_t expected[4] = {1 + LONG_DISPATCHES, 2 + LONG_DISPATCHES, 3 + LONG_DISPATCHES,
-                                  4 + LONG_DISPATCHES};
+    const uint32_t expected[4] = {1 + adds, 2 + adds, 3 + adds, 4 + adds};
     CHECK(Taken(device, sums, (const uint8_t*)expected, sizeof(expected)),
           "the sums of the frame before");
 }
@@ -6453,8 +6452,12 @@ static void CheckFrames(Scene* scene, bool timestamps)
     {
         CheckFramePair(scene, times, classes[i]);
     }
-    CheckFrameRead(scene, mrhi_passGraphics);
-    CheckFrameRead(scene, mrhi_passAsyncCompute);
+    CheckFrameRead(scene, mrhi_passGraphics, BUSY_DISPATCHES);
+    // Between two queues a missing wait shows in about every other try.
+    for (int i = 0; i < 4; ++i)
+    {
+        CheckFrameRead(scene, mrhi_passAsyncCompute, LONG_DISPATCHES);
+    }
     CHECK(!timestamps || mrhiDestroyQuerySet(scene->device, times) == mrhi_success, "destroyed");
 }
 
