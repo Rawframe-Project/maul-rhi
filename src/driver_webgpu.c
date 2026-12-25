@@ -107,8 +107,9 @@ EM_JS(void, mrhiJsDestroyState, (int state), {
     Module.mrhiGpu.states[state] = null;
 });
 
-// Asks for the browser's adapter; the slot settles either way.
-EM_JS(void, mrhiJsRequestAdapter, (int state, uint32_t slot), {
+// Asks for the browser's adapter by an mrhiPowerPreference; the slot settles
+// either way.
+EM_JS(void, mrhiJsRequestAdapter, (int state, uint32_t slot, int preference), {
     const self = Module.mrhiGpu.states[state];
     const settle = adapter => {
         if (Module.mrhiGpu.states[state] === self) {
@@ -120,7 +121,8 @@ EM_JS(void, mrhiJsRequestAdapter, (int state, uint32_t slot), {
         settle(null);
         return;
     }
-    navigator.gpu.requestAdapter().then(settle, () => settle(null));
+    const powerPreference = [undefined, 'low-power', 'high-performance'][preference];
+    navigator.gpu.requestAdapter({powerPreference}).then(settle, () => settle(null));
 });
 
 // The next settled slot and its outcome, or -1.
@@ -243,7 +245,7 @@ static uint32_t TakeSlot(WebGpuDriver* driver, uint64_t tag, bool search)
     return driver->slotCount;
 }
 
-static mrhiResult RequestAdapters(void* self, uint64_t tag)
+static mrhiResult RequestAdapters(void* self, const mrhiDriverSearch* search, uint64_t tag)
 {
     WebGpuDriver* driver = self;
     uint32_t slot = TakeSlot(driver, tag, true);
@@ -251,7 +253,7 @@ static mrhiResult RequestAdapters(void* self, uint64_t tag)
     {
         return mrhi_errorCapacity;
     }
-    mrhiJsRequestAdapter(driver->state, slot);
+    mrhiJsRequestAdapter(driver->state, slot, search->preference);
     return mrhi_success;
 }
 

@@ -171,9 +171,10 @@ static void TestDeviceHandshake(void)
     mrhiDestroyInstance(instance);
 }
 
-static mrhiResult RefuseSearch(void* self, uint64_t tag)
+static mrhiResult RefuseSearch(void* self, const mrhiDriverSearch* search, uint64_t tag)
 {
     (void)self;
+    (void)search;
     (void)tag;
     return mrhi_errorCapacity;
 }

@@ -57,14 +57,7 @@
 // toolchain, the suite runs in a page with a canvas.
 #ifdef __EMSCRIPTEN__
 #include <emscripten/em_js.h>
-#include <emscripten/emscripten.h>
 #define MRHI_TEST_WEB
-// Waits a millisecond while the page runs its event loop (JSPI).
-// hygiene: the browser answers only while its event loop runs
-static void Sleep(void)
-{
-    emscripten_sleep(1);
-}
 // clang-format off Resizes the runner's canvas as a page would, or as
 // a worker resizes the OffscreenCanvas it was given.
 EM_JS(void, ResizeCanvas, (int width), {
@@ -74,20 +67,16 @@ EM_JS(void, ResizeCanvas, (int width), {
 // clang-format on
 #elif defined(__wasi__)
 #define MRHI_TEST_WEB
-// Without Emscripten the runner's page gives both (web_runner.cjs), the
-// sleep through JSPI's WebAssembly.Suspending.
-__attribute__((import_module("env"), import_name("mrhiTestSleep"))) void mrhiTestSleep(void);
+// Without Emscripten the runner's page gives it (web_runner.cjs).
 __attribute__((import_module("env"), import_name("mrhiTestResizeCanvas"))) void
 mrhiTestResizeCanvas(int width);
-// hygiene: the browser answers only while its event loop runs
-static void Sleep(void)
-{
-    mrhiTestSleep();
-}
 static void ResizeCanvas(int width)
 {
     mrhiTestResizeCanvas(width);
 }
+#endif
+#ifdef MRHI_TEST_WEB
+#include "web_sleep.h"
 #endif
 
 #ifdef MRHI_TEST_XCB
@@ -168,7 +157,7 @@ static mrhiResult NextInstance(mrhiInstance* instance, mrhiInstanceNotification*
     for (int slept = 0; status == mrhi_empty && slept < 10000; ++slept)
     {
         // hygiene: the browser answers only while its event loop runs
-        Sleep();
+        mrhiWebSleep();
         status = mrhiInstance_TakeNotification(instance, recordOut);
     }
 #endif
@@ -184,7 +173,7 @@ static mrhiResult NextDevice(mrhiDevice* device, mrhiDeviceNotification* recordO
     for (int slept = 0; status == mrhi_empty && slept < 10000; ++slept)
     {
         // hygiene: the browser answers only while its event loop runs
-        Sleep();
+        mrhiWebSleep();
         status = mrhiDevice_TakeNotification(device, recordOut);
     }
 #endif
@@ -214,7 +203,7 @@ static void CheckNotificationWait(mrhiDevice* device)
     for (int slept = 0; status == mrhi_timeout && slept < 10000; ++slept)
     {
         // hygiene: the browser answers only while its event loop runs
-        Sleep();
+        mrhiWebSleep();
         status = mrhiDevice_WaitNotification(device, 0);
     }
 #endif
@@ -234,7 +223,7 @@ static mrhiResult WaitFor(mrhiDevice* device, mrhiRequestId token)
     for (int slept = 0; status == mrhi_timeout && slept < 10000; ++slept)
     {
         // hygiene: the browser answers only while its event loop runs
-        Sleep();
+        mrhiWebSleep();
         status = mrhiRequest_WaitFrame(device, token, 0);
     }
 #endif
