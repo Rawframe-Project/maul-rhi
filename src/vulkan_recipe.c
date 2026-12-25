@@ -15,6 +15,18 @@
 #include <stddef.h>
 #include <string.h>
 
+// What a module may declare without a feature of the contract: a discarded
+// fragment that goes on as a helper or ends, the dot products of packed
+// integers, and workgroup memory that starts as zero. Vulkan 1.3 requires
+// the four of every device.
+static void EnableShaderFeatures(VkPhysicalDeviceVulkan13Features* features)
+{
+    features->shaderDemoteToHelperInvocation = VK_TRUE;
+    features->shaderTerminateInvocation = VK_TRUE;
+    features->shaderIntegerDotProduct = VK_TRUE;
+    features->shaderZeroInitializeWorkgroupMemory = VK_TRUE;
+}
+
 // The floor's features, and the granted ones as the contract's Vulkan
 // rows name them.
 static void Enable(const mrhiFeatures* granted, mrhiVulkanEnabled* enabled)
@@ -62,6 +74,7 @@ static void Enable(const mrhiFeatures* granted, mrhiVulkanEnabled* enabled)
     enabled->features12.separateDepthStencilLayouts = VK_TRUE;
     enabled->features13.dynamicRendering = VK_TRUE;
     enabled->features13.synchronization2 = VK_TRUE;
+    EnableShaderFeatures(&enabled->features13);
     // Heaps: descriptor indexing over sampled images and samplers, and over
     // storage images and buffers through mutable descriptors.
     VkPhysicalDeviceVulkan12Features* indexing = &enabled->features12;

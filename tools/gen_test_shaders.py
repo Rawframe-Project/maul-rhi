@@ -99,6 +99,8 @@ CONTAINERS = (
     ("test/shaders", "culling", (("comp", "cs"),), True),
     ("test/shaders", "culled", (("vert", "vs"), ("frag", "fs")), True),
     ("test/shaders", "dual", (("vert", "vs"), ("frag", "fs")), True),
+    ("test/shaders", "discards", (("vert", "vs"), ("demoted.frag", "demoted"),
+                                  ("ended.frag", "ended")), True),
     ("test/shaders", "outputs", (("vert", "vs"), ("second.frag", "f1"), ("masked.frag", "fm"),
                                  ("uint.frag", "fu"), ("sint.frag", "fi"), ("none.frag", "on"),
                                  ("float1.frag", "of1"), ("float2.frag", "of2"),
