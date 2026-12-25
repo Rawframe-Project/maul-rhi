@@ -579,6 +579,75 @@ static void TestOneClass(void)
     Close(s_device);
 }
 
+// A pass of a class with one access to a texture's mips and layers.
+static mrhiPassId PartPass(mrhiPassClass passClass, mrhiResourceId texture, mrhiAccessKind kind,
+                           mrhiTextureRange range)
+{
+    return Pass(passClass, (mrhiAccess){.resource = texture, .kind = kind, .range = range}, true);
+}
+
+// A transfer pass goes with the passes that use the part of a texture it
+// writes, and keeps its own class where they use others, as when a mip or a
+// layer is streamed into a texture in use. A 3D texture's slices are one
+// part. A copy that feeds the part goes along, one that feeds another does
+// not.
+static void TestTransferParts(void)
+{
+    Open();
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.kind = mrhi_texture2dArray;
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = 64;
+    def.height = 64;
+    def.depthOrLayers = 4;
+    def.mipLevels = 4;
+    def.usage = mrhi_textureSampled | mrhi_textureCopySource | mrhi_textureCopyDestination;
+    mrhiTextureId object = {0};
+    CHECK(mrhiCreateTexture(s_device, &def, &object) == mrhi_success, "a texture");
+    def.kind = mrhi_texture3d;
+    mrhiTextureId solid = {0};
+    CHECK(mrhiCreateTexture(s_device, &def, &solid) == mrhi_success, "a 3D texture");
+    Begin();
+    mrhiResourceId texture = {0};
+    mrhiResourceId volume = {0};
+    CHECK(mrhiImportTexture(s_device, object, &texture) == mrhi_success &&
+              mrhiImportTexture(s_device, solid, &volume) == mrhi_success,
+          "both imported");
+    const mrhiAccessKind copied = mrhi_accessCopyDestination;
+    const mrhiAccessKind sampled = mrhi_accessSampled;
+    mrhiPassId mip = PartPass(mrhi_passTransfer, texture, copied,
+                              (mrhiTextureRange){.mipCount = 1, .layerCount = 4});
+    mrhiPassId layer =
+        PartPass(mrhi_passTransfer, texture, copied,
+                 (mrhiTextureRange){.baseMip = 1, .mipCount = 1, .baseLayer = 3, .layerCount = 1});
+    mrhiPassId read =
+        PartPass(mrhi_passTransfer, texture, copied,
+                 (mrhiTextureRange){.baseMip = 1, .mipCount = 1, .baseLayer = 0, .layerCount = 1});
+    mrhiPassId computed =
+        PartPass(mrhi_passTransfer, texture, copied,
+                 (mrhiTextureRange){.baseMip = 3, .mipCount = 1, .baseLayer = 0, .layerCount = 4});
+    mrhiPassId coarse = PartPass(mrhi_passTransfer, volume, copied,
+                                 (mrhiTextureRange){.baseMip = 2, .mipCount = 1, .layerCount = 1});
+    mrhiPassId fine = PartPass(mrhi_passTransfer, volume, copied,
+                               (mrhiTextureRange){.mipCount = 1, .layerCount = 1});
+    PartPass(mrhi_passGraphics, texture, sampled,
+             (mrhiTextureRange){.baseMip = 1, .mipCount = 2, .layerCount = 3});
+    PartPass(mrhi_passAsyncCompute, texture, sampled,
+             (mrhiTextureRange){.baseMip = 3, .mipCount = 1, .layerCount = 1});
+    PartPass(mrhi_passGraphics, volume, sampled,
+             (mrhiTextureRange){.baseMip = 1, .mipCount = 3, .layerCount = 1});
+    Submit();
+    CHECK(Runs(mip, mrhi_passTransfer), "a mip no pass samples beside the frame");
+    CHECK(Runs(layer, mrhi_passTransfer), "a layer no pass samples beside the frame");
+    CHECK(Runs(read, mrhi_passGraphics), "a part a graphics pass samples with it");
+    CHECK(Runs(computed, mrhi_passAsyncCompute), "a part async compute alone samples with it");
+    CHECK(Runs(coarse, mrhi_passGraphics) && Runs(fine, mrhi_passTransfer),
+          "a 3D texture's sampled mip with its reader, another beside it");
+    CHECK(Waits(mip, Zeroing(mip), kNone, kNone) && Waits(layer, Zeroing(mip), kNone, kNone),
+          "and they wait for the zeroing alone");
+    Close(s_device);
+}
+
 int main(void)
 {
     ResetAdapter();
@@ -595,6 +664,7 @@ int main(void)
     TestNative();
     TestTimestamps();
     TestTransferClasses();
+    TestTransferParts();
     TestOneClass();
     return s_failures == 0 ? 0 : 1;
 }

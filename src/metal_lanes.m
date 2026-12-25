@@ -110,10 +110,11 @@ void mrhiMetalCommit(mrhiMetalCommits* commits, id<MTLCommandBuffer> commands)
     [commands commit];
 }
 
-// A transfer pass's copies go among the graphics queue's passes, where
-// Metal runs them beside whatever does not touch what they do. On a queue of
-// their own they would gain nothing (docs/internals/metal.md has the
-// measurements), and the pass after them would wait for them by event.
+// A transfer pass comes as one where nothing else in the frame touches what
+// it copies, and else with the class of the passes that do. Its copies go
+// among the graphics queue's passes, where Metal runs them beside whatever
+// does not touch what they do: on a queue of their own they would gain
+// nothing (docs/internals/metal.md has the measurements).
 static mrhiMetalLane LaneOfClass(mrhiPassClass passClass)
 {
     return passClass == mrhi_passAsyncCompute ? mrhiMetalLaneCompute : mrhiMetalLaneGraphics;
