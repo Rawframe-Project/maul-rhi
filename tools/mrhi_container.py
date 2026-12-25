@@ -547,13 +547,15 @@ def check_spirv(code, reflection, bindings):
              f"SPIR-V binds {key[0]}.{key[1]}, which the reflection does not")
 
 
-def check_stages(code, reflection, bindings):
-    """Refuses an entry of the SPIR-V that uses a binding its stage is not
-    named for."""
+def check_stages(language, code, reflection, bindings):
+    """Refuses an entry of a module, SPIR-V or WGSL without its comments,
+    that uses a binding its stage is not named for."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import shader_stages
-    wrong = shader_stages.problem(shader_stages.spirv_uses(code), reflection["entries"], bindings)
-    need(wrong is None, f"SPIR-V: {wrong}")
+    uses = (shader_stages.spirv_uses if language == "SPIR-V" else shader_stages.wgsl_uses)(code)
+    wrong = shader_stages.problem(uses, reflection["entries"], bindings,
+                                  shader_stages.HARMS[language])
+    need(wrong is None, f"{language}: {wrong}")
 
 
 def check_capabilities(code, reflection, device_has):
@@ -866,7 +868,7 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
     need(len(binding_records) <= MAX_RECORDS and len(constants) <= MAX_RECORDS,
          "too many records")
     check_spirv(spirv, reflection, bindings)
-    check_stages(spirv, reflection, bindings)
+    check_stages("SPIR-V", spirv, reflection, bindings)
     check_capabilities(spirv, reflection, device_has)
     check_pairs("SPIR-V", spirv, bindings)
     heaps = any(e.get("heap_uses") for e in reflection["entries"])
@@ -885,7 +887,9 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
             raise ContainerError(f"WGSL: not UTF-8 ({error})") from error
         need(wgsl and "\0" not in text, "WGSL: empty, or holds NUL")
         check_wgsl(text, reflection, bindings)
-        check_pairs("WGSL", strip_comments(text), bindings)
+        text = strip_comments(text)
+        check_stages("WGSL", text, reflection, bindings)
+        check_pairs("WGSL", text, bindings)
     sections = [
         (1, struct.pack("<I12x", root)),
         (2, bytes(strings)),
