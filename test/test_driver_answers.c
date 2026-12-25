@@ -7,7 +7,8 @@
 // the room it was given, a pipeline cache too large for its envelope, a
 // memory alignment that would place resources over each other, a
 // refused submission naming a code that is not a budget, an adapter of
-// an unknown kind or with a name that is too long or not UTF-8, a
+// an unknown kind or with a name that is too long or not UTF-8, another
+// adapter found where the table holds one, a
 // pipeline answer for no pipeline compiling, and presentable surface caps
 // that miss a floor.
 
@@ -25,6 +26,10 @@
 static mrhiTestAdapter s_adapter;
 // What the driver lists its adapter as.
 static mrhiAdapterInfo s_info = {.driver = mrhi_driverTest, .kind = mrhi_adapterDiscrete};
+// The handle the driver lists it under; 0 for its own.
+static uint64_t s_handle;
+// The adapters the next instance keeps; 0 for the default.
+static uint32_t s_adapterLimit;
 static mrhiInstanceDriver s_made;
 static mrhiInstanceDriverVtable s_vtable;
 static const mrhiDeviceDriverVtable* s_deviceInner;
@@ -168,6 +173,23 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
 
 // An instance on the test driver as an outside driver's code makes it,
 // its poll and devices changed.
+static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t capacity)
+{
+    size_t total = s_made.vtable->getAdapters(self, adapters, capacity);
+    if (s_handle != 0 && total > 0 && capacity > 0)
+    {
+        adapters[0].handle = s_handle;
+    }
+    return total;
+}
+
+// The test driver knows its adapter by its own handle alone.
+static void GetFormatCaps(const void* self, uint64_t adapter, mrhiFormat format,
+                          mrhiFormatCaps* capsOut)
+{
+    s_made.vtable->getFormatCaps(self, s_handle != 0 ? 1 : adapter, format, capsOut);
+}
+
 static mrhiInstance* Start(void)
 {
     s_adapter = (mrhiTestAdapter){
@@ -183,6 +205,8 @@ static mrhiInstance* Start(void)
     CHECK(mrhiCreateTestDriver(&allocator, &test, 16, &s_made) == mrhi_success, "a driver");
     s_vtable = *s_made.vtable;
     s_vtable.poll = PollInstance;
+    s_vtable.getAdapters = GetAdapters;
+    s_vtable.getFormatCaps = GetFormatCaps;
     s_vtable.createDevice = CreateDevice;
     s_vtable.createSurface = CreateSurface;
     s_vtable.destroySurface = DestroySurface;
@@ -194,6 +218,7 @@ static mrhiInstance* Start(void)
     };
     mrhiInstanceDef def = mrhiDefaultInstanceDef();
     def.next = &external.chain;
+    def.limits.adapters = s_adapterLimit != 0 ? s_adapterLimit : def.limits.adapters;
     mrhiInstance* instance = nullptr;
     CHECK(mrhiCreateInstance(&def, &instance) == mrhi_success, "an instance");
     return instance;
@@ -588,6 +613,36 @@ static void TestSurfaceFloors(void)
     mrhiDestroyInstance(instance);
 }
 
+// A card whose driver was updated comes back under another handle. In a
+// full table it takes the place of the one that is gone, whose id is stale.
+static void TestAnotherAdapter(void)
+{
+    s_adapterLimit = 1;
+    mrhiInstance* instance = Start();
+    const mrhiAdapterRequestDef search = mrhiDefaultAdapterRequestDef();
+    mrhiAdapterId ids[3] = {{0}};
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        s_handle = 100 + i;
+        mrhiRequestId request;
+        mrhiInstanceNotification record;
+        size_t count = 0;
+        CHECK(mrhiInstance_RequestAdapters(instance, &search, &request) == mrhi_success &&
+                  mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+                  record.outcome == mrhi_success &&
+                  mrhiInstance_GetAdapters(instance, &ids[i], 1, &count) == mrhi_success &&
+                  count == 1,
+              "one adapter");
+        mrhiAdapterInfo info;
+        CHECK(mrhiAdapter_GetInfo(instance, ids[i], &info) == mrhi_success, "known by its id");
+        CHECK(i == 0 || mrhiAdapter_GetInfo(instance, ids[i - 1], &info) == mrhi_errorStale,
+              "the one before is gone");
+    }
+    s_handle = 0;
+    s_adapterLimit = 0;
+    mrhiDestroyInstance(instance);
+}
+
 int main(void)
 {
     TestPollClaims();
@@ -595,6 +650,7 @@ int main(void)
     TestAlignments();
     TestSubmitBudget();
     TestAdapterInfo();
+    TestAnotherAdapter();
     TestPipelineAnswers();
     TestSurfaceFloors();
     return s_failures == 0 ? 0 : 1;
