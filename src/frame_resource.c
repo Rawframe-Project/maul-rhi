@@ -136,7 +136,7 @@ mrhiResult mrhiImportTexture(mrhiDevice* device, mrhiTextureId texture, mrhiReso
     // A shared texture comes into a frame in its side's turn only, once
     // the other side's work on it has finished, so that no frame waits on
     // another device.
-    if (slot->share != mrhiShareNone && !mrhiSharedTurnBegun(device, slot))
+    if (MRHI_SHARED_TEXTURES && slot->share != mrhiShareNone && !mrhiSharedTurnBegun(device, slot))
     {
         (void)mrhiDeviceMisuse(device, mrhi_diagnosticSharedTurn);
         return mrhi_errorState;
@@ -215,7 +215,7 @@ mrhiResult mrhiImportBuffer(mrhiDevice* device, mrhiBufferId buffer, mrhiResourc
 static mrhiFrameResource* FindSealable(mrhiDevice* device, mrhiResourceId id, mrhiResult* statusOut)
 {
     *statusOut = mrhi_errorUnsupported;
-    if (!device->features.bindlessSampling)
+    if (!MRHI_HEAPS || !device->features.bindlessSampling)
     {
         return nullptr;
     }

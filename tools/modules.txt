@@ -111,7 +111,7 @@ surface: capabilities_core chain device_core instance_core invariant label outpu
 swapchain: capabilities_core device_core instance_core
 frame: device_core invariant label outputs pipeline_build
 frame_resource: device_core instance_core
-heap: allocator device_core heap_core invariant label
+heap: allocator capabilities_core device_core heap_core invariant label
 heap_core: device_core
 pass: capabilities_core device_core heap_core label
 compile: capabilities_core device_core encoder_core invariant label outputs
