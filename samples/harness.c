@@ -57,7 +57,7 @@ static bool IsRequired(void)
     return value != nullptr && value[0] != '\0';
 }
 
-// The first adapter the native driver lists, software ones included.
+// The best adapter of the native driver, software ones included.
 static bool FindAdapter(Sample* sample)
 {
     mrhiInstanceDef def = mrhiDefaultInstanceDef();
@@ -67,6 +67,7 @@ static bool FindAdapter(Sample* sample)
     }
     mrhiAdapterRequestDef request = mrhiDefaultAdapterRequestDef();
     request.allowSoftware = true;
+    request.maxAdapters = 1;
     mrhiRequestId id = {0};
     mrhiInstanceNotification record;
     size_t count = 0;

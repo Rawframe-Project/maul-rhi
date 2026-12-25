@@ -171,11 +171,11 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
     return status;
 }
 
-// An instance on the test driver as an outside driver's code makes it,
-// its poll and devices changed.
-static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t capacity)
+// The test driver lists its adapter under the handle a test names.
+static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
+                          size_t capacity)
 {
-    size_t total = s_made.vtable->getAdapters(self, adapters, capacity);
+    size_t total = s_made.vtable->getAdapters(self, search, adapters, capacity);
     if (s_handle != 0 && total > 0 && capacity > 0)
     {
         adapters[0].handle = s_handle;
@@ -190,6 +190,8 @@ static void GetFormatCaps(const void* self, uint64_t adapter, mrhiFormat format,
     s_made.vtable->getFormatCaps(self, s_handle != 0 ? 1 : adapter, format, capsOut);
 }
 
+// An instance on the test driver as an outside driver's code makes it,
+// its poll, listing and devices changed.
 static mrhiInstance* Start(void)
 {
     s_adapter = (mrhiTestAdapter){

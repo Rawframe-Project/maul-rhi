@@ -902,9 +902,151 @@ static void CheckLentMemory(mrhiInstance* instance, mrhiAdapterId adapter)
     }
 }
 
+// The references D3D12's own device has.
+static ULONG CountOf(ID3D12Device* native)
+{
+    ID3D12Device_AddRef(native);
+    return ID3D12Device_Release(native);
+}
+
+// Searches for the best so many adapters, 0 for all: how many are listed.
+static size_t SearchFor(mrhiInstance* instance, uint32_t most, mrhiAdapterId adapters[8])
+{
+    mrhiAdapterRequestDef request = mrhiDefaultAdapterRequestDef();
+    request.maxAdapters = most;
+    mrhiRequestId searched = {0};
+    mrhiInstanceNotification record;
+    size_t count = 0;
+    CHECK(mrhiInstance_RequestAdapters(instance, &request, &searched) == mrhi_success &&
+              mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+              record.outcome == mrhi_success &&
+              mrhiInstance_GetAdapters(instance, adapters, 8, &count) == mrhi_success,
+          "a search");
+    return count;
+}
+
+// Opens an adapter, giving D3D12's own device: NULL on failure.
+static mrhiDevice* OpenOn(mrhiInstance* instance, mrhiAdapterId adapter, ID3D12Device** nativeOut)
+{
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    mrhiRequestId opened = {0};
+    mrhiInstanceNotification record;
+    mrhiDevice* device = nullptr;
+    void* native = nullptr;
+    void* queue = nullptr;
+    CHECK(mrhiCreateDevice(instance, &def, &device, &opened) == mrhi_success &&
+              mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+              record.outcome == mrhi_success &&
+              mrhiDevice_GetD3d12Device(device, &native, &queue) == mrhi_success,
+          "opened");
+    *nativeOut = (ID3D12Device*)native;
+    return device;
+}
+
+// A search for the best adapter holds the device it made there, so that
+// opening it does not make it again, and lets go of it once a device is
+// opened or the instance ends. A search for all holds none.
+static void CheckHeld(mrhiInstance* lasting, mrhiAdapterId known)
+{
+    ULONG none = LeftAfter(lasting, known, false);
+    mrhiInstanceDef def = mrhiDefaultInstanceDef();
+    mrhiInstance* instance = nullptr;
+    CHECK(mrhiCreateInstance(&def, &instance) == mrhi_success, "another instance");
+    mrhiAdapterId adapters[8];
+    CHECK(SearchFor(instance, 1, adapters) == 1, "one adapter");
+    ID3D12Device* own = nullptr;
+    mrhiDevice* device = OpenOn(instance, adapters[0], &own);
+    if (own == nullptr)
+    {
+        mrhiDestroyDevice(device);
+        mrhiDestroyInstance(instance);
+        return;
+    }
+    ID3D12Device_AddRef(own);
+    ULONG open = CountOf(own);
+    (void)SearchFor(instance, 0, adapters);
+    CHECK(CountOf(own) == open, "nothing held by a search for all");
+    CHECK(SearchFor(instance, 1, adapters) == 1 && CountOf(own) == open + 1, "held by one for one");
+    CHECK(SearchFor(instance, 1, adapters) == 1 && CountOf(own) == open + 1, "once, however many");
+    mrhiDestroyDevice(device);
+    ID3D12Device* again = nullptr;
+    device = OpenOn(instance, adapters[0], &again);
+    CHECK(again == own && CountOf(own) == open, "the same one opened, and held no more");
+    CHECK(SearchFor(instance, 1, adapters) == 1, "held again");
+    mrhiDestroyDevice(device);
+    mrhiDestroyInstance(instance);
+    CHECK(ID3D12Device_Release(own) == none, "and gone with the instance");
+}
+
+// The software adapter of a listing: a null id when it has none.
+static mrhiAdapterId SoftwareOf(mrhiInstance* instance, const mrhiAdapterId* adapters, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+    {
+        mrhiAdapterInfo info;
+        if (mrhiAdapter_GetInfo(instance, adapters[i], &info) == mrhi_success &&
+            info.kind == mrhi_adapterSoftware)
+        {
+            return adapters[i];
+        }
+    }
+    return (mrhiAdapterId){0};
+}
+
+// Loses the device of an adapter, as a driver that hangs does, and gives
+// it up.
+static void Lose(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    ID3D12Device* native = nullptr;
+    mrhiDevice* device = OpenOn(instance, adapter, &native);
+    ID3D12Device5* removable = nullptr;
+    if (native != nullptr &&
+        SUCCEEDED(ID3D12Device_QueryInterface(native, &IID_ID3D12Device5, (void**)&removable)))
+    {
+        ID3D12Device5_RemoveDevice(removable);
+        ID3D12Device5_Release(removable);
+        CHECK(ID3D12Device_GetDeviceRemovedReason(native) != S_OK, "a lost device");
+    }
+    mrhiDestroyDevice(device);
+}
+
+// A device lost while a search holds it is made anew when its own instance
+// opens it; and a search for all keeps no other instance from recovering.
+// On the software adapter alone.
+static void CheckLostHeld(void)
+{
+    const mrhiInstanceDef def = mrhiDefaultInstanceDef();
+    mrhiInstance* searching = nullptr;
+    mrhiInstance* other = nullptr;
+    CHECK(mrhiCreateInstance(&def, &searching) == mrhi_success &&
+              mrhiCreateInstance(&def, &other) == mrhi_success,
+          "two instances");
+    mrhiAdapterId adapters[8];
+    mrhiAdapterId there = SoftwareOf(other, adapters, SearchFor(other, 0, adapters));
+    mrhiAdapterId here = SoftwareOf(searching, adapters, SearchFor(searching, 0, adapters));
+    if (there.index1 != 0 && here.index1 != 0)
+    {
+        ID3D12Device* native = nullptr;
+        Lose(other, there);
+        mrhiDestroyDevice(OpenOn(other, there, &native));
+        CHECK(native != nullptr, "opened again beside another's search for all");
+        here = SoftwareOf(searching, adapters, SearchFor(searching, 8, adapters));
+        Lose(other, there);
+        mrhiDevice* device = OpenOn(searching, here, &native);
+        CHECK(native != nullptr && ID3D12Device_GetDeviceRemovedReason(native) == S_OK,
+              "a held one that was lost is made anew");
+        mrhiDestroyDevice(device);
+    }
+    mrhiDestroyInstance(other);
+    mrhiDestroyInstance(searching);
+}
+
 int main(void)
 {
-    // Before the library opens a device, as the debug layer needs.
+    // Before the watch, which holds a device on every adapter.
+    CheckLostHeld();
+    // Before the library opens a device that stays, as the debug layer needs.
     mrhiTestWatchD3d12(true);
     mrhiInstanceDef def = mrhiDefaultInstanceDef();
     mrhiInstance* instance = nullptr;
@@ -925,6 +1067,7 @@ int main(void)
         CheckDevice(instance, adapter);
         CheckLentMemory(instance, adapter);
         CheckLeftAlive(instance, adapter);
+        CheckHeld(instance, adapter);
     }
     else
     {

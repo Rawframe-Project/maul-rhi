@@ -45,13 +45,10 @@ static mrhiInstance* Create(uint32_t notifications, uint32_t adapters, bool test
 }
 
 // Requests adapters and drains the answer; returns its outcome.
-static mrhiResult Find(mrhiInstance* instance, mrhiPowerPreference preference, bool software)
+static mrhiResult FindBy(mrhiInstance* instance, const mrhiAdapterRequestDef* def)
 {
-    mrhiAdapterRequestDef def = mrhiDefaultAdapterRequestDef();
-    def.preference = preference;
-    def.allowSoftware = software;
     mrhiRequestId request = {0};
-    CHECK(mrhiInstance_RequestAdapters(instance, &def, &request) == mrhi_success, "the request");
+    CHECK(mrhiInstance_RequestAdapters(instance, def, &request) == mrhi_success, "the request");
     mrhiInstanceNotification record = {0};
     CHECK(mrhiInstance_TakeNotification(instance, &record) == mrhi_success, "an answer");
     CHECK(record.kind == mrhi_instanceAdaptersFound, "an adapters record");
@@ -59,6 +56,14 @@ static mrhiResult Find(mrhiInstance* instance, mrhiPowerPreference preference, b
     mrhiInstanceNotification more;
     CHECK(mrhiInstance_TakeNotification(instance, &more) == mrhi_empty, "exactly one answer");
     return record.outcome;
+}
+
+static mrhiResult Find(mrhiInstance* instance, mrhiPowerPreference preference, bool software)
+{
+    mrhiAdapterRequestDef def = mrhiDefaultAdapterRequestDef();
+    def.preference = preference;
+    def.allowSoftware = software;
+    return FindBy(instance, &def);
 }
 
 // The first letter of each listed adapter's name, in order.
@@ -92,6 +97,89 @@ static void TestPreferenceOrders(void)
     CHECK(Find(instance, mrhi_powerDefault, false) == mrhi_success, "no software");
     Listing(instance, letters);
     CHECK(strcmp(letters, "id") == 0, "software left out");
+    mrhiDestroyInstance(instance);
+}
+
+// The letters of a search for the best adapters of a preference that have
+// 64-bit integers in shaders, or of any.
+static const char* Best(mrhiInstance* instance, mrhiPowerPreference preference, bool software,
+                        bool int64, uint32_t most)
+{
+    static char letters[5];
+    mrhiAdapterRequestDef def = mrhiDefaultAdapterRequestDef();
+    def.preference = preference;
+    def.allowSoftware = software;
+    def.features.shaderInt64 = int64;
+    def.maxAdapters = most;
+    CHECK(FindBy(instance, &def) == mrhi_success, "a search");
+    Listing(instance, letters);
+    return letters;
+}
+
+// A search with a number lists the best, whether the driver orders its
+// adapters or the core does, and one that does not suit leaves its place
+// to the next.
+static void TestTheBest(void)
+{
+    mrhiInstance* instance = Create(64, 16, true);
+    mrhiDestroyInstance(instance);
+    s_adapters[1].features.shaderInt64 = true;
+    s_adapters[2].limits.textureDimension2d = 16384;
+    mrhiInstanceDef def = mrhiDefaultInstanceDef();
+    def.next = &s_driver.chain;
+    CHECK(mrhiCreateInstance(&def, &instance) == mrhi_success, "the instance");
+    CHECK(strcmp(Best(instance, mrhi_powerHigh, true, false, 1), "d") == 0, "the discrete one");
+    CHECK(strcmp(Best(instance, mrhi_powerLow, true, false, 1), "i") == 0, "the integrated one");
+    CHECK(strcmp(Best(instance, mrhi_powerHigh, true, false, 2), "di") == 0, "the best two");
+    CHECK(strcmp(Best(instance, mrhi_powerHigh, true, false, 3), "dis") == 0,
+          "as many as there are");
+    CHECK(strcmp(Best(instance, mrhi_powerHigh, true, false, UINT32_MAX), "dis") == 0,
+          "and no more");
+    CHECK(strcmp(Best(instance, mrhi_powerDefault, true, false, 1), "s") == 0,
+          "the driver's first");
+    CHECK(strcmp(Best(instance, mrhi_powerDefault, false, false, 1), "i") == 0,
+          "the next, when it is software");
+    CHECK(strcmp(Best(instance, mrhi_powerDefault, false, false, 2), "id") == 0, "the next two");
+    CHECK(strcmp(Best(instance, mrhi_powerHigh, true, true, 1), "i") == 0,
+          "the next, when the best lacks a feature");
+    CHECK(strcmp(Best(instance, mrhi_powerDefault, true, true, 1), "i") == 0, "in either order");
+    CHECK(strcmp(Best(instance, mrhi_powerDefault, true, true, 0), "i") == 0,
+          "all that have it are one");
+    mrhiAdapterRequestDef larger = mrhiDefaultAdapterRequestDef();
+    larger.preference = mrhi_powerLow;
+    larger.limits.textureDimension2d = 16384;
+    larger.maxAdapters = 1;
+    CHECK(FindBy(instance, &larger) == mrhi_success, "larger textures");
+    char letters[5];
+    Listing(instance, letters);
+    CHECK(strcmp(letters, "d") == 0, "the next, when the best lacks a limit");
+    larger.limits.textureDimension2d = 1;
+    mrhiRequestId request;
+    uint64_t misuse = mrhiInstance_GetMisuse(instance);
+    CHECK(mrhiInstance_RequestAdapters(instance, &larger, &request) == mrhi_errorInvalid &&
+              mrhiInstance_GetMisuse(instance) == misuse + 1,
+          "limits below the floor, counted as misuse");
+    mrhiDestroyInstance(instance);
+    // One found and more known is no lack of room for a search for one.
+    instance = Create(64, 1, true);
+    CHECK(strcmp(Best(instance, mrhi_powerDefault, true, false, 1), "s") == 0, "one of one");
+    CHECK(Find(instance, mrhi_powerDefault, true) == mrhi_errorCapacity, "all find no room");
+    // With room for the first alone, a better one or the next goes unread.
+    mrhiAdapterRequestDef one = mrhiDefaultAdapterRequestDef();
+    one.maxAdapters = 1;
+    one.preference = mrhi_powerHigh;
+    CHECK(FindBy(instance, &one) == mrhi_errorCapacity, "the best may be another");
+    one.preference = mrhi_powerDefault;
+    one.limits.textureDimension2d = 16384;
+    CHECK(FindBy(instance, &one) == mrhi_errorCapacity, "the next may have what the first lacks");
+    size_t count = 1;
+    CHECK(mrhiInstance_GetAdapters(instance, nullptr, 0, &count) == mrhi_success && count == 0,
+          "and the first is not listed");
+    one.limits = mrhiDefaultLimits();
+    one.maxAdapters = 2;
+    CHECK(FindBy(instance, &one) == mrhi_errorCapacity, "room for one of two");
+    one.maxAdapters = UINT32_MAX;
+    CHECK(FindBy(instance, &one) == mrhi_errorCapacity, "or of any number");
     mrhiDestroyInstance(instance);
 }
 
@@ -423,6 +511,7 @@ static void TestTestDriverDef(void)
 int main(void)
 {
     TestPreferenceOrders();
+    TestTheBest();
     TestIdsStayAndGoStale();
     TestAnswerComesAtTheDrain();
     TestManyRequestsAtOnce();

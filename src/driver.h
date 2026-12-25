@@ -23,7 +23,7 @@
 #define MRHI_SPI_VERSION 30
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: 2c1b48df9a1bff2f58f18c4caf1e86f32d98a1c1fabbdcdf632fcf57dceaade0
+// SPI digest: b0be8c65aba94b33a48fa3ee001cd60e613238ecd11cd737ff6f9d48eca41216
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -48,6 +48,16 @@ typedef struct mrhiDriverAdapter
     mrhiFeatures features;
     mrhiLimits limits;
 } mrhiDriverAdapter;
+
+// What a search asks of a driver: the order of its adapters, whether
+// software ones may answer, and how many the core needs at most, 0 for
+// all.
+typedef struct mrhiDriverSearch
+{
+    mrhiPowerPreference preference;
+    bool allowSoftware;
+    uint32_t most;
+} mrhiDriverSearch;
 
 // Finished work: the tag the core gave the request, and its outcome; or,
 // with tag 0 and mrhi_errorDeviceLost, the device's loss.
@@ -456,9 +466,15 @@ typedef struct mrhiInstanceDriverVtable
     // Moves up to capacity finished requests into events and returns
     // how many it moved.
     size_t (*poll)(void* self, mrhiDriverEvent* events, size_t capacity);
-    // Copies up to capacity adapters the last finished search found and
-    // returns how many it found.
-    size_t (*getAdapters)(const void* self, mrhiDriverAdapter* adapters, size_t capacity);
+    // Copies up to capacity adapters of the last finished search and returns
+    // how many it found. A driver that must open an adapter to read it, and
+    // knows the order of the preference before, may stop at the first most
+    // of them and hold what it opened for createDevice until the next
+    // search, the next opening or its end. When some of those do not suit
+    // the core, it asks again for more. Any other driver lists all, and the
+    // core orders and cuts them.
+    size_t (*getAdapters)(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
+                          size_t capacity);
     // Fills what a format can do on an adapter.
     void (*getFormatCaps)(const void* self, uint64_t adapter, mrhiFormat format,
                           mrhiFormatCaps* capsOut);
