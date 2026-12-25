@@ -4,12 +4,14 @@
 // Whether a picture's vertices run beside the pixels before them: frames of
 // eight passes, each with many vertices and many pixels and each sampling
 // the target of the one before, with two frames running. It prints the time
-// of a frame with the vertices alone, with the pixels alone, with both, and
-// with both and a small copy before each pass, as an engine uploads what the
-// next pass draws. On a card that overlaps them, both take little more than
-// the longer of the two alone, and the copies add nothing. Where something
-// holds the vertices back, a wait between command buffers or a barrier at
-// too early a stage, both take the sum. The times are of the wall clock over
+// of a frame with the vertices alone, with the pixels alone and with both,
+// and with both and what may hold them up: a small copy before each pass, as
+// an engine uploads what the next pass draws, all copies at the frame's
+// start, and a buffer made anew each frame, which the library zeroes. On a
+// card that overlaps them, both take little more than the longer of the two
+// alone, and the rest adds nothing. Where something holds the vertices back,
+// a wait between command buffers or queues, or a barrier at too early a
+// stage, both take the sum. The times are of the wall clock over
 // many frames, since a timestamp may itself order what it stands between.
 // Skipped where there is no adapter.
 //
@@ -48,20 +50,25 @@ typedef struct Bench
     uint32_t layers;
 } Bench;
 
-// What a frame draws, and whether it copies before each pass.
+// What a frame draws, whether it copies before each pass or at its start,
+// and whether it makes a buffer.
 typedef struct Mode
 {
     const char* name;
     bool vertices;
     bool pixels;
     bool copies;
+    bool uploads;
+    bool makes;
 } Mode;
 
 static const Mode kModes[] = {
-    {"the vertices alone", true, false, false},
-    {"the pixels alone", false, true, false},
-    {"both", true, true, false},
-    {"both, with a copy before each pass", true, true, true},
+    {.name = "the vertices alone", .vertices = true},
+    {.name = "the pixels alone", .pixels = true},
+    {.name = "both", .vertices = true, .pixels = true},
+    {.name = "both, a copy before each pass", .vertices = true, .pixels = true, .copies = true},
+    {.name = "both, all copies at the start", .vertices = true, .pixels = true, .uploads = true},
+    {.name = "both, a new buffer each frame", .vertices = true, .pixels = true, .makes = true},
 };
 
 // A triangle over the whole target: a position and a texture coordinate a
@@ -148,6 +155,9 @@ typedef struct Frame
     mrhiResourceId uniforms;
     mrhiResourceId triangles[PASSES];
     mrhiResourceId targets[PASSES];
+    mrhiBufferId buffer;
+    mrhiResourceId made;
+    mrhiPassId upload;
     mrhiPassId copies[PASSES];
     mrhiPassId draws[PASSES];
 } Frame;
@@ -165,6 +175,25 @@ static void Declare(Bench* bench, const Mode* mode, bool first, Frame* frame)
               "a triangle");
         Check(bench, mrhiImportTexture(device, bench->targets[i], &frame->targets[i]), "a target");
     }
+    frame->made = frame->vertices;
+    if (mode->makes)
+    {
+        frame->buffer = MakeBuffer(bench, 256, mrhi_bufferVertex);
+        Check(bench, mrhiImportBuffer(device, frame->buffer, &frame->made), "a new buffer");
+    }
+    if (mode->uploads)
+    {
+        mrhiAccess writes[PASSES];
+        for (uint32_t i = 0; i < PASSES; ++i)
+        {
+            writes[i] = Use(frame->triangles[i], mrhi_accessCopyDestination);
+        }
+        mrhiPassDef copy = mrhiDefaultPassDef();
+        copy.passClass = mrhi_passTransfer;
+        copy.accesses = writes;
+        copy.accessCount = PASSES;
+        Check(bench, mrhiAddPass(device, &copy, &frame->upload), "an uploading pass");
+    }
     for (uint32_t i = 0; i < PASSES; ++i)
     {
         mrhiResourceId before = frame->targets[(i + PASSES - 1) % PASSES];
@@ -181,15 +210,14 @@ static void Declare(Bench* bench, const Mode* mode, bool first, Frame* frame)
             copy.accessCount = first && i == 0 ? 2 : 1;
             Check(bench, mrhiAddPass(device, &copy, &frame->copies[i]), "a copying pass");
         }
-        const mrhiAccess reads[4] = {
-            Use(frame->vertices, mrhi_accessVertex),
-            Use(frame->triangles[i], mrhi_accessVertex),
-            Use(frame->uniforms, mrhi_accessUniform),
-            Use(before, mrhi_accessSampled),
+        const mrhiAccess reads[5] = {
+            Use(frame->vertices, mrhi_accessVertex),  Use(frame->triangles[i], mrhi_accessVertex),
+            Use(frame->uniforms, mrhi_accessUniform), Use(before, mrhi_accessSampled),
+            Use(frame->made, mrhi_accessVertex),
         };
         mrhiPassDef draw = mrhiDefaultPassDef();
         draw.accesses = reads;
-        draw.accessCount = 4;
+        draw.accessCount = mode->makes && i == 0 ? 5 : 4;
         draw.colorTargetCount = 1;
         draw.colorTargets[0] =
             (mrhiColorTarget){.resource = frame->targets[i], .load = mrhi_loadClear};
@@ -234,6 +262,18 @@ static mrhiRequestId Submit(Bench* bench, const Mode* mode, bool first)
     mrhiDevice* device = bench->sample.device;
     Frame frame;
     Declare(bench, mode, first, &frame);
+    if (mode->uploads)
+    {
+        Check(bench, mrhiPass_Begin(device, frame.upload), "a pass begun");
+        for (uint32_t i = 0; i < PASSES; ++i)
+        {
+            Check(bench,
+                  mrhiPass_WriteBuffer(device, frame.upload, frame.triangles[i], 0, kTriangle,
+                                       sizeof(kTriangle)),
+                  "a triangle written");
+        }
+        Check(bench, mrhiPass_End(device, frame.upload), "a pass ended");
+    }
     for (uint32_t i = 0; i < PASSES; ++i)
     {
         mrhiPassId copy = frame.copies[i];
@@ -257,6 +297,11 @@ static mrhiRequestId Submit(Bench* bench, const Mode* mode, bool first)
     }
     mrhiRequestId token = {0};
     Check(bench, mrhiDevice_SubmitFrame(device, &token), "a frame submitted");
+    if (mode->makes)
+    {
+        // Kept until the frame is done.
+        Check(bench, mrhiDestroyBuffer(device, frame.buffer), "a buffer destroyed");
+    }
     return token;
 }
 

@@ -517,11 +517,10 @@ static const uint32_t kWords[8] = {1, 2, 3, 4, 5, 6, 7, 8};
 static const uint32_t kOther[8] = {9, 10, 11, 12, 13, 14, 15, 16};
 
 // Records a frame of an upload in a transfer pass, a dispatch in an async
-// compute pass and a readback in a pass of a class, each following the one
-// before.
+// compute pass and a readback in a graphics pass, each following the one
+// before. The upload runs with the graphics pass, since both use the buffer.
 static mrhiRequestId RecordLanes(mrhiDevice* device, mrhiBufferId buffer,
-                                 mrhiComputePipelineId pipeline, mrhiPassClass reading,
-                                 const uint32_t* words)
+                                 mrhiComputePipelineId pipeline, const uint32_t* words)
 {
     mrhiResourceId b = Begin(device, buffer);
     mrhiAccess write = Whole(b, mrhi_accessCopyDestination);
@@ -529,7 +528,7 @@ static mrhiRequestId RecordLanes(mrhiDevice* device, mrhiBufferId buffer,
     mrhiAccess read = Whole(b, mrhi_accessCopySource);
     mrhiPassId upload = AddPass(device, mrhi_passTransfer, &write, false);
     mrhiPassId compute = AddPass(device, mrhi_passAsyncCompute, &storage, false);
-    mrhiPassId back = AddPass(device, reading, &read, false);
+    mrhiPassId back = AddPass(device, mrhi_passGraphics, &read, false);
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the frame compiled");
     Upload(device, upload, b, words, sizeof(kWords));
     Dispatch(device, compute, pipeline);
@@ -544,10 +543,10 @@ static mrhiRequestId RecordLanes(mrhiDevice* device, mrhiBufferId buffer,
 static void CheckLanes(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipelineId pipeline)
 {
     mrhiRequestId requests[2];
-    requests[0] = RecordLanes(device, buffer, pipeline, mrhi_passGraphics, kWords);
+    requests[0] = RecordLanes(device, buffer, pipeline, kWords);
     Hook(device);
     Finish(device);
-    requests[1] = RecordLanes(device, buffer, pipeline, mrhi_passTransfer, kOther);
+    requests[1] = RecordLanes(device, buffer, pipeline, kOther);
     Finish(device);
     CHECK(Committed(LANE_GRAPHICS, UINT32_MAX, nullptr) == 4 &&
               Committed(LANE_COMPUTE, UINT32_MAX, nullptr) == 2 &&

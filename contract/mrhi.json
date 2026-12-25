@@ -13498,7 +13498,7 @@
             {
               "name": "pass_transfer",
               "value": 2,
-              "doc": "Copies only.",
+              "doc": "Copies only. It runs beside the graphics work where no pass of another class in the frame uses what it copies, as an upload for a later frame, and else with the passes that do, so that neither waits for a queue.",
               "mapping": {
                 "vulkan": {
                   "class": "restricted",

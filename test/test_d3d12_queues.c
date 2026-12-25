@@ -5,10 +5,11 @@
 // command queues' ExecuteCommandLists, Wait and Signal and the device's
 // CreateCommandList, patching the runtime's tables in this process, and
 // puts them back after each check. A frame of a transfer, an async
-// compute and a graphics pass runs on the copy, compute and direct
-// queues, each after a wait for the queue before; a transfer pass
-// writing a texture runs on the compute queue, and one reading a texture
-// a graphics pass left in a shader read state on the direct queue; an
+// compute and a graphics pass over one buffer runs on the direct, the
+// compute and the direct queue, each after a wait for the one before; a
+// frame of transfer passes alone runs on the copy queue, or on the compute
+// queue where they touch a texture; the copies of a texture that a graphics
+// pass samples run with it on the direct queue; an
 // async compute pass on the direct queue waits for the one before it on
 // the compute queue; a frame whose compute list D3D12 makes not fails
 // without running anything, and the next runs; and a frame whose last
@@ -477,10 +478,21 @@ static bool Took(mrhiDevice* device, mrhiRequestId request, const void* expected
 
 static const uint32_t kWords[8] = {1, 2, 3, 4, 5, 6, 7, 8};
 
+// The waits a kind of queue took since the hooks went in.
+static uint32_t WaitCount(D3D12_COMMAND_LIST_TYPE queue)
+{
+    uint32_t waits = 0;
+    for (uint32_t i = 0; i < s_callCount; ++i)
+    {
+        waits += s_calls[i].kind == CALL_WAIT && s_calls[i].queue == queue ? 1 : 0;
+    }
+    return waits;
+}
+
 // An upload in a transfer pass, a dispatch in an async compute pass and
-// a readback in a graphics pass, each following the one before: the
-// copy, compute and direct queues each run after a wait for the queue
-// before.
+// a readback in a graphics pass, each following the one before: the upload
+// runs with the readback on the direct queue, and the compute queue between
+// them, each run after a wait for the one before.
 static void CheckLanes(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipelineId pipeline)
 {
     mrhiFrameDef frame = mrhiDefaultFrameDef();
@@ -507,21 +519,75 @@ static void CheckLanes(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipel
           "read back");
     Hook(device);
     Finish(device);
-    CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) > 0 && Runs(D3D12_COMMAND_LIST_TYPE_COMPUTE) > 0 &&
-              Runs(D3D12_COMMAND_LIST_TYPE_DIRECT) > 0,
-          "work on the copy, compute and direct queues");
-    CHECK(FirstRunWaits(D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_COPY),
-          "the compute queue waits for the copy queue");
-    CHECK(FirstRunWaits(D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE),
-          "the direct queue waits for the compute queue");
+    CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 0 && Runs(D3D12_COMMAND_LIST_TYPE_COMPUTE) == 1 &&
+              Runs(D3D12_COMMAND_LIST_TYPE_DIRECT) == 2,
+          "the dispatch on the compute queue, between two lists on the direct one");
+    CHECK(FirstRunWaits(D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_DIRECT),
+          "the compute queue waits for the upload");
+    CHECK(WaitCount(D3D12_COMMAND_LIST_TYPE_DIRECT) == 1, "the readback waits for the dispatch");
     Unhook();
     CHECK(Took(device, request, kWords, sizeof(kWords)), "the words uploaded");
 }
 
+// Two transfer passes over a buffer that nothing else in the frame uses, an
+// upload and a readback: both run on the copy queue.
+static void CheckCopies(mrhiDevice* device, mrhiBufferId buffer)
+{
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId b = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiImportBuffer(device, buffer, &b) == mrhi_success,
+          "a frame with the buffer");
+    mrhiAccess write = Whole(b, mrhi_accessCopyDestination);
+    mrhiAccess read = Whole(b, mrhi_accessCopySource);
+    mrhiPassId upload = AddPass(device, mrhi_passTransfer, &write);
+    mrhiPassId back = AddPass(device, mrhi_passTransfer, &read);
+    mrhiRequestId request = {0};
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, upload) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, upload, b, 0, kWords, sizeof(kWords)) == mrhi_success &&
+              mrhiPass_End(device, upload) == mrhi_success &&
+              mrhiPass_Begin(device, back) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, back, b, 0, sizeof(kWords), &request) == mrhi_success &&
+              mrhiPass_End(device, back) == mrhi_success,
+          "uploaded and read back");
+    Hook(device);
+    Finish(device);
+    CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 1 && Runs(D3D12_COMMAND_LIST_TYPE_COMPUTE) == 0,
+          "copies nothing else uses on the copy queue");
+    Unhook();
+    CHECK(Took(device, request, kWords, sizeof(kWords)), "the words uploaded");
+}
+
+// Uploads a texture's texels in a transfer pass alone in its frame: a copy
+// queue takes no texture, so it runs on the compute queue.
+static void CheckTextureUpload(mrhiDevice* device, mrhiTextureId texture)
+{
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId t = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiImportTexture(device, texture, &t) == mrhi_success,
+          "a frame with the texture");
+    mrhiAccess write = Whole(t, mrhi_accessCopyDestination);
+    mrhiPassId upload = AddPass(device, mrhi_passTransfer, &write);
+    const mrhiTextureCopy whole = {.resource = t};
+    const mrhiTexelLayout layout = {.bytesPerRow = 8, .rowsPerImage = 2};
+    const mrhiExtent3d extent = {2, 2, 1};
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, upload) == mrhi_success &&
+              mrhiPass_WriteTexture(device, upload, &whole, kWords, 16, &layout, &extent) ==
+                  mrhi_success &&
+              mrhiPass_End(device, upload) == mrhi_success,
+          "uploaded");
+    Hook(device);
+    Finish(device);
+    CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 0 && Runs(D3D12_COMMAND_LIST_TYPE_COMPUTE) == 1,
+          "the upload alone on the compute queue");
+    Unhook();
+}
+
 // A texture written in a transfer pass, sampled in a graphics pass and
-// read back in a transfer pass: a copy queue takes no texture, and a
-// compute list cannot move one out of a pixel shader's state, so the
-// upload runs on the compute queue and the readback on the direct one.
+// read back in a transfer pass: all on the direct queue, in one list.
 static void CheckTextures(mrhiDevice* device, mrhiTextureId texture)
 {
     mrhiFrameDef frame = mrhiDefaultFrameDef();
@@ -552,10 +618,9 @@ static void CheckTextures(mrhiDevice* device, mrhiTextureId texture)
           "uploaded, sampled and read back");
     Hook(device);
     Finish(device);
-    CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 0, "no texture on the copy queue");
-    CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COMPUTE) == 1, "the upload alone on the compute queue");
-    CHECK(FirstRunWaits(D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE),
-          "the direct queue waits for the upload");
+    CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 0 && Runs(D3D12_COMMAND_LIST_TYPE_COMPUTE) == 0 &&
+              Runs(D3D12_COMMAND_LIST_TYPE_DIRECT) == 1,
+          "the copies with the pass between them");
     Unhook();
     CHECK(Took(device, request, kWords, 16), "the texels uploaded");
 }
@@ -587,24 +652,13 @@ static void CheckClassOrder(mrhiDevice* device, mrhiBufferId buffer, mrhiTexture
     Unhook();
 }
 
-// The waits a kind of queue took since the hooks went in.
-static uint32_t WaitCount(D3D12_COMMAND_LIST_TYPE queue)
-{
-    uint32_t waits = 0;
-    for (uint32_t i = 0; i < s_callCount; ++i)
-    {
-        waits += s_calls[i].kind == CALL_WAIT && s_calls[i].queue == queue ? 1 : 0;
-    }
-    return waits;
-}
-
 // Passes that follow another queue's take a list of their own only for a
-// wait their queue has not had. The game's frame of forty passes runs six
-// lists: the two first uploads', each later one's, and the direct queue's
-// up to each upload it waits for and after the last. On three queues a
-// wait for the copy queue meets none for the compute queue, whose second
-// pass is waited for anew. Each frame runs twice, as what one waited for
-// says nothing in the next.
+// wait their queue has not had. The game's frame of forty passes runs one
+// list, its uploads among the passes that read them, as does a frame of one
+// upload. Beside two compute passes the direct queue runs four: the uploads,
+// the passes that follow the first dispatch, the one that follows none after
+// the list the second waited for, and those that follow the second. Each
+// frame runs twice, as what one waited for says nothing in the next.
 static void CheckMetWaits(mrhiDevice* device)
 {
     CrossedFrame crossed;
@@ -615,31 +669,29 @@ static void CheckMetWaits(mrhiDevice* device)
         RecordCrossed(device, &crossed, kGameFrame, sizeof(kGameFrame) / sizeof(kGameFrame[0]));
         Hook(device);
         Finish(device);
-        CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 3 &&
+        CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 0 &&
                   Runs(D3D12_COMMAND_LIST_TYPE_COMPUTE) == 0 &&
-                  Runs(D3D12_COMMAND_LIST_TYPE_DIRECT) == 3,
-              "six lists for forty passes");
-        CHECK(WaitCount(D3D12_COMMAND_LIST_TYPE_DIRECT) == 3, "a wait for each upload it needs");
+                  Runs(D3D12_COMMAND_LIST_TYPE_DIRECT) == 1,
+              "one list for forty passes");
+        CHECK(WaitCount(D3D12_COMMAND_LIST_TYPE_DIRECT) == 0, "which waits for nothing");
         Unhook();
         CHECK(CrossedRead(device, &crossed), "each pass read the last word written");
         RecordCrossed(device, &crossed, kThreeQueues,
                       sizeof(kThreeQueues) / sizeof(kThreeQueues[0]));
         Hook(device);
         Finish(device);
-        CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 1 &&
+        CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 0 &&
                   Runs(D3D12_COMMAND_LIST_TYPE_COMPUTE) == 2 &&
-                  Runs(D3D12_COMMAND_LIST_TYPE_DIRECT) == 3,
-              "six lists on three queues");
-        CHECK(WaitCount(D3D12_COMMAND_LIST_TYPE_DIRECT) == 3,
-              "the copy queue waited for once and the compute queue twice");
+                  Runs(D3D12_COMMAND_LIST_TYPE_DIRECT) == 4,
+              "six lists on two queues");
+        CHECK(WaitCount(D3D12_COMMAND_LIST_TYPE_DIRECT) == 2, "the compute queue waited for twice");
         Unhook();
         CHECK(CrossedRead(device, &crossed), "each pass read the last word written");
         RecordCrossed(device, &crossed, kOneUpload, sizeof(kOneUpload) / sizeof(kOneUpload[0]));
         Hook(device);
         Finish(device);
-        CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 1 && Runs(D3D12_COMMAND_LIST_TYPE_DIRECT) == 1,
-              "one list for the four passes that name the upload");
-        CHECK(WaitCount(D3D12_COMMAND_LIST_TYPE_DIRECT) == 1, "which wait for it once");
+        CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 0 && Runs(D3D12_COMMAND_LIST_TYPE_DIRECT) == 1,
+              "one list for the upload and the four passes that name it");
         Unhook();
         CHECK(CrossedRead(device, &crossed), "each pass read the last word written");
     }
@@ -818,7 +870,9 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, bool fail
     {
         Zero(device, buffer);
         CheckLanes(device, buffer, pipeline);
+        CheckCopies(device, buffer);
         CheckTextures(device, texture);
+        CheckTextureUpload(device, texture);
         CheckClassOrder(device, buffer, texture, pipeline);
         CheckMetWaits(device);
     }
@@ -1127,8 +1181,8 @@ static void CheckTimed(mrhiInstance* instance, mrhiAdapterId adapter)
 }
 
 // Fills a buffer of words with 1, 2, 3 and on in a transfer pass,
-// zeroes the given words of it in another, and reads it back in a
-// graphics pass, under the hooks: whether every step was recorded.
+// zeroes the given words of it in another, and reads it back in a third,
+// under the hooks: whether every step was recorded.
 static bool ClearFrame(mrhiDevice* device, mrhiBufferId buffer, const uint32_t* words,
                        uint32_t count, uint32_t first, uint32_t cleared, mrhiRequestId* requestOut)
 {
@@ -1143,7 +1197,7 @@ static bool ClearFrame(mrhiDevice* device, mrhiBufferId buffer, const uint32_t* 
     mrhiAccess read = Whole(b, mrhi_accessCopySource);
     mrhiPassId upload = AddPass(device, mrhi_passTransfer, &write);
     mrhiPassId clear = AddPass(device, mrhi_passTransfer, &write);
-    mrhiPassId back = AddPass(device, mrhi_passGraphics, &read);
+    mrhiPassId back = AddPass(device, mrhi_passTransfer, &read);
     bool recorded = mrhiDevice_CompileFrame(device) == mrhi_success &&
                     mrhiPass_Begin(device, upload) == mrhi_success &&
                     mrhiPass_WriteBuffer(device, upload, b, 0, words, count * sizeof(uint32_t)) ==
@@ -1204,7 +1258,7 @@ static void CheckClears(mrhiInstance* instance, mrhiAdapterId adapter)
     }
     mrhiRequestId request = {0};
     CHECK(ClearFrame(device, buffer, words, 8, 1, 3, &request), "three words cleared");
-    CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 1 && Runs(D3D12_COMMAND_LIST_TYPE_COMPUTE) == 1 &&
+    CHECK(Runs(D3D12_COMMAND_LIST_TYPE_COPY) == 2 && Runs(D3D12_COMMAND_LIST_TYPE_COMPUTE) == 1 &&
               FirstRunWaits(D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_COPY),
           "the upload on the copy queue, the clear on the compute queue after it");
     Unhook();

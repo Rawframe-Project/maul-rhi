@@ -270,6 +270,9 @@ typedef struct mrhiFrameResource
     // pass's clear leaves, in this frame or carried from an earlier one:
     // the barrier its first program use may then take is the library's.
     bool zeroState;
+    // The classes of the kept passes that use it, a bit each (compile.c,
+    // ChooseQueues).
+    uint8_t usedBy;
     // Whether a kept pass needs it, and the usages kept passes make of
     // it, found by the compile, with the plan's transience, its first
     // and last kept passes (0 for none), the state its first use puts
@@ -398,11 +401,24 @@ typedef enum mrhiRecording
     mrhiRecordingEnded,
 } mrhiRecording;
 
+// Whether a driver of the build may run pass classes on queues of their
+// own: not one for the web, where WebGPU has one queue, so that every pass
+// runs as its own class there; unless the test driver, which hands on what
+// the core chose, is built.
+#if defined(__wasm__) && !defined(MAUL_RHI_TEST_DRIVER)
+#define MRHI_CLASS_QUEUES false
+#else
+#define MRHI_CLASS_QUEUES true
+#endif
+
 // A pass of the open frame: its class, its uses in the frame's use
 // table, its targets as declared, and whether the compile kept it.
 typedef struct mrhiFramePass
 {
     mrhiPassClass passClass;
+    // The class it runs as, which the compile chooses for a transfer pass
+    // (compile.c, ChooseQueues): what the plan orders and a driver sees.
+    mrhiPassClass runs;
     bool neverCull;
     bool kept;
     // Whether it is the library's own, which no program's id names.

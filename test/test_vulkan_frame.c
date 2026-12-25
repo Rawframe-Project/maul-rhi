@@ -346,9 +346,10 @@ static mrhiPassId AddPass(mrhiDevice* device, mrhiPassClass passClass, const mrh
     return pass;
 }
 
-// Submits a frame of three classes: a transfer upload, an async compute
-// pass reading it, a native pass with no command buffer of its own, and
-// a graphics pass, timed where the device can be, reading it back.
+// Submits a frame of three classes: a transfer upload that nothing else in
+// the frame uses, another with an async compute pass reading it, a native
+// pass with no command buffer of its own, and a graphics pass, timed where
+// the device can be, reading the second back.
 // Returns what the submission returned; when the frame ran, the bytes it
 // read back are checked.
 static mrhiResult SubmitFrame(mrhiDevice* device, mrhiQuerySetId times)
@@ -358,9 +359,13 @@ static mrhiResult SubmitFrame(mrhiDevice* device, mrhiQuerySetId times)
     mrhiBufferDef def = mrhiDefaultBufferDef();
     def.size = sizeof(words);
     mrhiResourceId buffer = {0};
+    mrhiResourceId alone = {0};
     CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
-              mrhiDeclareBuffer(device, &def, &buffer) == mrhi_success,
-          "a frame and a buffer");
+              mrhiDeclareBuffer(device, &def, &buffer) == mrhi_success &&
+              mrhiDeclareBuffer(device, &def, &alone) == mrhi_success,
+          "a frame and two buffers");
+    mrhiAccess aside = Whole(alone, mrhi_accessCopyDestination);
+    mrhiPassId streamed = AddPass(device, mrhi_passTransfer, &aside, (mrhiQuerySetId){0});
     mrhiAccess write = Whole(buffer, mrhi_accessCopyDestination);
     mrhiAccess back = Whole(buffer, mrhi_accessCopySource);
     mrhiPassId upload = AddPass(device, mrhi_passTransfer, &write, (mrhiQuerySetId){0});
@@ -369,6 +374,10 @@ static mrhiResult SubmitFrame(mrhiDevice* device, mrhiQuerySetId times)
     mrhiPassId graphics = AddPass(device, mrhi_passGraphics, &back, times);
     mrhiRequestId bytes = {0};
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, streamed) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, streamed, alone, 0, words, sizeof(words)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, streamed) == mrhi_success &&
               mrhiPass_Begin(device, upload) == mrhi_success &&
               mrhiPass_WriteBuffer(device, upload, buffer, 0, words, sizeof(words)) ==
                   mrhi_success &&
@@ -636,8 +645,10 @@ static void CheckQueues(mrhiDevice* device, VkInstance made)
     }
 }
 
-// Submits the frame recorded and checks its batches: as many as given, or
-// the one of a device whose classes all run on one lane.
+// Submits the frame recorded and checks its batches: as many as given, the
+// frame's first among them, which stands apart where the frame runs on more
+// than one lane. One is right for a device with one lane, and for a frame of
+// two where the driver finds that its passes share a lane.
 static void SubmitCrossed(mrhiDevice* device, CrossedFrame* crossed, bool own, uint32_t batches)
 {
     s_batches = 0;
@@ -649,32 +660,30 @@ static void SubmitCrossed(mrhiDevice* device, CrossedFrame* crossed, bool own, u
     while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
     {
     }
-    CHECK(batches == 0 || s_batches == batches || (!own && s_batches == 1),
+    CHECK(batches == 0 || s_batches == batches || (s_batches == 1 && (!own || batches == 2)),
           "a batch only for a wait its queue has not had");
     CHECK(CrossedRead(device, crossed), "each pass read the last word written");
 }
 
 // Passes that follow another queue's take a batch of their own only for a
 // wait their queue has not had. Beside the frame's first batch, the game's
-// frame of forty passes has six: the two first uploads', each later one's,
-// and the graphics queue's up to each upload it waits for and after the
-// last. On three queues a wait for the transfer queue meets none for the
-// compute queue, whose second pass is waited for anew; where transfer
-// passes run on the compute queue, the first two share a batch. Each frame
-// runs twice, with one refused between, as what one waited for says
-// nothing in the next.
+// frame of forty passes has one, its uploads among the passes that read
+// them, as has a frame of one upload. Beside two compute passes the graphics
+// queue has four: the uploads, the passes that follow the first dispatch,
+// the one that follows none after the batch the second waited for, and
+// those that follow the second. Each frame runs twice, with one refused between,
+// as what one waited for says nothing in the next.
 static void CheckMetWaits(mrhiDevice* device, VkInstance made)
 {
     uint32_t families[MRHI_PASS_CLASSES];
     bool own = ClassQueues(device, made, families);
-    bool shared = own && families[mrhi_passTransfer] == families[mrhi_passGraphics];
     CrossedFrame crossed;
     MakeCrossed(device, &crossed);
     SubmitCrossed(device, &crossed, own, 0);
     for (int run = 0; run < 2; ++run)
     {
         RecordCrossed(device, &crossed, kGameFrame, sizeof(kGameFrame) / sizeof(kGameFrame[0]));
-        SubmitCrossed(device, &crossed, own, 7);
+        SubmitCrossed(device, &crossed, own, 2);
         if (run == 0)
         {
             s_submits = 0;
@@ -685,10 +694,9 @@ static void CheckMetWaits(mrhiDevice* device, VkInstance made)
         }
         RecordCrossed(device, &crossed, kThreeQueues,
                       sizeof(kThreeQueues) / sizeof(kThreeQueues[0]));
-        SubmitCrossed(device, &crossed, own, shared ? 6 : 7);
-        // The frame's first, the upload's, and one for the four passes.
+        SubmitCrossed(device, &crossed, own, 7);
         RecordCrossed(device, &crossed, kOneUpload, sizeof(kOneUpload) / sizeof(kOneUpload[0]));
-        SubmitCrossed(device, &crossed, own, 3);
+        SubmitCrossed(device, &crossed, own, 2);
     }
     EndCrossed(device, &crossed);
 }

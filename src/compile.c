@@ -29,6 +29,7 @@ void mrhiBeginZeroPass(mrhiDevice* device)
 {
     device->framePasses[0] = (mrhiFramePass){
         .passClass = mrhi_passTransfer,
+        .runs = mrhi_passTransfer,
         .library = true,
         .firstUse = device->budgets.frameAccesses,
         .labelLength = MAUL_RHI_LABELS ? (uint32_t)(sizeof(s_zeroLabel) - 1) : 0,
@@ -208,6 +209,85 @@ static void Cull(mrhiDevice* device)
     }
 }
 
+// Notes a class that a pass's resources are used by.
+static void MarkUsers(mrhiDevice* device, const mrhiFramePass* pass, mrhiPassClass runs)
+{
+    for (uint32_t i = 0; i < pass->useCount; ++i)
+    {
+        uint32_t resource = device->frameUses[pass->firstUse + i].resource;
+        device->frameResources[resource - 1].usedBy |= (uint8_t)(1u << runs);
+    }
+}
+
+// Lets a transfer pass run as a class that uses one of its resources:
+// whether there is one. The library's own marks nothing.
+MRHI_NODISCARD static bool JoinUsers(mrhiDevice* device, mrhiFramePass* pass)
+{
+    uint32_t users = 0;
+    for (uint32_t i = 0; i < pass->useCount; ++i)
+    {
+        users |= device->frameResources[device->frameUses[pass->firstUse + i].resource - 1].usedBy;
+    }
+    if (users == 0)
+    {
+        return false;
+    }
+    pass->runs =
+        (users & (1u << mrhi_passGraphics)) != 0 ? mrhi_passGraphics : mrhi_passAsyncCompute;
+    if (!pass->library)
+    {
+        MarkUsers(device, pass, pass->runs);
+    }
+    return true;
+}
+
+// Chooses the class each pass runs as: its own, but for a transfer pass
+// that shares a resource with a pass of another class, which runs as that
+// one, graphics first. On a queue of its own its copies would wait for what
+// used the resource before, and what uses it after would wait for them, so
+// that the two queues took turns. Only copies that nothing else in the frame
+// touches, as those of a level streamed for a later one, run beside it.
+// A transfer pass moved so takes with it those it shares a resource with,
+// but for the library's own, which zeroes the objects of many passes.
+static void ChooseQueues(mrhiDevice* device)
+{
+    if (!MRHI_CLASS_QUEUES)
+    {
+        return;
+    }
+    for (uint32_t i = 0; i < device->frameResourceCount; ++i)
+    {
+        device->frameResources[i].usedBy = 0;
+    }
+    for (uint32_t p = 0; p < device->framePassCount; ++p)
+    {
+        mrhiFramePass* pass = &device->framePasses[p];
+        pass->runs = pass->passClass;
+        if (pass->kept && pass->runs != mrhi_passTransfer)
+        {
+            MarkUsers(device, pass, pass->runs);
+        }
+    }
+    // Copies that lead to a pass are met from the last on, those that lead
+    // away from one from the first on, so the sweeps take turns. Each but the
+    // last has moved a pass, so they end.
+    bool moved = true;
+    for (uint32_t sweep = 0; moved; ++sweep)
+    {
+        moved = false;
+        for (uint32_t i = 0; i < device->framePassCount; ++i)
+        {
+            uint32_t p = sweep % 2 == 0 ? device->framePassCount - 1 - i : i;
+            mrhiFramePass* pass = &device->framePasses[p];
+            if (pass->kept && !pass->native && pass->runs == mrhi_passTransfer &&
+                JoinUsers(device, pass) && !pass->library)
+            {
+                moved = true;
+            }
+        }
+    }
+}
+
 // Whether the uses linked from the resources are the passes' uses, every
 // one once and in pass order: what the plan, and the checks of it that
 // follow the links, stand on. Only an assertion calls it.
@@ -256,12 +336,14 @@ mrhiResult mrhiCompile(mrhiDevice* device)
     }
     MRHI_ASSERT(AreLinked(device));
     Cull(device);
+    ChooseQueues(device);
     mrhiResult status = mrhiPlan(device);
     // The first plan says which kept pass uses each transient first.
     if (status == mrhi_success && device->fillTransients)
     {
         mrhiAddFills(device);
         MRHI_ASSERT(AreLinked(device));
+        ChooseQueues(device);
         status = mrhiPlan(device);
     }
     if (status != mrhi_success)
