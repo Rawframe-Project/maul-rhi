@@ -5,6 +5,23 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.45.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.44.0...v0.45.0) (2026-12-25)
+
+
+### Added
+
+* **instance:** search for the best adapters alone ([#791](https://github.com/Rawframe-Project/maul-rhi/issues/791)) ([2491cd5](https://github.com/Rawframe-Project/maul-rhi/commit/2491cd502e531da864f4b95b96a1392c7311fd6a)), closes [#785](https://github.com/Rawframe-Project/maul-rhi/issues/785)
+
+
+### Fixed
+
+* **instance:** keep the adapter table in bounds when its adapters change ([#790](https://github.com/Rawframe-Project/maul-rhi/issues/790)) ([c789c61](https://github.com/Rawframe-Project/maul-rhi/commit/c789c614d1a6603fd58f0a4be6ca115bb191b2b2)), closes [#788](https://github.com/Rawframe-Project/maul-rhi/issues/788)
+
+
+### Changed
+
+* **spi:** tell a driver which commands a pass holds ([#786](https://github.com/Rawframe-Project/maul-rhi/issues/786)) ([dd7bfaa](https://github.com/Rawframe-Project/maul-rhi/commit/dd7bfaad2748582491ded618a6eec4c0e0d74021))
+
 ## [0.44.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.43.2...v0.44.0) (2026-12-24)
 
 This release takes a pause out of games that stream: on Direct3D 12 and Vulkan a
