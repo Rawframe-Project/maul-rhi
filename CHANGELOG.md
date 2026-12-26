@@ -5,6 +5,19 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.49.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.49.0...v0.49.1) (2026-12-26)
+
+
+### Fixed
+
+* **tools:** leave out the workgroup variables that inlining makes spare ([#850](https://github.com/Rawframe-Project/maul-rhi/issues/850)) ([dde7358](https://github.com/Rawframe-Project/maul-rhi/commit/dde7358b016d8cbe09052632fe0c03db819f050d)), refs [#846](https://github.com/Rawframe-Project/maul-rhi/issues/846) [#849](https://github.com/Rawframe-Project/maul-rhi/issues/849)
+* **vulkan:** order what reads a query resolve behind it on AMD ([#854](https://github.com/Rawframe-Project/maul-rhi/issues/854)) ([0ef16ea](https://github.com/Rawframe-Project/maul-rhi/commit/0ef16eaaa9c931c1f26756c516a6dbe217703c8c)), refs [#853](https://github.com/Rawframe-Project/maul-rhi/issues/853)
+
+
+### Changed
+
+* **metal:** wait on another queue only for what a picture uses ([#840](https://github.com/Rawframe-Project/maul-rhi/issues/840)) ([b6096b1](https://github.com/Rawframe-Project/maul-rhi/commit/b6096b110817916061cf9fcc11c6a634ce21cfa8))
+
 ## [0.49.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.48.0...v0.49.0) (2026-12-26)
 
 Large compute kernels can run much faster on Vulkan with two new steps for a
