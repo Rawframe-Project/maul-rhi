@@ -305,7 +305,12 @@ static void CheckPurged(mrhiDevice* device)
     event.signaledValue = 1;
     // Without a call of the library: a program in the background makes none.
     // The held command buffer is the frame's last, and Metal's wait returns
-    // once its completion handlers, the driver's among them, have run.
+    // once its completion handlers, the driver's among them, have run. The
+    // last of the frame's handlers lets the memory go. That those of the two
+    // command buffers before it on the queue have run by then too is what
+    // Metal does, not what its reference says. What was found so far is
+    // written out first, in case the wait never returns.
+    (void)fflush(stdout);
     [ran.waiting waitUntilCompleted];
     CHECK(InState(MTLPurgeableStateVolatile) == OWN, "purgeable once the frame has finished");
     Finish(device, &ran);
