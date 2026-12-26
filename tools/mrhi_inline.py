@@ -24,8 +24,11 @@
 # taken go, since the next pass refuses a module with them; a function returns
 # in one place, since the inlining skips one that returns early from a loop,
 # and says so only in a warning; calls are put in their place; functions
-# nothing calls any more go. spirv-link then joins the two. Each half has its
-# own copy of the bindings' variables, as modules linked from single stages have.
+# nothing calls any more go. Workgroup and private variables that nothing in a
+# half uses go too, since each half began with all of them and Vulkan's validation
+# layer counts a module's workgroup memory whole. spirv-link then joins the two.
+# Each half has its own copy of the bindings' variables, as modules linked from
+# single stages have, and of what both use.
 #
 # None of the passes does arithmetic, so the module asks for the same bits as
 # before where it is marked NoContraction (GLSL's and HLSL's precise). Whether a
@@ -53,6 +56,7 @@
 # - the entry points, what they say of their execution, the capabilities, the
 #   bindings, the locations or the specialization constants differ;
 # - a buffer's memory is laid out otherwise, in any stride or offset;
+# - more workgroup or private variables than before are there for nothing;
 # and when spirv-val refuses it. It reads each word by SPIR-V's own grammar
 # (tools/spirv_words.py) and refuses an instruction that has none. spirv-opt, spirv-link and spirv-val must be on
 # the path, from the SPIRV-Tools this release pins (tools/shader_tools.py).
@@ -116,6 +120,10 @@ ARITHMETIC = {127: "OpFNegate", 129: "OpFAdd", 131: "OpFSub", 133: "OpFMul", 136
 # What may carry NonUniform beside a load of an image or a sampler: the inlining
 # adds loads of its own, but none of these.
 SELECTING = {65: "OpAccessChain", 66: "OpInBoundsAccessChain", 86: "OpSampledImage"}
+
+# Storage of an invocation or a workgroup, which no binding names: Workgroup and
+# Private.
+UNSHARED = (4, 6)
 
 
 class Refused(Exception):
@@ -298,6 +306,30 @@ def only(code, wanted):
     return struct.pack(f"<{5 + len(kept)}I", *header, *kept)
 
 
+def idle(code):
+    """The workgroup and private variables of a module that nothing uses, by
+    their ids: only names and decorations speak of them."""
+    found, used, reader = set(), set(), spirv_words.Reader()
+    for opcode, operands in instructions(code):
+        words = reader.read([opcode, *operands])
+        if opcode == OP_VARIABLE and operands[2] in UNSHARED:
+            found.add(operands[1])
+        if opcode not in spirv_loops.ANNOTATIONS:
+            used.update(ident for _, ident in words.uses)
+    return found - used
+
+
+def without_idle(code):
+    """The module without those."""
+    header, kept, gone = struct.unpack("<5I", code[:20]), [], idle(code)
+    for opcode, operands in instructions(code):
+        if ((opcode == OP_VARIABLE and operands[1] in gone) or
+                (opcode in spirv_loops.ANNOTATIONS and operands[0] in gone)):
+            continue
+        kept += [(len(operands) + 1) << 16 | opcode, *operands]
+    return struct.pack(f"<{5 + len(kept)}I", *header, *kept)
+
+
 def problem(before, after, names):
     """Why the module after is not the module before with the calls of the
     named entry points in their place, or None."""
@@ -311,6 +343,9 @@ def problem(before, after, names):
     for name, found in old.interface.items():
         if found != new.interface[name]:
             return f"the {name} differ"
+    more = len(idle(after)) - len(idle(before))
+    if more > 0:
+        return f"{more} workgroup or private variables are left that nothing uses"
     ids = {entry: ident for ident, entry in new.entries.items()}
     for ident, entry in old.entries.items():
         had, may = old.whole(ident)
@@ -347,10 +382,15 @@ def pinned():
 
 
 def optimise(code, passes, path):
-    """The module after spirv-opt's passes, left at the path."""
+    """The module after spirv-opt's passes, without the workgroup and private
+    variables that nothing uses, left at the path."""
     with open(path + ".in", "wb") as file:
         file.write(code)
     run("spirv-opt", f"--target-env={ENVIRONMENT}", *passes, path + ".in", "-o", path)
+    with open(path, "rb") as file:
+        made = without_idle(file.read())
+    with open(path, "wb") as file:
+        file.write(made)
 
 
 def inline(source, output, names, counters=True):
@@ -522,7 +562,35 @@ def self_test():
          module(INLINED.replace(second, keeps) + product, *made),
          "in entry point b, 1 OpFMul lost"),
     )
+    # Workgroup variable 80, which function 31 loads, and 81, which only a
+    # decoration speaks of.
+    types = "59 46 40 12\n"
+    memory = types + "    32 47 4 43\n    59 47 80 4\n"
+    spare = memory + "    59 47 81 4\n"
+    loads = CALLING.replace("129 1 53 6 6", "61 43 82 80\n    129 1 53 6 6")
+    loaded = INLINED.replace("133 1 61 6 6", "61 43 82 80\n    133 1 61 6 6")
+    marks = ("71 45 6 4\n", "71 45 6 4\n    71 81 24\n")
+
+    def holding(functions, variables, *exact):
+        text = SELF_TEST.replace(types, variables)
+        if variables is spare:
+            text = text.replace(*marks)
+        return assemble(text.format(binding=3, functions=functions, marks="\n".join(
+            f"71 {ident} 42" for ident in exact)))
+
+    cases += (
+        ("a workgroup variable that is used", holding(loads, memory, *every),
+         holding(loaded, memory, *made), None),
+        ("one that nothing uses, before and after", holding(loads, spare, *every),
+         holding(loaded, spare, *made), None),
+        ("one that nothing uses only after", holding(loads, memory, *every),
+         holding(loaded, spare, *made), "1 workgroup or private variables are left"),
+    )
     failed = 0
+    if (without_idle(holding(loaded, spare, *made)) != holding(loaded, memory, *made) or
+            without_idle(calling) != calling):
+        print("mrhi_inline: not the variables that nothing uses are gone", file=sys.stderr)
+        failed += 1
     for what, before, after, wanted in cases + named:
         try:
             told = problem(before, after, ("a",) if (what, before, after, wanted) in named else ("a", "b"))
