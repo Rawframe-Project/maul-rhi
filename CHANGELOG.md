@@ -7,24 +7,82 @@ may change the API, the ABI and every data format.
 
 ## [0.49.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.48.0...v0.49.0) (2026-12-26)
 
+Large compute kernels can run much faster on Vulkan with two new steps for a
+shader cook, and on Metal pictures come more evenly. The API does not change.
+
+**Kernels of many small functions, on Vulkan.** Compilers to SPIR-V leave a
+shader's functions as calls, naga and glslang among them, and a Vulkan driver may
+run them so. NVIDIA's does. `tools/mrhi_inline.py --entry NAME SPIRV OUTPUT` puts
+the calls of the entry points you name in their place. Hand its output to
+`tools/mrhi_container.py` as the SPIR-V. Measured on a GeForce RTX 5080 by a
+library whose kernels are written in WGSL, with the same four passes of
+`spirv-opt`:
+
+| Kernels | As compiled | Calls in their place |
+|---|---:|---:|
+| Cloth | 28.8 ms | 4.2 ms |
+| 512 boxes that meet each other | 36.9 ms | 27.7 ms |
+| Hulls on a sphere | | 28 % slower |
+
+It harms some kernels and makes the code larger, so measure, and name only those
+that gain. **Run your tests on the card again with such code:** one test of that library
+came out wrong on the RTX 5080 with the calls in place, while Mesa's software driver
+gave the right numbers with the same module. Direct3D 12 and Metal need nothing here.
+
+**Counters in WGSL's loops.** naga counts the turns of every loop, so that a loop
+without an end cannot confuse a driver. With `--drop-loop-counters` the same tool
+takes the count out of loops that surely end and leaves it in all others. Measure
+whether it gains a kernel of yours anything. The guide to shaders says which three
+habits keep a loop from it.
+
+**The same bits.** Both steps do no arithmetic, so a module still asks for the same
+results where they are marked `precise`, or `NoContraction` in SPIR-V. A test on the
+card shows whether its driver gives them. What is not marked may be fused by a driver
+where it was not before.
+
+**If you keep a copy of the cook's scripts,** take every `.py` file of `tools/`
+again. New are `mrhi_inline.py`, `spirv_layouts.py`, `spirv_loops.py`,
+`spirv_words.py` and `spirv_grammar.py`. A cook that does not run the new tool gets
+the bytes it got from 0.48.0.
+
+**Even pictures on Metal.** Since 0.48.0 pictures overlap there, and in a game on an
+M5 Pro about 1.2 % of them came some 6 ms late and the next one early: a frame's last
+small passes stood behind the next frame's first large one. The vertices of the frames
+now keep their turn. In three more rides of that game 0.06 % stood out by 4 ms or more,
+5 pictures of 8288, against 1 where pictures were kept apart, and the overlap still
+saved 0.7 ms a picture. The next frame waits for a frame's last pass with targets alone,
+so a small pass before that one may still be overtaken. And a frame whose last pass has
+to wait before its own vertices run no longer overlaps with the next.
+
+**On the web** the library is 3.8 KB smaller, since what WebGPU does not have, heaps
+and shared textures, is left out. A program that brings a driver of its own to the
+web sees one difference: its adapters no longer offer those two features there. The
+check of a draw's storage bindings takes 6 KiB of stack instead of 20.
+
+**What has to be built again.** Programs have to be compiled again, as for every
+release before 1.0; no declaration they use changes, and `contract_version` is still
+63. The container format stays at version 4 and the SPI at 31: containers written for
+0.48.0 load as they are.
 
 ### Added
 
-* **tools:** put the calls of chosen kernels in their place ([#832](https://github.com/Rawframe-Project/maul-rhi/issues/832)) ([33c47d5](https://github.com/Rawframe-Project/maul-rhi/commit/33c47d5d853c78e774f5fbded7bdf4cc5fee3318)), refs [#829](https://github.com/Rawframe-Project/maul-rhi/issues/829)
-* **tools:** take naga's loop counters out where a loop surely ends ([#838](https://github.com/Rawframe-Project/maul-rhi/issues/838)) ([f78d32e](https://github.com/Rawframe-Project/maul-rhi/commit/f78d32ef928324c3d2d487dd220a9601b234d297)), refs [#837](https://github.com/Rawframe-Project/maul-rhi/issues/837)
-
+* **tools:** `mrhi_inline.py` puts the calls of chosen kernels in their place
+  ([#832](https://github.com/Rawframe-Project/maul-rhi/issues/832)) ([33c47d5](https://github.com/Rawframe-Project/maul-rhi/commit/33c47d5d853c78e774f5fbded7bdf4cc5fee3318)), closes [#829](https://github.com/Rawframe-Project/maul-rhi/issues/829)
+* **tools:** `--drop-loop-counters` takes naga's loop counters out where a loop surely
+  ends
+  ([#838](https://github.com/Rawframe-Project/maul-rhi/issues/838)) ([f78d32e](https://github.com/Rawframe-Project/maul-rhi/commit/f78d32ef928324c3d2d487dd220a9601b234d297)), closes [#837](https://github.com/Rawframe-Project/maul-rhi/issues/837), ([#844](https://github.com/Rawframe-Project/maul-rhi/issues/844)) ([892c22e](https://github.com/Rawframe-Project/maul-rhi/commit/892c22e7bedee099f7abf688439a29459c00abd5))
 
 ### Fixed
 
-* **metal:** keep the vertices of overlapping pictures in turn ([#843](https://github.com/Rawframe-Project/maul-rhi/issues/843)) ([ab6e28a](https://github.com/Rawframe-Project/maul-rhi/commit/ab6e28a08fb7181bc3f9d048338c52270229db66)), refs [#842](https://github.com/Rawframe-Project/maul-rhi/issues/842)
-* **tools:** refuse an unknown kind of operand in SPIR-V's grammar ([#841](https://github.com/Rawframe-Project/maul-rhi/issues/841)) ([3daef41](https://github.com/Rawframe-Project/maul-rhi/commit/3daef41a25a13aeb27bf9c8211693daa4682f3ff)), refs [#837](https://github.com/Rawframe-Project/maul-rhi/issues/837)
-* **tools:** see a loop's bound in a uniform through a chain on a chain ([#844](https://github.com/Rawframe-Project/maul-rhi/issues/844)) ([892c22e](https://github.com/Rawframe-Project/maul-rhi/commit/892c22e7bedee099f7abf688439a29459c00abd5)), refs [#837](https://github.com/Rawframe-Project/maul-rhi/issues/837)
-
+* **metal:** pictures that overlap come more evenly
+  ([#843](https://github.com/Rawframe-Project/maul-rhi/issues/843)) ([ab6e28a](https://github.com/Rawframe-Project/maul-rhi/commit/ab6e28a08fb7181bc3f9d048338c52270229db66)), refs [#842](https://github.com/Rawframe-Project/maul-rhi/issues/842)
 
 ### Changed
 
-* **binding:** take less stack for the check of storage bindings ([#834](https://github.com/Rawframe-Project/maul-rhi/issues/834)) ([626a569](https://github.com/Rawframe-Project/maul-rhi/commit/626a569ccffdd12be66fed71ddfc0ae83561e4ec)), refs [#833](https://github.com/Rawframe-Project/maul-rhi/issues/833)
-* **webgpu:** leave heaps and shared textures out of the web's library ([#835](https://github.com/Rawframe-Project/maul-rhi/issues/835)) ([6ec2fb9](https://github.com/Rawframe-Project/maul-rhi/commit/6ec2fb902bbc4399066196e484f1ba7e51ae9749)), refs [#833](https://github.com/Rawframe-Project/maul-rhi/issues/833)
+* **binding:** the check of storage bindings takes less stack
+  ([#834](https://github.com/Rawframe-Project/maul-rhi/issues/834)) ([626a569](https://github.com/Rawframe-Project/maul-rhi/commit/626a569ccffdd12be66fed71ddfc0ae83561e4ec)), refs [#833](https://github.com/Rawframe-Project/maul-rhi/issues/833)
+* **webgpu:** the web's library leaves out heaps and shared textures
+  ([#835](https://github.com/Rawframe-Project/maul-rhi/issues/835)) ([6ec2fb9](https://github.com/Rawframe-Project/maul-rhi/commit/6ec2fb902bbc4399066196e484f1ba7e51ae9749)), refs [#833](https://github.com/Rawframe-Project/maul-rhi/issues/833)
 
 ## [0.48.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.47.0...v0.48.0) (2026-12-25)
 
