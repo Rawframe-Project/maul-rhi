@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // A Metal device's lanes (metal_lanes.h). A batch is committed when it
-// closes, and waits only for batches closed before it opened: every wait
-// names a value whose signal is committed before it. Each event is
+// closes, and waits only for batches closed before a pass was encoded into
+// it: every wait names a value whose signal is committed before it. Each event is
 // signalled in the order of its values, since every batch on a lane waits
 // for the one before just before it signals, and every native pass's
 // command buffer comes after a wait for the one before.
@@ -192,8 +192,22 @@ static void Open(mrhiMetalLanes* lanes, mrhiMetalLane lane, const uint64_t* wait
         MRHI_ASSERT(batch->waits[event] <= lanes->values[event]);
     }
     lanes->open[lane] = lanes->batchCount;
+    lanes->empty[lane] = true;
     lanes->commands[lane] = [lanes->queues[lane] commandBuffer];
     Wait(lanes, lanes->commands[lane], batch->waits);
+}
+
+// Has a lane's open batch, which holds no pass yet, wait for more.
+static void Widen(mrhiMetalLanes* lanes, mrhiMetalLane lane, const uint64_t* waits)
+{
+    mrhiMetalBatch* batch = &lanes->batches[lanes->open[lane] - 1];
+    Note(lanes, lane, waits);
+    for (int event = 0; event < MRHI_METAL_EVENTS; ++event)
+    {
+        Raise(&batch->waits[event], waits[event]);
+        MRHI_ASSERT(batch->waits[event] <= lanes->values[event]);
+    }
+    Wait(lanes, lanes->commands[lane], waits);
 }
 
 // Closes a lane's open batch, if any: it waits for the lane's batch
@@ -234,6 +248,38 @@ static void Close(mrhiMetalLanes* lanes, mrhiMetalLane lane)
     lanes->commands[lane] = nil;
 }
 
+// A value of an event, or 0 where the frames known to have finished left it.
+static uint64_t Running(const mrhiMetalLanes* lanes, int event, uint64_t value)
+{
+    return value > lanes->done[event] ? value : 0;
+}
+
+// Whether a pass of the frame, placed on its lane, can follow another
+// lane's work of an earlier frame, or work of any that named a heap.
+static bool Meets(const mrhiMetalLanes* lanes)
+{
+    bool uses[mrhiMetalLaneCount] = {false};
+    for (uint32_t p = 0; p < lanes->frame->passCount; ++p)
+    {
+        uses[lanes->passLanes[lanes->frame->passes[p].id.index1]] = true;
+    }
+    for (int lane = 0; lane < mrhiMetalLaneCount; ++lane)
+    {
+        if (Running(lanes, lane, lanes->heaped[lane]) != 0)
+        {
+            return true;
+        }
+        for (int other = 0; other < mrhiMetalLaneCount; ++other)
+        {
+            if (uses[lane] && other != lane && lanes->before[other] != 0)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriverFrame* frame,
                                          mrhiMetalCommits* commits)
 {
@@ -249,13 +295,12 @@ id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriver
     for (int lane = 0; lane < mrhiMetalLaneCount; ++lane)
     {
         lanes->open[lane] = 0;
+        lanes->heapedBefore[lane] = lanes->heaped[lane];
         lanes->sampledBefore[lane] = lanes->sampled[lane];
-        // The frame follows all that the frames before it ran on other
-        // lanes. Nothing says here which of it the frame uses.
-        for (int event = 0; event < MRHI_METAL_EVENTS; ++event)
-        {
-            lanes->waited[lane][event] = event == lane ? 0 : lanes->before[event];
-        }
+        // What the frame follows of the frames before it, its passes say as
+        // they are entered. A native pass alone may have reached more.
+        memset(lanes->waited[lane], 0, sizeof(lanes->waited[lane]));
+        lanes->waited[lane][MRHI_METAL_NATIVE] = lanes->before[MRHI_METAL_NATIVE];
         lanes->stamped[lane] = 0;
         lanes->stamping[lane] = false;
     }
@@ -265,6 +310,8 @@ id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriver
         lanes->followed[frame->passes[p].id.index1] = false;
     }
     Place(lanes);
+    mrhiMetalBeginUses(&lanes->uses, frame, (uint32_t)(lanes->frameCount % MRHI_METAL_FRAMES),
+                       Meets(lanes));
     // Each pass follows those its waitFor names and the last of its class.
     // Of those on another lane, only the latest is waited for, and only if
     // the pass's lane has not waited for it or a later one: a pass's index
@@ -346,27 +393,41 @@ static bool Unseals(mrhiMetalLanes* lanes, const mrhiDriverPass* pass)
         {
             break;
         }
-        unseals = unseals ||
-                  (barrier->pass.index1 == pass->id.index1 && barrier->before == mrhi_stateSealed);
+        if (barrier->pass.index1 == pass->id.index1 && barrier->before == mrhi_stateSealed)
+        {
+            unseals = true;
+            // The pass itself waits, and only a write of the object has to
+            // wait again: it may come in a later frame.
+            mrhiMetalNoteUnsealed(&lanes->uses, barrier->resource.index1, lanes->heaped);
+        }
     }
     return unseals;
 }
 
-// The value of its lane's event a pass has to wait for because it follows
-// work of the lane in a way Metal does not see, 0 for none. Metal tracks
-// what is bound or named to an encoder. It does not see what a shader reads
-// through a heap without the pass declaring it, a sealed object: so what
-// takes one out of that state follows every pass that may have read it so,
-// and a pass that names a heap follows the frame that sealed last, whose
-// work, or that of one before it, wrote what it may read. Nor does it track
-// a timestamp set, whose queries a frame may still resolve when the next one
-// writes them.
-static uint64_t Unseen(mrhiMetalLanes* lanes, const mrhiDriverPass* pass, mrhiMetalLane lane)
+// Raises waits to the work of the frames before that a pass has to follow
+// and that Metal does not order. It orders a lane's own by what is bound or
+// named to an encoder. It does not see what a shader reads through a heap
+// without the pass declaring it, a sealed object: so what takes one out of
+// that state follows every pass that may have read it so, and a pass that
+// names a heap follows the frame that sealed last, whose work, or that of
+// one before it, wrote what it may read. Nor does it track a timestamp set,
+// whose queries a frame may still resolve when the next one writes them.
+// Between lanes it orders nothing, so there a pass follows the work that
+// used what it declares as well.
+static void Unseen(mrhiMetalLanes* lanes, const mrhiDriverPass* pass, mrhiMetalLane lane,
+                   uint64_t* waits)
 {
-    uint64_t value = Unseals(lanes, pass) ? lanes->heaped[lane] : 0;
-    Raise(&value, pass->heap != 0 ? lanes->sealed[lane] : 0);
-    Raise(&value, pass->timestampSet != 0 ? lanes->sampledBefore[lane] : 0);
-    return value > lanes->done[lane] ? value : 0;
+    bool unseals = Unseals(lanes, pass);
+    mrhiMetalFollowUses(&lanes->uses, pass, lane, waits);
+    for (int on = 0; on < mrhiMetalLaneCount; ++on)
+    {
+        // Within the frame, the core orders the lanes.
+        uint64_t heaped = on == (int)lane ? lanes->heaped[on] : lanes->heapedBefore[on];
+        Raise(&waits[on], unseals ? heaped : 0);
+        Raise(&waits[on], pass->heap != 0 ? lanes->sealed[on] : 0);
+        Raise(&waits[on], pass->timestampSet != 0 ? lanes->sampledBefore[on] : 0);
+        waits[on] = Running(lanes, on, waits[on]);
+    }
 }
 
 id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass,
@@ -374,10 +435,17 @@ id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverP
 {
     mrhiMetalLane lane = lanes->passLanes[pass->id.index1];
     uint64_t waits[MRHI_METAL_EVENTS] = {0};
-    waits[lane] = Unseen(lanes, pass, lane);
+    Unseen(lanes, pass, lane, waits);
     if (Follow(lanes, pass, lane, waits))
     {
-        Close(lanes, lane);
+        if (lanes->open[lane] != 0 && lanes->empty[lane])
+        {
+            Widen(lanes, lane, waits);
+        }
+        else
+        {
+            Close(lanes, lane);
+        }
     }
     for (int other = 0; resolvesTimestamps && other < mrhiMetalLaneCount; ++other)
     {
@@ -398,12 +466,14 @@ id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverP
                                                 value:lanes->stamped[other]];
         }
     }
+    lanes->empty[lane] = false;
     lanes->stamping[lane] = lanes->stamping[lane] || pass->timestampSet != 0;
     // The value the open batch will signal.
     uint64_t value = lanes->values[lane] + 1;
     lanes->heaped[lane] = pass->heap != 0 ? value : lanes->heaped[lane];
     lanes->sampled[lane] =
         pass->timestampSet != 0 || resolvesTimestamps ? value : lanes->sampled[lane];
+    mrhiMetalNoteUses(&lanes->uses, pass, lane, value);
     lanes->passBatches[pass->id.index1] = lanes->open[lane];
     return lanes->commands[lane];
 }
@@ -418,12 +488,13 @@ void mrhiMetalLeavePass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass)
 
 void mrhiMetalNativePass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass)
 {
+    // Neither Metal nor the library may see all that the program's commands
+    // reach, so they follow all the work before them, and the next batch
+    // waits again for all that the gate waits for.
     uint64_t waits[MRHI_METAL_EVENTS] = {0};
+    memcpy(waits, lanes->before, sizeof(waits));
     (void)Follow(lanes, pass, mrhiMetalLaneGraphics, waits);
     Close(lanes, mrhiMetalLaneGraphics);
-    // Metal may not see all that the program's commands reach, so they
-    // follow all of the lane's work, and the next batch waits again for all
-    // that the gate waits for.
     Raise(&waits[mrhiMetalLaneGraphics], lanes->values[mrhiMetalLaneGraphics]);
     Raise(&waits[MRHI_METAL_NATIVE], lanes->values[MRHI_METAL_NATIVE]);
     Note(lanes, mrhiMetalLaneGraphics, waits);
@@ -473,8 +544,9 @@ static mrhiMetalLane LaneOfBatch(const mrhiMetalBatch* batch)
 // and the pass of its class before it, which are in the same batch, in an
 // earlier one of its lane, which Metal orders, or in one whose signal the
 // pass's batch waits for at its start. So is every pass before or after a
-// native one on the graphics lane. Each batch waits for every other lane's
-// value before the frame too. Only an assertion calls it.
+// native one on the graphics lane. Each pass's batch also waits for the
+// other lane's work of earlier frames that used what the pass does. Only an
+// assertion calls it.
 [[maybe_unused]] static bool HoldsFollows(const mrhiMetalLanes* lanes)
 {
     const mrhiDriverFrame* frame = lanes->frame;
@@ -494,23 +566,27 @@ static mrhiMetalLane LaneOfBatch(const mrhiMetalBatch* batch)
             uint32_t earlier = followed == 0 ? held : lanes->passBatches[followed];
             const mrhiMetalBatch* before = &lanes->batches[earlier == 0 ? 0 : earlier - 1];
             bool waits = before->signal != 0 && batch->waits[before->event] >= before->signal;
-            if (earlier == 0 || earlier > held || (batch->event != before->event && !waits))
+            // A batch that waits for another's may have been opened before it,
+            // empty until then.
+            if (earlier == 0 || (batch->event == before->event ? earlier > held : !waits))
             {
                 return false;
             }
         }
         lastOf[pass->passClass] = pass->id.index1;
-    }
-    for (uint32_t b = 0; b < lanes->batchCount; ++b)
-    {
-        const mrhiMetalBatch* batch = &lanes->batches[b];
-        for (uint32_t event = 0; event < MRHI_METAL_EVENTS; ++event)
+        uint64_t earlier[mrhiMetalLaneCount] = {0};
+        mrhiMetalFollowUses(&lanes->uses, pass, LaneOfBatch(batch), earlier);
+        for (int lane = 0; lane < mrhiMetalLaneCount; ++lane)
         {
-            if (event != (uint32_t)LaneOfBatch(batch) && batch->waits[event] < lanes->before[event])
+            if (batch->waits[lane] < Running(lanes, lane, earlier[lane]))
             {
                 return false;
             }
         }
+    }
+    for (uint32_t b = 0; b < lanes->batchCount; ++b)
+    {
+        const mrhiMetalBatch* batch = &lanes->batches[b];
         const mrhiMetalBatch* last = b == 0 ? batch : batch - 1;
         bool native = batch->event == MRHI_METAL_NATIVE || last->event == MRHI_METAL_NATIVE;
         if (native && last != batch && LaneOfBatch(batch) == LaneOfBatch(last) &&

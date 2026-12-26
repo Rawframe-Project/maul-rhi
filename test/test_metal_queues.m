@@ -8,8 +8,9 @@
 // and every other pass on the graphics queue, whose command buffers wait
 // for each other at their ends alone, before they signal, so that Metal may
 // run a pass's vertices beside the pixels before them. At its start a
-// command buffer waits for the other queue's work that it follows, or that
-// ran before the frame, and for its own queue's only where Metal sees no
+// command buffer waits for the other queue's work that it follows, of a frame
+// before only for what used its passes' own objects, or what these may reach
+// unseen, and for its own queue's only where Metal sees no
 // hazard: where it writes an object that a pass before it, or a frame, may
 // have read through a heap; where it reads through one what a frame before
 // sealed; and where it writes a timestamp set the frame before resolved. A
@@ -733,6 +734,18 @@ static void CheckNative(mrhiDevice* device, mrhiBufferId buffer)
     CHECK(Took(device, request, kWords, sizeof(kWords)), "the words");
 }
 
+// Runs as many frames of nothing as may run at once: what the frames before
+// did is over then for the driver too.
+static void RunNothing(mrhiDevice* device)
+{
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        mrhiFrameDef def = mrhiDefaultFrameDef();
+        CHECK(mrhiDevice_BeginFrame(device, &def) == mrhi_success, "a frame of nothing");
+        Finish(device);
+    }
+}
+
 // Submits a recorded frame and counts the command buffers it commits.
 static void FinishCrossed(mrhiDevice* device, const CrossedFrame* crossed, uint32_t wanted)
 {
@@ -759,6 +772,9 @@ static void CheckCrossed(mrhiDevice* device)
     Finish(device);
     for (int run = 0; run < 2; ++run)
     {
+        // The dispatches of the frames before are over, which its passes
+        // would wait for where they use the same.
+        RunNothing(device);
         RecordCrossed(device, &crossed, kGameFrame, sizeof(kGameFrame) / sizeof(kGameFrame[0]));
         FinishCrossed(device, &crossed, 1);
         RecordCrossed(device, &crossed, kThreeQueues,
@@ -970,6 +986,262 @@ static void CheckTurn(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipeli
     Unhook();
 }
 
+// Two passes on two queues, each in a frame of its own, with frames of
+// nothing between: the first's class, the other's, what each does with a
+// buffer, whether it is the same one, the frames between, whether the pass of
+// a frame between reads the buffer in the graphics class, and whether the
+// second has to wait for the first.
+typedef struct Apart
+{
+    mrhiPassClass first;
+    mrhiPassClass second;
+    mrhiAccessKind did;
+    mrhiAccessKind does;
+    bool same;
+    uint32_t between;
+    bool read;
+    bool waits;
+} Apart;
+
+#define GRAPHICS mrhi_passGraphics
+#define COMPUTE  mrhi_passAsyncCompute
+#define WRITES   mrhi_accessStorageReadWrite
+#define READS    mrhi_accessStorageRead
+
+static const Apart kApart[] = {
+    {GRAPHICS, COMPUTE, WRITES, READS, true, 0, false, true},
+    {GRAPHICS, COMPUTE, READS, WRITES, true, 0, false, true},
+    {GRAPHICS, COMPUTE, WRITES, WRITES, true, 0, false, true},
+    {GRAPHICS, COMPUTE, READS, READS, true, 0, false, false},
+    {GRAPHICS, COMPUTE, WRITES, WRITES, false, 0, false, false},
+    {COMPUTE, GRAPHICS, WRITES, READS, true, 0, false, true},
+    {COMPUTE, GRAPHICS, READS, WRITES, true, 0, false, true},
+    {COMPUTE, GRAPHICS, WRITES, WRITES, true, 0, false, true},
+    {COMPUTE, GRAPHICS, READS, READS, true, 0, false, false},
+    {COMPUTE, GRAPHICS, WRITES, WRITES, false, 0, false, false},
+    // A frame that runs beside one two before it follows it as well.
+    {GRAPHICS, COMPUTE, WRITES, READS, true, 1, false, true},
+    {COMPUTE, GRAPHICS, READS, WRITES, true, 1, false, true},
+    {COMPUTE, GRAPHICS, WRITES, READS, false, 1, false, false},
+    // What the frame between does with the buffer hides nothing before it.
+    {GRAPHICS, COMPUTE, WRITES, READS, true, 1, true, true},
+    // A copy into a buffer writes it.
+    {GRAPHICS, COMPUTE, mrhi_accessCopyDestination, READS, true, 0, false, true},
+    {COMPUTE, GRAPHICS, mrhi_accessCopyDestination, READS, true, 0, false, true},
+};
+
+// Runs a frame of nothing, or of a pass that dispatches and does something
+// with a buffer.
+static void RunApart(mrhiDevice* device, const mrhiBufferId* buffer, mrhiPassClass passClass,
+                     mrhiAccessKind kind, mrhiComputePipelineId pipeline)
+{
+    if (buffer == nullptr)
+    {
+        mrhiFrameDef frame = mrhiDefaultFrameDef();
+        CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success, "a frame of nothing");
+        Finish(device);
+        return;
+    }
+    mrhiAccess access = Whole(Begin(device, *buffer), kind);
+    mrhiPassId pass = AddPass(device, passClass, &access, false);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the frame compiled");
+    Dispatch(device, pass, pipeline);
+    Finish(device);
+}
+
+// A queue waits for the other's work of an earlier frame only where that
+// used what its own pass writes, or wrote what it reads.
+static void CheckApart(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipelineId pipeline)
+{
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = sizeof(kWords);
+    def.usage = mrhi_bufferStorage | mrhi_bufferCopyDestination;
+    mrhiBufferId other = {0};
+    CHECK(mrhiCreateBuffer(device, &def, &other) == mrhi_success, "another buffer");
+    // Its first use fills it with zeros.
+    RunApart(device, &other, GRAPHICS, WRITES, pipeline);
+    for (size_t i = 0; i < sizeof(kApart) / sizeof(kApart[0]); ++i)
+    {
+        const Apart* apart = &kApart[i];
+        RunNothing(device);
+        Hook(device);
+        RunApart(device, &buffer, apart->first, apart->did, pipeline);
+        for (uint32_t frame = 0; frame < apart->between; ++frame)
+        {
+            RunApart(device, apart->read ? &buffer : nullptr, GRAPHICS, READS, pipeline);
+        }
+        RunApart(device, apart->same ? &buffer : &other, apart->second, apart->does, pipeline);
+        const Seen* first = Working(apart->first == COMPUTE ? LANE_COMPUTE : LANE_GRAPHICS);
+        const Seen* second = Working(apart->second == COMPUTE ? LANE_COMPUTE : LANE_GRAPHICS);
+        bool waits = LaneWaitsFor(second, first);
+        if (waits != apart->waits)
+        {
+            printf("case %zu\n", i);
+        }
+        CHECK(first != nullptr && second != nullptr && waits == apart->waits,
+              "the second waits for the first where they share what one writes");
+        Unhook();
+    }
+    CHECK(mrhiDestroyBuffer(device, other) == mrhi_success, "the other buffer ended");
+}
+
+// What two passes share that neither declares: a timestamp set both write; a
+// buffer the first writes and its frame seals, which the second's shaders may
+// read through a heap; the same after the first named the heap, unsealed and
+// written; and that where a frame between unseals and only reads.
+typedef enum Unseen
+{
+    UNSEEN_TIMES,
+    UNSEEN_SEALED,
+    UNSEEN_UNSEALED,
+    UNSEEN_LATER,
+} Unseen;
+
+// Runs one of the two passes in a frame of its own.
+static void RunUnseen(mrhiDevice* device, Unseen shares, bool second, mrhiPassClass passClass,
+                      mrhiBufferId buffer, mrhiQuerySetId set, mrhiHeapId heap,
+                      mrhiComputePipelineId pipeline)
+{
+    mrhiResourceId b = Begin(device, buffer);
+    mrhiAccess access = Whole(b, WRITES);
+    bool writes = second ? shares >= UNSEEN_UNSEALED : shares == UNSEEN_SEALED;
+    if (shares == UNSEEN_UNSEALED && second)
+    {
+        CHECK(mrhiResource_Unseal(device, b) == mrhi_success, "unsealed");
+    }
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.passClass = passClass;
+    def.neverCull = true;
+    if (shares == UNSEEN_TIMES)
+    {
+        def.timestampQuerySet = set;
+        def.timestampBegin = 0;
+        def.timestampEnd = 1;
+    }
+    else if (!writes)
+    {
+        def.heap = heap;
+    }
+    def.accesses = &access;
+    def.accessCount = writes ? 1 : 0;
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a pass");
+    if (shares == UNSEEN_SEALED && !second)
+    {
+        CHECK(mrhiResource_Seal(device, b) == mrhi_success, "sealed");
+    }
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the frame compiled");
+    Dispatch(device, pass, pipeline);
+    Finish(device);
+}
+
+// Whether the second pass's queue waits for the first's, on the other one.
+static bool WaitsUnseen(mrhiDevice* device, Unseen shares, mrhiPassClass first, mrhiBufferId buffer,
+                        mrhiQuerySetId set, mrhiHeapId heap, mrhiComputePipelineId pipeline)
+{
+    RunNothing(device);
+    Hook(device);
+    RunUnseen(device, shares, false, first, buffer, set, heap, pipeline);
+    RunUnseen(device, shares, true, first == COMPUTE ? GRAPHICS : COMPUTE, buffer, set, heap,
+              pipeline);
+    const Seen* before = Working(first == COMPUTE ? LANE_COMPUTE : LANE_GRAPHICS);
+    const Seen* after = Working(first == COMPUTE ? LANE_GRAPHICS : LANE_COMPUTE);
+    CHECK(before != nullptr && after != nullptr, "a pass on each queue");
+    bool waits = LaneWaitsFor(after, before);
+    Unhook();
+    return waits;
+}
+
+// Whether a write waits for a pass that may have read the buffer sealed, by
+// itself, where another frame's graphics pass took it out of that state and
+// names it without binding it: on another queue than the first pass, and on
+// the same, where Metal sees no hazard either. The first pass is in a frame
+// before that one, or with it, and a frame that only reads comes between.
+static bool WaitsLater(mrhiDevice* device, mrhiPassClass first, mrhiPassClass second, bool with,
+                       mrhiBufferId buffer, mrhiHeapId heap, mrhiComputePipelineId pipeline)
+{
+    // Sealed, by a write that has finished long before.
+    RunUnseen(device, UNSEEN_SEALED, false, GRAPHICS, buffer, (mrhiQuerySetId){0}, heap, pipeline);
+    RunNothing(device);
+    Hook(device);
+    if (!with)
+    {
+        RunUnseen(device, UNSEEN_LATER, false, first, buffer, (mrhiQuerySetId){0}, heap, pipeline);
+    }
+    mrhiResourceId b = Begin(device, buffer);
+    mrhiPassId reader = {0};
+    if (with)
+    {
+        mrhiPassDef def = mrhiDefaultPassDef();
+        def.passClass = first;
+        def.neverCull = true;
+        def.heap = heap;
+        CHECK(mrhiAddPass(device, &def, &reader) == mrhi_success, "a pass naming a heap");
+    }
+    CHECK(mrhiResource_Unseal(device, b) == mrhi_success, "unsealed");
+    mrhiAccess read = Whole(b, READS);
+    mrhiPassId pass = AddPass(device, GRAPHICS, &read, false);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the frame compiled");
+    if (with)
+    {
+        Dispatch(device, reader, pipeline);
+    }
+    Dispatch(device, pass, pipeline);
+    Finish(device);
+    if (with)
+    {
+        RunApart(device, &buffer, GRAPHICS, READS, pipeline);
+    }
+    RunUnseen(device, UNSEEN_LATER, true, second, buffer, (mrhiQuerySetId){0}, heap, pipeline);
+    const Seen* before = Working(first == COMPUTE ? LANE_COMPUTE : LANE_GRAPHICS);
+    // The writing frame's own command buffer, the last that did work.
+    const Seen* after = nullptr;
+    int lane = second == COMPUTE ? LANE_COMPUTE : LANE_GRAPHICS;
+    for (uint32_t n = 0; n < Committed(lane, UINT32_MAX, nullptr); ++n)
+    {
+        const Seen* seen = nullptr;
+        (void)Committed(lane, n, &seen);
+        after = Encoded(seen) > 0 ? seen : after;
+    }
+    bool waits =
+        before != nullptr && after != nullptr && before != after && LaneWaitsFor(after, before);
+    Unhook();
+    return waits;
+}
+
+// What no access names is waited for between the queues as well.
+static void CheckUnseenApart(mrhiDevice* device, mrhiBufferId buffer, bool timestamps,
+                             mrhiHeapId heap, mrhiComputePipelineId pipeline)
+{
+    const mrhiPassClass classes[2] = {GRAPHICS, COMPUTE};
+    mrhiQuerySetDef def = mrhiDefaultQuerySetDef();
+    def.count = 2;
+    mrhiQuerySetId times = {0};
+    def.kind = mrhi_queryTimestamp;
+    CHECK(!timestamps || mrhiCreateQuerySet(device, &def, &times) == mrhi_success,
+          "a timestamp set");
+    for (int i = 0; i < 2; ++i)
+    {
+        CHECK(!timestamps ||
+                  WaitsUnseen(device, UNSEEN_TIMES, classes[i], buffer, times, heap, pipeline),
+              "a timed pass waits for the other queue's that wrote its set");
+        if (heap.index1 != 0)
+        {
+            CHECK(WaitsUnseen(device, UNSEEN_SEALED, classes[i], buffer, times, heap, pipeline),
+                  "a pass naming a heap waits for the other queue's write that was sealed");
+            CHECK(WaitsUnseen(device, UNSEEN_UNSEALED, classes[i], buffer, times, heap, pipeline),
+                  "a write waits for the other queue's pass that may have read it sealed");
+            for (int j = 0; j < 2; ++j)
+            {
+                CHECK(WaitsLater(device, classes[i], classes[j], false, buffer, heap, pipeline) &&
+                          WaitsLater(device, classes[i], classes[j], true, buffer, heap, pipeline),
+                      "a write waits for a pass that may have read it sealed two frames before");
+            }
+        }
+    }
+    CHECK(!timestamps || mrhiDestroyQuerySet(device, times) == mrhi_success, "the set ended");
+}
+
 static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
@@ -1000,6 +1272,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     mrhiBufferId buffer = {0};
     CHECK(mrhiCreateBuffer(device, &bufferDef, &buffer) == mrhi_success, "the buffer");
     CheckLanes(device, buffer, pipeline);
+    CheckApart(device, buffer, pipeline);
     CheckGraphics(device, buffer);
     CheckNative(device, buffer);
     CheckCrossed(device);
@@ -1008,6 +1281,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     {
         CheckTimedFrames(device, buffer, pipeline);
     }
+    CheckUnseenApart(device, buffer, features.timestampQuery, (mrhiHeapId){0}, pipeline);
     if (features.bindlessSampling)
     {
         mrhiHeapDef heapDef = mrhiDefaultHeapDef();
@@ -1020,6 +1294,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
         CheckUnsealed(device, buffer, pipeline, (mrhiHeapId){0});
         CheckUnsealed(device, buffer, pipeline, heap);
         CheckHeapFrames(device, buffer, pipeline, heap);
+        CheckUnseenApart(device, buffer, features.timestampQuery, heap, pipeline);
         CHECK(mrhiDestroyHeap(device, heap) == mrhi_success, "the heap ended");
     }
     CHECK(mrhiDestroyBuffer(device, buffer) == mrhi_success &&

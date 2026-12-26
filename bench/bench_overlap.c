@@ -7,7 +7,9 @@
 // of a frame with the vertices alone, with the pixels alone and with both,
 // and with both and what may hold them up: a small copy before each pass, as
 // an engine uploads what the next pass draws, all copies at the frame's
-// start, and a buffer made anew each frame, which the library zeroes. On a
+// start, a buffer made anew each frame, which the library zeroes, and an async
+// compute pass at the frame's start that writes what the first pass reads and
+// uses nothing of the frame before. On a
 // card that overlaps them, both take little more than the longer of the two
 // alone, and the rest adds nothing. Where something holds the vertices back,
 // a wait between command buffers or queues, or a barrier at too early a
@@ -51,7 +53,7 @@ typedef struct Bench
 } Bench;
 
 // What a frame draws, whether it copies before each pass or at its start,
-// and whether it makes a buffer.
+// whether it makes a buffer, and whether an async compute pass prepares one.
 typedef struct Mode
 {
     const char* name;
@@ -60,6 +62,7 @@ typedef struct Mode
     bool copies;
     bool uploads;
     bool makes;
+    bool prepares;
 } Mode;
 
 static const Mode kModes[] = {
@@ -69,6 +72,10 @@ static const Mode kModes[] = {
     {.name = "both, a copy before each pass", .vertices = true, .pixels = true, .copies = true},
     {.name = "both, all copies at the start", .vertices = true, .pixels = true, .uploads = true},
     {.name = "both, a new buffer each frame", .vertices = true, .pixels = true, .makes = true},
+    {.name = "both, an async compute pass first",
+     .vertices = true,
+     .pixels = true,
+     .prepares = true},
 };
 
 // A triangle over the whole target: a position and a texture coordinate a
@@ -157,6 +164,7 @@ typedef struct Frame
     mrhiResourceId targets[PASSES];
     mrhiBufferId buffer;
     mrhiResourceId made;
+    mrhiPassId prepare;
     mrhiPassId upload;
     mrhiPassId copies[PASSES];
     mrhiPassId draws[PASSES];
@@ -180,6 +188,18 @@ static void Declare(Bench* bench, const Mode* mode, bool first, Frame* frame)
     {
         frame->buffer = MakeBuffer(bench, 256, mrhi_bufferVertex);
         Check(bench, mrhiImportBuffer(device, frame->buffer, &frame->made), "a new buffer");
+    }
+    if (mode->prepares)
+    {
+        mrhiBufferDef buffer = mrhiDefaultBufferDef();
+        buffer.size = sizeof(kTriangle);
+        Check(bench, mrhiDeclareBuffer(device, &buffer, &frame->made), "a declared buffer");
+        const mrhiAccess write = Use(frame->made, mrhi_accessCopyDestination);
+        mrhiPassDef prepare = mrhiDefaultPassDef();
+        prepare.passClass = mrhi_passAsyncCompute;
+        prepare.accesses = &write;
+        prepare.accessCount = 1;
+        Check(bench, mrhiAddPass(device, &prepare, &frame->prepare), "a preparing pass");
     }
     if (mode->uploads)
     {
@@ -217,7 +237,7 @@ static void Declare(Bench* bench, const Mode* mode, bool first, Frame* frame)
         };
         mrhiPassDef draw = mrhiDefaultPassDef();
         draw.accesses = reads;
-        draw.accessCount = mode->makes && i == 0 ? 5 : 4;
+        draw.accessCount = (mode->makes || mode->prepares) && i == 0 ? 5 : 4;
         draw.colorTargetCount = 1;
         draw.colorTargets[0] =
             (mrhiColorTarget){.resource = frame->targets[i], .load = mrhi_loadClear};
@@ -262,6 +282,15 @@ static mrhiRequestId Submit(Bench* bench, const Mode* mode, bool first)
     mrhiDevice* device = bench->sample.device;
     Frame frame;
     Declare(bench, mode, first, &frame);
+    if (mode->prepares)
+    {
+        Check(bench, mrhiPass_Begin(device, frame.prepare), "a pass begun");
+        Check(bench,
+              mrhiPass_WriteBuffer(device, frame.prepare, frame.made, 0, kTriangle,
+                                   sizeof(kTriangle)),
+              "a buffer written");
+        Check(bench, mrhiPass_End(device, frame.prepare), "a pass ended");
+    }
     if (mode->uploads)
     {
         Check(bench, mrhiPass_Begin(device, frame.upload), "a pass begun");

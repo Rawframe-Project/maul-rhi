@@ -17,7 +17,10 @@
 // for an event holds back every stage after it, so a batch waits at its
 // start only for what that cannot order: the other lane's batches, a native
 // pass, and its lane's own batches where Metal sees no hazard, as in a read
-// through a heap (metal_lanes.m, Unseen). At its end it waits for its lane's
+// through a heap (metal_lanes.m, Unseen). Of the other lane's work of
+// earlier frames it waits for what its passes read or write themselves
+// (metal_uses.h), so that a pass on a queue of its own may run while the
+// frame before still draws. At its end it waits for its lane's
 // batch before it and signals its lane's event: Metal signals an event once
 // the command buffer's earlier commands finish, not the queue's, so that
 // wait is what makes a signal stand for all of the lane's work up to it.
@@ -42,21 +45,12 @@
 
 #include "driver.h"
 #include "metal_transient.h"
+#include "metal_uses.h"
 
 #include <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
 #include <dispatch/dispatch.h>
 #include <stdatomic.h>
-
-// The frames a device lets run at once.
-#define MRHI_METAL_FRAMES 3
-
-typedef enum mrhiMetalLane
-{
-    mrhiMetalLaneGraphics,
-    mrhiMetalLaneCompute,
-    mrhiMetalLaneCount,
-} mrhiMetalLane;
 
 // The events batches wait for and signal: each lane's, then the one
 // native passes' command buffers signal.
@@ -112,6 +106,8 @@ typedef struct mrhiMetalLanes
     id<MTLSharedEvent> settled[mrhiMetalLaneCount];
     uint64_t stamped[mrhiMetalLaneCount];
     bool stamping[mrhiMetalLaneCount];
+    // What the running frames used of the device's own objects.
+    mrhiMetalUses uses;
     // The command buffers a frame commits at most, and its batches.
     uint32_t commitLimit;
     uint32_t batchLimit;
@@ -129,14 +125,15 @@ typedef struct mrhiMetalLanes
     // The frame recording: its view and the commits it adds to; each
     // event's value the frames known to have finished left, and before the
     // frame, 0 where they are the same; each lane's open batch (its index
-    // plus one, 0 for none) and its command buffer; and the last pass of
-    // each class so far.
+    // plus one, 0 for none), its command buffer and whether no pass is in it
+    // yet; and the last pass of each class so far.
     const mrhiDriverFrame* frame;
     mrhiMetalCommits* commits;
     uint64_t done[MRHI_METAL_EVENTS];
     uint64_t before[MRHI_METAL_EVENTS];
     uint32_t open[mrhiMetalLaneCount];
     id<MTLCommandBuffer> commands[mrhiMetalLaneCount];
+    bool empty[mrhiMetalLaneCount];
     // By lane, the greatest value of each event that its command buffers
     // of the frame wait for at their starts. A pass that needs no greater one
     // opens no batch, and each later batch waits for them again, since
@@ -144,13 +141,14 @@ typedef struct mrhiMetalLanes
     uint64_t waited[mrhiMetalLaneCount][MRHI_METAL_EVENTS];
     // What Metal does not track, as the value each lane's event has once it
     // is done (0 for none): its last batch with a pass that names a heap,
-    // its work when a frame last sealed an object, and, up to the frame
-    // recording, its last batch that writes or resolves timestamps, with
-    // the frame's own beside it.
+    // its work when a frame last sealed an object, and its last batch that
+    // writes or resolves timestamps. Of the first and the last, also up to
+    // the frame recording.
     uint64_t heaped[mrhiMetalLaneCount];
+    uint64_t heapedBefore[mrhiMetalLaneCount];
     uint64_t sealed[mrhiMetalLaneCount];
-    uint64_t sampledBefore[mrhiMetalLaneCount];
     uint64_t sampled[mrhiMetalLaneCount];
+    uint64_t sampledBefore[mrhiMetalLaneCount];
     uint32_t lastOf[MRHI_PASS_CLASSES];
     // The frame's barriers looked at so far, which are in the passes' order.
     uint32_t barrierAt;
