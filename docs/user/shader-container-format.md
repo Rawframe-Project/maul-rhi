@@ -1,6 +1,6 @@
 # Shader container format
 
-The byte layout of a shader container, version 4, for anyone writing a cook of their own instead of `tools/mrhi_container.py`. [Shaders and pipelines](shaders.md) explains what a container is for and how to make one with the library's tools.
+The byte layout of a shader container, versions 4 and 5, for anyone writing a cook of their own instead of `tools/mrhi_container.py`. [Shaders and pipelines](shaders.md) explains what a container is for and how to make one with the library's tools.
 
 ## Contents
 
@@ -14,6 +14,7 @@ The byte layout of a shader container, version 4, for anyone writing a cook of t
 - [The Metal map](#the-metal-map)
 - [The D3D12 map](#the-d3d12-map)
 - [Code sections](#code-sections)
+- [Float math](#float-math)
 - [Limits checked on a device](#limits-checked-on-a-device)
 - [The writer's placement rules](#the-writers-placement-rules)
 
@@ -30,7 +31,7 @@ The first 64 bytes:
 | Offset | Type | Field |
 |---|---|---|
 | 0 | 4 bytes | `MRSC` |
-| 4 | u32 | the format version, 4 |
+| 4 | u32 | the format version: 5 for a container with a [math section](#float-math), 4 for any other |
 | 8 | u64 | the container's size in bytes, which must be the size handed over |
 | 16 | 32 bytes | the SHA-256 digest of every byte from offset 48 to the end |
 | 48 | u32 | the number of sections, at most `MRHI_MAX_CONTAINER_SECTIONS` (64) |
@@ -70,6 +71,7 @@ A section holding its default is left out, and a reader gives an absent section 
 | 13 | metallib | optional | a Metal library of every entry point |
 | 14 | D3D12 map | with DXIL | where each binding lies in D3D12, and each entry's DXIL |
 | 15 | DXIL | optional | a DXIL container per entry point |
+| 16 | math | in a container of free float math | 8 bytes, as [below](#float-math) |
 
 The WGSL section is present exactly when no entry reads a heap or the view index and the SPIR-V does not declare `Int64`, since WGSL has none of them. The Metal map is present exactly when there is MSL, a metallib or both. A container without the code its driver needs is refused by that driver as unsupported.
 
@@ -201,6 +203,15 @@ A heap range, an unbounded array of descriptors the code reads from its register
 - **MSL, metallib, DXIL:** as their maps say.
 
 The library checks the structure; each driver's API checks the code itself when the driver makes its modules.
+
+## Float math
+
+A container says whether a driver may free the float math of its code, for all entry points alike. [Shaders](shaders.md#float-math-exact-or-free) says what that means to a program.
+
+- **Exact** is the default. The container has no math section and is of version 4.
+- **Free** math is said by the math section: the u32 1, then 4 zero bytes. The container is of version 5.
+
+The library reads both versions, so containers cooked before version 5 load as they are. A math section in version 4 and a version 5 without one are `mrhi_errorFormat`, so that a container keeps one encoding. A library that knows only version 4 refuses a free container with `mrhi_errorVersion`.
 
 ## Limits checked on a device
 

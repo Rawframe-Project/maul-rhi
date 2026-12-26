@@ -41,6 +41,9 @@ enum
     METALLIB,
 };
 
+// The version Assemble writes: 4, or 5 once AddMath appended a math section.
+static uint32_t s_version = 4;
+
 typedef struct Section
 {
     uint32_t type;
@@ -128,6 +131,7 @@ static inline uint8_t* Binding(uint32_t index, uint8_t table, uint16_t slot, mrh
 // code.
 static inline void Reset(void)
 {
+    s_version = 4;
     memset(s_sections, 0, sizeof(s_sections));
     s_sectionCount = DEFAULT_SECTIONS;
     for (uint32_t i = 0; i < DEFAULT_SECTIONS; ++i)
@@ -263,6 +267,16 @@ static inline void AddD3d12(void)
     s_sectionCount = s_d3d12Map + 2;
 }
 
+// Appends the section that says the float math is free, and the version that
+// goes with it.
+static inline void AddMath(void)
+{
+    s_sections[s_sectionCount] = (Section){.type = 16, .size = 8};
+    Put32(s_sections[s_sectionCount].bytes, 1);
+    ++s_sectionCount;
+    s_version = 5;
+}
+
 // Writes the digest of the container's bytes past it.
 static inline void Seal(void)
 {
@@ -277,7 +291,7 @@ static inline void Assemble(void)
 {
     memset(s_container, 0, sizeof(s_container));
     memcpy(s_container, "MRSC", 4);
-    Put32(s_container + 4, 4);
+    Put32(s_container + 4, s_version);
     uint32_t count = 0;
     for (uint32_t i = 0; i < s_sectionCount; ++i)
     {

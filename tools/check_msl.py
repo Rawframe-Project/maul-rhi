@@ -10,7 +10,8 @@
 # refused only at pipeline creation. This needs Xcode's metal compiler but
 # no GPU, and runs in CI before the macOS 15 cell builds (tools/ci_metal.sh,
 # docs/operations/checks.md). It names each refused entry with Metal's
-# errors, their lines in the entry's MSL.
+# errors, their lines in the entry's MSL. A container of free math, which has a
+# math section, is compiled with the options of that.
 #
 # A container is "MRSC", its version, its size and a digest, then its
 # section count at byte 48 and a table of 24-byte sections (type, offset,
@@ -30,10 +31,11 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mrhi_msl import METAL_FLAGS  # noqa: E402
 from shader_stamp import array_bytes  # noqa: E402
 
 FOLDERS = ("test/shaders", "samples/shaders")
-STRINGS, ENTRIES, METAL_MAP, MSL = 2, 3, 11, 12
+STRINGS, ENTRIES, METAL_MAP, MSL, MATH = 2, 3, 11, 12, 16
 ENTRY_BYTES = 48
 METAL_HEAD_BYTES = 8
 METAL_ENTRY_BYTES = 16
@@ -54,8 +56,8 @@ def sections(data):
 
 
 def entries(header):
-    """Each entry's name and MSL in a header's container: none when it
-    holds no container or no MSL."""
+    """Each entry's name and MSL in a header's container, and whether its
+    math is free: none when it holds no container or no MSL."""
     with open(os.path.join(ROOT, header), encoding="utf-8") as f:
         data = array_bytes(f.read())
     if data[:4] != b"MRSC":
@@ -69,18 +71,17 @@ def entries(header):
         name = found[STRINGS][u32(record, 4):u32(record, 4) + u32(record, 8)].decode()
         at = METAL_HEAD_BYTES + i * METAL_ENTRY_BYTES
         offset, length = u32(found[METAL_MAP], at), u32(found[METAL_MAP], at + 4)
-        out.append((name, found[MSL][offset:offset + length]))
+        out.append((name, found[MSL][offset:offset + length], MATH in found))
     return out
 
 
-def compile_msl(work, header, entry, code):
-    """Compiles one entry's MSL as the driver does, safe math: its errors."""
+def compile_msl(work, header, entry, code, free):
+    """Compiles one entry's MSL as the driver does: its errors."""
     path = os.path.join(work, f"{os.path.basename(header)}.{entry}.metal")
     with open(path, "wb") as f:
         f.write(code)
-    result = subprocess.run(["xcrun", "-sdk", "macosx", "metal", "-fmetal-math-mode=safe",
-                             "-fmetal-math-fp32-functions=precise", "-c", path,
-                             "-o", os.devnull], capture_output=True, text=True)
+    result = subprocess.run(["xcrun", "-sdk", "macosx", "metal", *METAL_FLAGS[free],
+                             "-c", path, "-o", os.devnull], capture_output=True, text=True)
     where = re.compile(re.escape(path) + r":(\d+):(\d+): error: (.*)")
     errors = [f"line {m.group(1)}, column {m.group(2)}: {m.group(3)}"
               for m in map(where.match, result.stderr.splitlines()) if m]
@@ -94,7 +95,7 @@ def main():
     if subprocess.run(["xcrun", "-sdk", "macosx", "-f", "metal"], capture_output=True).returncode:
         sys.exit("check_msl: no metal compiler; Xcode 26 and later fetch it with "
                  "xcodebuild -downloadComponent MetalToolchain")
-    jobs = [(header, entry, code) for header in headers for entry, code in entries(header)]
+    jobs = [(header, *entry) for header in headers for entry in entries(header)]
     if not jobs:
         sys.exit("check_msl: no container holds MSL")
     refused = 0
@@ -108,7 +109,8 @@ def main():
                     print(f"  {line}")
     if refused:
         sys.exit(f"check_msl: {refused} of {len(jobs)} entries' MSL does not compile")
-    print(f"check_msl: {len(jobs)} entries' MSL compiles")
+    free = sum(job[3] for job in jobs)
+    print(f"check_msl: {len(jobs)} entries' MSL compiles, {free} of them with free math")
 
 
 if __name__ == "__main__":

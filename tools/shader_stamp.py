@@ -19,9 +19,11 @@
 # header. It also refuses DXIL whose DXC flags lack -Gis, which keeps
 # DXC from marking the float math fast, and a container whose MSL for an
 # entry does not open with tools/mrhi_msl.py's FP_CONTRACT, which keeps
-# Metal from fusing multiplies and adds, even when the pins agree. The
-# self-test proves each of those fails on a copy of the tree, and that a
-# copy with CRLF line ends passes.
+# Metal from fusing multiplies and adds, even when the pins agree. In a
+# container that says its math is free, it refuses MSL that has it, or that
+# does not open with tools/mrhi_container.py's FREE_MARK. The self-test
+# proves each of those fails on a copy of the tree, and that a copy with
+# CRLF line ends passes.
 #
 # Standard library only.
 
@@ -39,6 +41,7 @@ import tempfile
 STAMP = re.compile(r"^// (inputs|tool|bytes) (.*)$", re.MULTILINE)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mrhi_dxil import DXC_FLAGS  # noqa: E402
+from mrhi_container import FREE_MARK  # noqa: E402
 from mrhi_msl import FP_CONTRACT  # noqa: E402
 import shader_tools  # noqa: E402
 # The stamp's lines of the family's DXC, which both generators pin
@@ -101,21 +104,24 @@ def array_bytes(text):
     return bytes(int(value, 16) for value in re.findall(r"0x([0-9A-Fa-f]{2})", body))
 
 
-# A container's section types and record sizes that msl_contracted reads
+# A container's section types and record sizes that msl_problem reads
 # (docs/user/shader-container-format.md).
 ENTRIES_SECTION = 3
 METAL_MAP_SECTION = 11
 MSL_SECTION = 12
+MATH_SECTION = 16
 ENTRY_BYTES = 48
 METAL_HEAD_BYTES = 8
 METAL_ENTRY_BYTES = 16
 
 
-def msl_contracted(data):
-    """Whether each entry's MSL of a container opens with FP_CONTRACT: true
-    for bytes that are no container, or a container without MSL."""
+def msl_problem(data):
+    """What is wrong with the MSL of a container, or None: each entry's opens
+    with FP_CONTRACT where the math is exact, and with FREE_MARK, and FP_CONTRACT
+    nowhere, where a section says that it is free. Bytes that are no container, and a
+    container without MSL, have no problem."""
     if data[:4] != b"MRSC":
-        return True
+        return None
     sections = {}
     for i in range(int.from_bytes(data[48:52], "little")):
         record = data[64 + i * 24:88 + i * 24]
@@ -124,16 +130,21 @@ def msl_contracted(data):
             record[16:24], "little")]
     msl = sections.get(MSL_SECTION)
     if not msl:
-        return True
-    head = FP_CONTRACT.encode()
+        return None
+    free = MATH_SECTION in sections
+    if free and FP_CONTRACT.strip().encode() in msl:
+        return (f"its math is free, and an entry's MSL has {FP_CONTRACT.strip()!r}, which keeps it "
+                "exact")
+    head = FREE_MARK if free else FP_CONTRACT.encode()
     metal = sections.get(METAL_MAP_SECTION, b"")
     for i in range(len(sections.get(ENTRIES_SECTION, b"")) // ENTRY_BYTES):
         at = METAL_HEAD_BYTES + i * METAL_ENTRY_BYTES
         offset = int.from_bytes(metal[at:at + 4], "little")
         length = int.from_bytes(metal[at + 4:at + 8], "little")
         if not msl[offset:offset + length].startswith(head):
-            return False
-    return True
+            return (f"an entry's MSL does not open with {head.decode().strip()!r}, as "
+                    f"tools/mrhi_msl.py writes it for {'free' if free else 'exact'} math")
+    return None
 
 
 def header_bytes(root, header):
@@ -174,9 +185,9 @@ def problems(root, units, tools, compare_inputs=True):
                 "-Gis" in line for line in flags):
             found.append((header, "flags", "its DXIL was compiled without -Gis, so DXC marked "
                           "its float math fast"))
-        if not msl_contracted(data):
-            found.append((header, "msl", "an entry's MSL does not open with "
-                          f"{FP_CONTRACT.strip()!r}, so Metal may fuse its multiplies and adds"))
+        wrong = msl_problem(data)
+        if wrong is not None:
+            found.append((header, "msl", wrong))
         if stamp["bytes"] != f"sha256:{hashlib.sha256(data).hexdigest()}":
             found.append((header, "bytes", "its bytes were edited"))
     return found
@@ -271,14 +282,29 @@ def self_test(root, copied, units_of, tools, parse, compare_inputs=True, cases=(
         with open(full, "w", encoding="utf-8", newline="") as f:
             f.write(text[:at + 2] + f"{value:02X}" + text[at + 4:])
 
-    def uncontracted(work, header, inputs):
+    def put(work, header, place, new):
+        """Writes bytes into a header's array at the place its bytes tell."""
         full = os.path.join(work, header)
         with open(full, encoding="utf-8") as f:
             text = f.read()
-        values = list(re.finditer(r"0x([0-9A-Fa-f]{2})", text[text.index("] = {"):]))
-        at = text.index("] = {") + values[array_bytes(text).index(FP_CONTRACT.encode())].start()
+        start = text.index("] = {")
+        values = list(re.finditer(r"0x([0-9A-Fa-f]{2})", text[start:]))
+        first = place(array_bytes(text))
+        for value, byte in zip(values[first:], new):
+            at = start + value.start()
+            text = text[:at] + f"0x{byte:02X}" + text[at + 4:]
         with open(full, "w", encoding="utf-8", newline="") as f:
-            f.write(text[:at] + "0x20" + text[at + 4:])
+            f.write(text)
+
+    def uncontracted(work, header, inputs):
+        put(work, header, lambda data: data.index(FP_CONTRACT.encode()), b" ")
+
+    def unmarked(work, header, inputs):
+        put(work, header, lambda data: data.index(FREE_MARK), b" ")
+
+    def contracted(work, header, inputs):
+        put(work, header, lambda data: data.index(b"#include <metal_stdlib>"),
+            FP_CONTRACT.encode())
 
     expect("the tree as committed", lambda work, header, inputs: None, set())
     expect("a changed input", lambda work, header, inputs: edit(work, inputs[0], b"", b"\n"),
@@ -294,13 +320,19 @@ def self_test(root, copied, units_of, tools, parse, compare_inputs=True, cases=(
                 if FP_CONTRACT.encode() in header_bytes(root, header)]
     if with_msl:
         expect("MSL without the contraction pragma", uncontracted, {"bytes", "msl"}, with_msl[0])
+    free = [i for i, (header, _) in enumerate(units_of(root))
+            if header_bytes(root, header)[:5] == b"MRSC\5"]
+    if free:
+        expect("free math whose MSL has the pragma", contracted, {"bytes", "msl"}, free[0])
+        expect("free math whose MSL does not say so", unmarked, {"bytes", "msl"}, free[0])
     for what, change, wanted in cases:
         expect(what, lambda work, header, inputs, change=change: change(work), wanted)
     for failure in failures:
         print(f"self-test: {failure}")
     if not failures:
         print("self-test: the check passes as committed and with CRLF, and fails on a changed "
-              "input, pin or header, DXIL without -Gis, or MSL without the contraction pragma; "
+              "input, pin or header, DXIL without -Gis, or MSL whose contraction pragma is not what "
+              "the container's math asks for; "
               "--skip-inputs is refused without --self-test"
               + "".join(f"; {what}: as wanted" for what, _, _ in cases))
     return 1 if failures else 0

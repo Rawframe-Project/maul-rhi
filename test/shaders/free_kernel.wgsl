@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sirac Ozmen
+//
+// The free_kernel container's WGSL: the entry of free_kernel.comp. WGSL has no
+// isnan and lets a browser assume that there is neither a NaN nor an infinity,
+// so the kernel looks at the bits.
+
+struct Values {
+    given: array<f32, 4>,
+    nans: u32,
+    infinities: u32,
+    sum: f32,
+    spare: u32,
+}
+
+@group(0) @binding(0) var<storage, read_write> values: Values;
+
+@compute @workgroup_size(1)
+fn cs() {
+    var nan = 0u;
+    var infinite = 0u;
+    for (var i = 0u; i < 4u; i++) {
+        let bits = bitcast<u32>(values.given[i]) & 0x7fffffffu;
+        nan |= select(0u, 1u << i, bits > 0x7f800000u);
+        infinite |= select(0u, 1u << i, bits == 0x7f800000u);
+    }
+    values.nans = nan;
+    values.infinities = infinite;
+    values.sum = (values.given[2] + values.given[3]) - values.given[3];
+}

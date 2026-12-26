@@ -94,7 +94,7 @@ static void TestDefault(void)
 // lies and whatever else is wrong with the table.
 static void TestTags(void)
 {
-    uint32_t unknown[] = {0, 16, 100, UINT32_MAX};
+    uint32_t unknown[] = {0, 17, 100, UINT32_MAX};
     for (size_t i = 0; i < sizeof(unknown) / sizeof(unknown[0]); ++i)
     {
         Reset();
@@ -124,7 +124,7 @@ static void TestHeader(void)
     Put32(s_container + 4, 3);
     CHECK(Parse() == mrhi_errorVersion, "the earlier version");
     Assemble();
-    Put32(s_container + 4, 5);
+    Put32(s_container + 4, 6);
     CHECK(Parse() == mrhi_errorVersion, "a later version");
     Assemble();
     Put32(s_container + 4, 0);
@@ -283,6 +283,50 @@ static void TestMeta(void)
     Reset();
     Put32(s_sections[META].bytes, 0);
     CHECK(Built() == mrhi_errorFormat, "a meta holding its default, which a writer leaves out");
+}
+
+// The math section says that the float math is free, in a container of version
+// 5, and is in none of version 4, whose math is exact. The digest tells the two
+// apart, so whatever a program or a driver keeps by it holds each by itself.
+static void TestMath(void)
+{
+    mrhiContainer exact;
+    mrhiContainer free;
+    Reset();
+    Assemble();
+    CHECK(mrhiParseContainer(s_container, s_size, &exact) == mrhi_success && !exact.freeMath,
+          "exact without the section");
+    Reset();
+    AddMath();
+    Assemble();
+    CHECK(mrhiParseContainer(s_container, s_size, &free) == mrhi_success && free.freeMath,
+          "free with it");
+    CHECK(memcmp(exact.digest, free.digest, MRHI_DIGEST_BYTES) != 0, "another digest");
+    s_version = 4;
+    CHECK(Built() == mrhi_errorFormat, "the section in version 4");
+    Reset();
+    s_version = 5;
+    CHECK(Built() == mrhi_errorFormat, "version 5 without it");
+    static const struct
+    {
+        size_t at;
+        uint8_t byte;
+    } kWrong[] = {{0, 0}, {0, 2}, {3, 1}, {4, 1}, {7, 1}};
+    for (size_t i = 0; i < sizeof(kWrong) / sizeof(kWrong[0]); ++i)
+    {
+        Reset();
+        AddMath();
+        s_sections[s_sectionCount - 1].bytes[kWrong[i].at] = kWrong[i].byte;
+        CHECK(Built() == mrhi_errorFormat, "another word than 1");
+    }
+    static const size_t kSizes[] = {4, 7, 9, 16};
+    for (size_t i = 0; i < sizeof(kSizes) / sizeof(kSizes[0]); ++i)
+    {
+        Reset();
+        AddMath();
+        s_sections[s_sectionCount - 1].size = kSizes[i];
+        CHECK(Built() == mrhi_errorFormat, "another size than 8 bytes");
+    }
 }
 
 // The sections fill the container: each starts where the one before
@@ -1910,6 +1954,7 @@ int main(int argc, char** argv)
     TestSections();
     TestLayout();
     TestMeta();
+    TestMath();
     TestEntries();
     TestInterfaces();
     TestVariables();

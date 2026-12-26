@@ -117,6 +117,7 @@ MINIMAL = {
         {"table": 2, "slot": 1, "kind": "storage_texture", "stages": ["compute"],
          "access": "read_only", "format": "rgba8_unorm", "view_dimension": "3d"},
     ]}, (), True),
+    "min_free_math": ({"math": "free", "entries": [VERTEX, FRAGMENT]}, (), True),
     "min_msl_only": ({"entries": [VERTEX, FRAGMENT]}, (), True),
     "min_dxil_only": ({"entries": [VERTEX, FRAGMENT]}, (), True),
     "min_metallib_only": ({"entries": [COMPUTE]}, (), True),
