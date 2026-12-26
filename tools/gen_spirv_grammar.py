@@ -41,9 +41,12 @@ HEAD = '''# SPDX-License-Identifier: MIT
 '''
 
 
-def kind_of(name, with_operands):
+def kind_of(name, enumerations, with_operands):
     if name in KINDS:
         return KINDS[name]
+    if name not in enumerations:
+        sys.exit(f"gen_spirv_grammar.py: {name}, a kind of operand this script does not know: "
+                 "say in KINDS what it is")
     return name if name in with_operands else "number"
 
 
@@ -55,9 +58,11 @@ def main():
     enumerations = [kind for kind in grammar["operand_kinds"] if "enumerants" in kind]
     with_operands = {kind["kind"] for kind in enumerations
                      if any("parameters" in value for value in kind["enumerants"])}
+    names = {kind["kind"] for kind in enumerations}
     shapes = {}
     for instruction in grammar["instructions"]:
-        shape = " ".join(kind_of(operand["kind"], with_operands) + operand.get("quantifier", "")
+        shape = " ".join(kind_of(operand["kind"], names, with_operands) +
+                         operand.get("quantifier", "")
                          for operand in instruction.get("operands", ()))
         shapes.setdefault(shape, set()).add(instruction["opcode"])
     text = HEAD.format(version=f"{grammar['major_version']}.{grammar['minor_version']}, "
@@ -81,7 +86,7 @@ def main():
             for value in kind["enumerants"]:
                 number = value["value"]
                 number = int(number, 0) if isinstance(number, str) else number
-                operands = " ".join(kind_of(operand["kind"], with_operands) +
+                operands = " ".join(kind_of(operand["kind"], names, with_operands) +
                                     operand.get("quantifier", "")
                                     for operand in value.get("parameters", ()))
                 if operands:
