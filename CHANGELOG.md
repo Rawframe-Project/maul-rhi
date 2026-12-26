@@ -5,6 +5,18 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.50.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.49.1...v0.50.0) (2026-12-26)
+
+
+### Added
+
+* **shader:** let a container free its float math ([#857](https://github.com/Rawframe-Project/maul-rhi/issues/857)) ([d08f19d](https://github.com/Rawframe-Project/maul-rhi/commit/d08f19d778bda1c384ff709f02ee91f58d8e90b4)), refs [#856](https://github.com/Rawframe-Project/maul-rhi/issues/856)
+
+
+### Changed
+
+* **tools:** merge blocks where the loop counters are taken out ([#851](https://github.com/Rawframe-Project/maul-rhi/issues/851)) ([9e20ac7](https://github.com/Rawframe-Project/maul-rhi/commit/9e20ac7247599e6654a3ca8457ce8ee8ae19ebe3)), refs [#837](https://github.com/Rawframe-Project/maul-rhi/issues/837)
+
 ## [0.49.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.49.0...v0.49.1) (2026-12-26)
 
 Times that a program reads from the GPU are right on AMD cards with Vulkan now, and
