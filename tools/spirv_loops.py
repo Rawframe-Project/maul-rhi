@@ -66,7 +66,9 @@ ANNOTATIONS = (5, 6, 71, 72, 332, 5632, 5633)
 LINES = (8, 317)
 STORAGE_FUNCTION = 7
 # Storage no shader writes while it runs: Input, Uniform and PushConstant.
-# (A buffer that a shader only reads may be written through another binding.)
+# (A buffer that a shader only reads may be written through another binding.
+# SPIR-V older than 1.3 may call a buffer that shaders write a Uniform too, by
+# BufferBlock; naga, whose counters alone are taken, never does.)
 UNWRITTEN = (1, 2, 9)
 # What gives the same value for the same operands: pointers and lengths of
 # buffers, of GLSL's functions the few below, conversions, vectors taken

@@ -27,10 +27,12 @@
 # nothing calls any more go. spirv-link then joins the two. Each half has its
 # own copy of the bindings' variables, as modules linked from single stages have.
 #
-# None of the passes does arithmetic, so what is marked NoContraction (GLSL's
-# and HLSL's precise) gives the same bits as before. What is not may give
-# others: a driver may fuse a multiply and an add, and now also where they stood
-# on two sides of a call. naga marks nothing.
+# None of the passes does arithmetic, so the module asks for the same bits as
+# before where it is marked NoContraction (GLSL's and HLSL's precise). Whether a
+# driver gives them, only a test on the card shows: one compiles such code
+# wrongly (docs/user/shaders.md). What is not marked may give others by right: a
+# driver may fuse a multiply and an add, and now also where they stood on two
+# sides of a call. naga marks nothing.
 #
 # naga gives workgroup arrays a stride, which the pinned SPIRV-Tools refuse.
 # tools/spirv_layouts.py takes it off first, in the whole module; every other
