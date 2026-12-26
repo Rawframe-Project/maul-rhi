@@ -85,7 +85,7 @@ pkg-config knows it as `maul-rhi`. Your own code can be C17 or C++17.
 | macOS, iOS | Metal |
 | The web | WebGPU, with Emscripten or Clang's `wasm32-wasi` |
 
-CI builds and tests every one of them.
+CI tests Vulkan on lavapipe, Direct3D 12 on WARP, Metal on the hosted Macs' GPUs and WebGPU in headless Chrome. Every night it adds the Android emulator and the iOS simulator. The simulator offers the library no graphics device, so CI draws nothing on iOS.
 
 ## Maul RHI or SDL's GPU API?
 
