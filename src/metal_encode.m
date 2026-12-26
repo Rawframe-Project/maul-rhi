@@ -106,6 +106,10 @@ static void EndEncoder(mrhiMetalEncoder* encoder)
     {
         [current popDebugGroup];
     }
+    if (encoder->render != nil && encoder->pass == encoder->lastRender)
+    {
+        [encoder->render updateFence:encoder->turn afterStages:MTLRenderStageVertex];
+    }
     [current endEncoding];
     encoder->render = nil;
     encoder->compute = nil;
@@ -344,6 +348,13 @@ static void StartRender(mrhiMetalEncoder* encoder)
         samples.endOfFragmentSampleIndex = end;
     }
     encoder->render = [encoder->commands renderCommandEncoderWithDescriptor:descriptor];
+    if (encoder->follows)
+    {
+        // Metal may run the vertices of a later frame's passes before those
+        // of a pass that still waits for something, and a large pass so gets
+        // before the small ones at a frame's end. The pixels still overlap.
+        [encoder->render waitForFence:encoder->turn beforeStages:MTLRenderStageVertex];
+    }
     Opened(encoder, encoder->render);
     mrhiMetalUseDeclared(encoder);
     if (pass->viewCount > 1)
