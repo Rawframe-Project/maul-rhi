@@ -10,7 +10,7 @@
 # code has to be given without calls.
 #
 # --entry names an entry point to inline, once for each. There is no way to say
-# all of them: other kernels measured there got slower, by up to a quarter, and
+# all of them: other kernels measured there got slower, by up to 28 %, and
 # a function that several entry points share is written out in each of them, so
 # a module of many may grow tenfold. Measure, and name those that gain.
 #
@@ -36,19 +36,27 @@
 # tools/spirv_layouts.py takes it off first, in the whole module; every other
 # rule is left to spirv-opt and spirv-val.
 #
+# --drop-loop-counters also takes out the counter naga puts into every loop,
+# in the named entry points and what they call, but only where the loop surely
+# ends (tools/spirv_loops.py says when). It prints how many of the loops that
+# were. The count keeps a driver from anything it might do with a loop that
+# never ends, so every other loop keeps its own.
+#
 # It then compares the outcome with the module it was given (problem) and
 # refuses it when
 # - a call of a named entry point is left;
 # - an entry point that was not named makes less or more calls than before;
 # - a float operation has no NoContraction that had it before, or an access or
-#   an image operation no NonUniform;
+#   an image operation no NonUniform, where the module says either at all;
 # - the entry points, what they say of their execution, the capabilities, the
 #   bindings, the locations or the specialization constants differ;
 # - a buffer's memory is laid out otherwise, in any stride or offset;
-# and when spirv-val refuses it. spirv-opt, spirv-link and spirv-val must be on
+# and when spirv-val refuses it. It reads each word by SPIR-V's own grammar
+# (tools/spirv_words.py) and refuses an instruction that has none. spirv-opt, spirv-link and spirv-val must be on
 # the path, from the SPIRV-Tools this release pins (tools/shader_tools.py).
 #
-# usage: mrhi_inline.py --entry NAME [--entry NAME]... SPIRV OUTPUT
+# usage: mrhi_inline.py --entry NAME [--entry NAME]... [--drop-loop-counters]
+#                       SPIRV OUTPUT
 #        mrhi_inline.py --self-test
 
 import argparse
@@ -62,6 +70,8 @@ from collections import Counter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shader_tools  # noqa: E402
 import spirv_layouts  # noqa: E402
+import spirv_loops  # noqa: E402
+import spirv_words  # noqa: E402
 
 PASSES = ("--eliminate-dead-branches", "--merge-return", "--inline-entry-points-exhaustive",
           "--eliminate-dead-functions")
@@ -74,7 +84,6 @@ OP_TYPES = range(19, 39)
 OP_TYPE_IMAGE = 25
 OP_TYPE_SAMPLER = 26
 OP_TYPE_SAMPLED_IMAGE = 27
-OP_TYPE_POINTER = 32
 OP_CONSTANT = 43
 OP_FUNCTION = 54
 OP_FUNCTION_END = 56
@@ -120,9 +129,11 @@ class Layouts:
         self.marks = {}
         self.known = {}
 
-    def note(self, opcode, operands):
-        if opcode in OP_TYPES:
-            self.types[operands[0]] = (opcode, operands[1:])
+    def note(self, opcode, operands, words):
+        if opcode in OP_TYPES and words.result != 0:
+            # With the places of the types and constants among them.
+            self.types[words.result] = (opcode, operands[1:],
+                                        {place - 2 for place, _ in words.uses})
         elif opcode == OP_CONSTANT and len(operands) == 3:
             self.values[operands[1]] = operands[2]
         elif (opcode == OP_DECORATE and operands[1] == spirv_layouts.ARRAY_STRIDE) or (
@@ -140,10 +151,7 @@ class Layouts:
         if ident not in self.types:
             return ("other",)
         if ident not in self.known:
-            opcode, operands = self.types[ident]
-            # Which of the operands name types or constants, by the kind.
-            named = {23: (0,), 24: (0,), 28: (0, 1), 29: (0,), 30: range(len(operands)),
-                     OP_TYPE_POINTER: (1,)}.get(opcode, ())
+            opcode, operands, named = self.types[ident]
             told = (opcode, tuple(sorted(self.marks.get(ident, ()))),
                     tuple(self.of(operand, (*above, ident)) if i in named else operand
                           for i, operand in enumerate(operands)))
@@ -173,13 +181,14 @@ class Module:
         self.interface["buffers' layouts"] = set()
         self.functions = {}
         self.wholes = {}
-        marked = {DECORATION_NO_CONTRACTION: set(), DECORATION_NON_UNIFORM: set()}
+        self.marked = marked = {DECORATION_NO_CONTRACTION: set(), DECORATION_NON_UNIFORM: set()}
         opaque = set()
         modes = []
         function = None
         layouts = Layouts()
+        reader = spirv_words.Reader()
         for opcode, operands in instructions(code):
-            layouts.note(opcode, operands)
+            layouts.note(opcode, operands, reader.read([opcode, *operands]))
             if opcode == OP_ENTRY_POINT:
                 self.entries[operands[1]] = (operands[0], text(operands[2:]))
             elif opcode in (OP_EXECUTION_MODE, OP_EXECUTION_MODE_ID):
@@ -202,12 +211,13 @@ class Module:
                 opaque.add(operands[0])
             elif function is not None and opcode in ARITHMETIC:
                 if operands[1] not in marked[DECORATION_NO_CONTRACTION]:
-                    function.loose[f"{ARITHMETIC[opcode]} lost their NoContraction"] += 1
+                    function.loose[DECORATION_NO_CONTRACTION,
+                                   f"{ARITHMETIC[opcode]} lost their NoContraction"] += 1
             elif function is not None and (opcode in SELECTING or
                                            (opcode == OP_LOAD and operands[0] in opaque)):
                 if operands[1] not in marked[DECORATION_NON_UNIFORM]:
-                    function.loose[f"{SELECTING.get(opcode, 'OpLoad')} lost their "
-                                   "NonUniform"] += 1
+                    function.loose[DECORATION_NON_UNIFORM,
+                                   f"{SELECTING.get(opcode, 'OpLoad')} lost their NonUniform"] += 1
         for opcode, operands in modes:
             # An id as an operand may get another number, so only their count.
             said = tuple(operands[1:]) if opcode == OP_EXECUTION_MODE else (operands[1],
@@ -231,6 +241,17 @@ class Module:
             self.wholes[function] = calls, loose
         return self.wholes[function]
 
+    def below(self, names):
+        """The functions of the named entry points and all they call."""
+        reached = set()
+        pending = [ident for ident, entry in self.entries.items() if entry[1] in names]
+        while pending:
+            function = pending.pop()
+            if function not in reached:
+                reached.add(function)
+                pending += self.functions[function].calls
+        return reached
+
 
 def instructions(code):
     """Each instruction's opcode and operands."""
@@ -249,10 +270,12 @@ def instructions(code):
 
 
 def read(code):
-    """The module, or Refused where an instruction is too short for what it
-    is."""
+    """The module, or Refused where an instruction does not fit SPIR-V's
+    grammar."""
     try:
         return Module(code)
+    except spirv_words.Unreadable as refusal:
+        raise Refused(str(refusal)) from None
     except (IndexError, struct.error):
         raise Refused("a damaged SPIR-V instruction") from None
 
@@ -297,8 +320,10 @@ def problem(before, after, names):
         if not named and calls != had:
             return f"entry point {entry[1]}, not to be inlined, has {calls} calls and had {had}"
         for what, count in loose.items():
-            if count > may[what]:
-                return f"in entry point {entry[1]}, {count - may[what]} {what}"
+            # The passes may write an instruction twice, which loses nothing
+            # where no instruction says it.
+            if count > may[what] and old.marked[what[0]]:
+                return f"in entry point {entry[1]}, {count - may[what]} {what[1]}"
     return None
 
 
@@ -326,9 +351,10 @@ def optimise(code, passes, path):
     run("spirv-opt", f"--target-env={ENVIRONMENT}", *passes, path + ".in", "-o", path)
 
 
-def inline(source, output, names):
+def inline(source, output, names, counters=True):
     """Writes the source with the calls of the named entry points in their
-    place, or raises Refused and writes nothing."""
+    place, and without counters where their loops surely end if those are not
+    to stay, or raises Refused and writes nothing."""
     pinned()
     with open(source, "rb") as file:
         before = file.read()
@@ -340,14 +366,22 @@ def inline(source, output, names):
         mended = spirv_layouts.drop_workgroup_layouts(before)
     except spirv_layouts.LayoutError as wrong:
         raise Refused(str(wrong)) from None
+
+    def of_named(code):
+        if counters:
+            return code
+        code, taken, loops = spirv_loops.drop_loop_counters(code, read(code).below(names))
+        print(f"{source}: {taken} of {loops} loops lost their counter")
+        return code
+
     with tempfile.TemporaryDirectory() as work:
         made = os.path.join(work, "inlined.spv")
         if entries == set(names):
-            optimise(mended, PASSES, made)
+            optimise(of_named(mended), PASSES, made)
         else:
             rest = os.path.join(work, "rest.spv")
             named = os.path.join(work, "named.spv")
-            optimise(only(mended, lambda name: name in names), PASSES, named)
+            optimise(of_named(only(mended, lambda name: name in names)), PASSES, named)
             optimise(only(mended, lambda name: name not in names), PASSES[-1:], rest)
             run("spirv-link", "--target-env", ENVIRONMENT, rest, named, "-o", made)
         run("spirv-val", "--target-env", ENVIRONMENT, made)
@@ -461,10 +495,15 @@ def self_test():
          module(INLINED), "a call of a function the module does not hold"),
         ("a damaged module", calling[:-2], calling, "not a whole SPIR-V module"),
         ("an instruction too short", calling, calling + struct.pack("<I", 1 << 16 | 15),
-         "a damaged SPIR-V instruction"),
+         "an instruction of opcode 15 that is too short"),
+        ("an instruction of no grammar", calling, calling + struct.pack("<I", 1 << 16 | 60000),
+         "opcode 60000"),
         ("an instruction past the end", calling, calling + struct.pack("<I", 5 << 16 | 1),
          "a damaged SPIR-V instruction"),
     )
+    # Where nothing is marked, an instruction written twice is no loss.
+    cases += (("a product written twice, none exact", module(CALLING),
+               module(INLINED.replace("133 1 62 6 6", "133 1 62 6 6\n    133 1 71 6 6")), None),)
     # Entry point b, which is not named, calls 30, and still does after.
     second = "54 1 20 0 2\n    56"
     keeps = "54 1 20 0 2\n    57 1 70 30\n    56"
@@ -490,6 +529,9 @@ def self_test():
         if told is not wanted and (wanted is None or told is None or not told.startswith(wanted)):
             print(f"mrhi_inline: {what}: told {told}, not {wanted}", file=sys.stderr)
             failed += 1
+    if Module(both).below(("b",)) != {20, 30} or Module(both).below(("a",)) != {10, 30, 31}:
+        print("mrhi_inline: the functions below an entry point are others", file=sys.stderr)
+        failed += 1
     one = Module(only(both, lambda name: name == "b"))
     if set(one.entries) != {20} or [mode[0][1] for mode in one.modes] != ["b"]:
         print("mrhi_inline: a module with one entry point alone is not that", file=sys.stderr)
@@ -505,11 +547,14 @@ def main():
     parser = argparse.ArgumentParser(prog="mrhi_inline.py")
     parser.add_argument("--entry", metavar="NAME", action="append", required=True,
                         help="an entry point to inline, once for each")
+    parser.add_argument("--drop-loop-counters", action="store_true",
+                        help="take naga's counters out of their loops that surely end")
     parser.add_argument("spirv", metavar="SPIRV")
     parser.add_argument("output", metavar="OUTPUT")
     arguments = parser.parse_args()
     try:
-        inline(arguments.spirv, arguments.output, tuple(arguments.entry))
+        inline(arguments.spirv, arguments.output, tuple(arguments.entry),
+               not arguments.drop_loop_counters)
     except (Refused, OSError) as refusal:
         sys.exit(f"mrhi_inline.py: {arguments.spirv}: {refusal}")
     return 0
