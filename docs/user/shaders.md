@@ -89,6 +89,7 @@ By default the math of a container is **exact**: the cook and the drivers keep e
 - **Metal** on macOS 15 and iOS 18 and later compiles free MSL in its relaxed mode with its fast functions, on Apple's own GPUs. Numbers too small for the normal form may be flushed to zero in either math (section 8.1).
 - **Metal on a Mac with another GPU** compiles it as exact, since Apple describes the relaxed mode for its own GPUs alone.
 - **Metal before those** has only fast math, which assumes that there is no NaN, or none of it. So the MSL of a free container is compiled as exact there: right, and as slow as that of an exact one.
+- **Neither of these two** gives a free container the bits of an exact one. Its MSL lacks the pragma that keeps a multiply and an add apart, so Metal may still fuse them.
 - **Direct3D 12, Vulkan and WebGPU** get the same code as for an exact container today. On Vulkan a driver may fuse what is not marked `precise` in any container.
 - **A metallib** has to be compiled for its container's math: for free math with `xcrun metal -fmetal-math-mode=relaxed -fmetal-math-fp32-functions=fast -fpreserve-invariance`. The library cannot tell which a metallib was compiled with, and takes it as it is on every system and GPU. Without the last flag Metal ignores the mark on a position, in exact math too.
 
