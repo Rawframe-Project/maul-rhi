@@ -677,6 +677,7 @@ static Case s_cases[] = {
     {"api.cache_import", 0, 0},
     {"api.queries", 0, 0},
     {"api.pass_timestamps", 0, 0},
+    {"api.resolve_read", 0, 0},
     {"api.statistics", 0, 0},
     {"api.notification_wait", 0, 0},
     {"api.shared_textures", 0, 0},
@@ -4085,6 +4086,103 @@ static void CheckQueries(Scene* scene, bool timestamps)
           "destroyed");
 }
 
+static mrhiResourceId Declared(mrhiDevice* device, uint64_t size)
+{
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = size;
+    mrhiResourceId buffer = {0};
+    CHECK(mrhiDeclareBuffer(device, &def, &buffer) == mrhi_success, "a declared buffer");
+    return buffer;
+}
+
+// One frame that fills a buffer with ones, writes two queries of a set around
+// a pass that draws, resolves them over the ones and reads them in the next
+// pass. Behind them the set's third query, which nothing writes, is resolved
+// over one that was. Whether the read gave two values and then 0.
+static bool ResolvesBeforeRead(Scene* scene, mrhiQuerySetId set, bool timestamps)
+{
+    mrhiDevice* device = scene->device;
+    BeginScene(scene);
+    const mrhiResourceId r = Declared(device, 512);
+    mrhiAccess fill = Whole(r, mrhi_accessCopyDestination);
+    mrhiPassId filled = CopyPass(device, &fill, 1);
+    mrhiAccess draws[3] = {Whole(scene->u, mrhi_accessUniform),
+                           Whole(scene->d, mrhi_accessStorageReadWrite),
+                           Whole(scene->w, mrhi_accessSampled)};
+    mrhiPassDef def = DrawDef(scene, draws);
+    if (timestamps)
+    {
+        def.timestampQuerySet = set;
+        def.timestampBegin = 0;
+        def.timestampEnd = 1;
+    }
+    else
+    {
+        def.occlusionQuerySet = set;
+    }
+    mrhiPassId draw = {0};
+    CHECK(mrhiAddPass(device, &def, &draw) == mrhi_success, "a pass with queries");
+    mrhiAccess resolves = Whole(r, mrhi_accessQueryResolve);
+    mrhiPassId resolve = CopyPass(device, &resolves, 1);
+    mrhiAccess reads = Whole(r, mrhi_accessCopySource);
+    mrhiPassId read = CopyPass(device, &reads, 1);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    uint64_t values[33];
+    memset(values, 0xFF, sizeof(values));
+    CHECK(mrhiPass_Begin(device, filled) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, filled, r, 0, values, sizeof(values)) == mrhi_success &&
+              mrhiPass_End(device, filled) == mrhi_success &&
+              mrhiPass_Begin(device, draw) == mrhi_success,
+          "filled");
+    for (uint32_t query = 0; query < 2; ++query)
+    {
+        CHECK(timestamps || mrhiPass_BeginOcclusionQuery(device, draw, query) == mrhi_success,
+              "a query begun");
+        DrawWith(scene, draw, scene->draw, 2);
+        CHECK(timestamps || mrhiPass_EndOcclusionQuery(device, draw) == mrhi_success,
+              "a query ended");
+    }
+    mrhiRequestId request = {0};
+    CHECK(mrhiPass_End(device, draw) == mrhi_success &&
+              mrhiPass_Begin(device, resolve) == mrhi_success &&
+              mrhiPass_ResolveQueries(device, resolve, set, 0, 1, r, 256) == mrhi_success &&
+              mrhiPass_ResolveQueries(device, resolve, set, 2, 1, r, 256) == mrhi_success &&
+              mrhiPass_ResolveQueries(device, resolve, set, 0, 2, r, 0) == mrhi_success &&
+              mrhiPass_End(device, resolve) == mrhi_success &&
+              mrhiPass_Begin(device, read) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, r, 0, sizeof(values), &request) == mrhi_success &&
+              mrhiPass_End(device, read) == mrhi_success,
+          "resolved and read");
+    Finish(device, 1);
+    size_t size = 0;
+    CHECK(mrhiRequest_TakeReadback(device, request, values, sizeof(values), &size) ==
+                  mrhi_success &&
+              size == sizeof(values),
+          "the values");
+    return !s_runs || (values[0] != 0 && values[0] != UINT64_MAX && values[1] != 0 &&
+                       values[1] != UINT64_MAX && values[32] == 0);
+}
+
+// A pass that reads what the pass before it resolved gets the queries'
+// values. A driver may resolve in a shader, which a copy can overtake where
+// the barrier between them names only copies.
+static void CheckResolveRead(Scene* scene, bool timestamps)
+{
+    for (int kind = 0; kind < (timestamps ? 2 : 1); ++kind)
+    {
+        mrhiQuerySetId set =
+            MakeQuerySet(scene->device, kind == 0 ? mrhi_queryOcclusion : mrhi_queryTimestamp, 3);
+        uint32_t early = 0;
+        for (uint32_t frame = 0; frame < 16; ++frame)
+        {
+            early += ResolvesBeforeRead(scene, set, kind == 1) ? 0 : 1;
+        }
+        CHECK(early == 0, kind == 0 ? "occlusion queries resolved before they are read"
+                                    : "timestamps resolved before they are read");
+        CHECK(mrhiDestroyQuerySet(scene->device, set) == mrhi_success, "destroyed");
+    }
+}
+
 // The placed checks' vertices: a spare, a quad at depth 0.5 drawn
 // indexed from vertex 1, and triangles over the target at the far plane
 // and at 0.4.
@@ -4094,15 +4192,6 @@ static const float kPlaced[11][4] = {
     {3.0f, -1.0f, 1.0f, 1.0f}, {-1.0f, 3.0f, 1.0f, 1.0f},  {-1.0f, -1.0f, 0.4f, 1.0f},
     {3.0f, -1.0f, 0.4f, 1.0f}, {-1.0f, 3.0f, 0.4f, 1.0f},
 };
-
-static mrhiResourceId Declared(mrhiDevice* device, uint64_t size)
-{
-    mrhiBufferDef def = mrhiDefaultBufferDef();
-    def.size = size;
-    mrhiResourceId buffer = {0};
-    CHECK(mrhiDeclareBuffer(device, &def, &buffer) == mrhi_success, "a declared buffer");
-    return buffer;
-}
 
 // A pass drawing the target and a declared depth and stencil texture,
 // loading both or clearing them, with the scene's accesses and a vertex
@@ -6942,6 +7031,7 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     RUN("binding.culling", CheckCulling(&scene));
     RUN("binding.culled_draw", CheckCulledDraw(&scene));
     RUN("api.queries", CheckQueries(&scene, timestamps));
+    RUN("api.resolve_read", CheckResolveRead(&scene, timestamps));
     if (timestamps)
     {
         RUN("api.pass_timestamps", CheckPassTimestamps(&scene));

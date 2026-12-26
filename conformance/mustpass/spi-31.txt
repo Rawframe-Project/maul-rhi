@@ -9,6 +9,7 @@ api.built_pipelines
 api.cache_import
 api.queries
 api.pass_timestamps
+api.resolve_read
 api.statistics
 api.notification_wait
 api.shared_textures
