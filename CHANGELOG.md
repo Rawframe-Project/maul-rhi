@@ -9,7 +9,8 @@ may change the API, the ABI and every data format.
 
 On a Mac, shaders that only draw can take a third to a half less of a picture's time: a
 container can now say that its float math need not be exact. Containers that do not say
-so keep their bytes and their results.
+so keep their bytes and are computed as before, but for positions marked `invariant` on
+Metal (below).
 
 **Free float math.** `"math": "free"` in a container's reflection lets a driver regroup
 and fuse its float math and use faster functions. On Metal, with macOS 15 or iOS 18 and
@@ -24,15 +25,18 @@ country, and from 43.9 to 21.4 in a tunnel. Its still pictures differ by more th
   the depth another wrote, and free the programs of both passes or of neither.
 - **NaN and infinity stay on Metal,** so a shader may still look for them.
 - **Elsewhere nothing is gained yet.** Direct3D 12, Vulkan and the web run the same code
-  as for an exact container. Older Apple systems and Macs with another GPU than Apple's
-  compile a free container as exact, but may still fuse a multiply and an add in it, so
-  its bits can differ from those of an exact one there too.
+  as for an exact container. On Direct3D 12 the compiler's freer mode can drop a shader's
+  test for NaN, so the cook leaves it off. Older Apple systems and Macs with another GPU
+  than Apple's compile a free container as exact, but may still fuse a multiply and an
+  add in it, so its bits can differ from those of an exact one there too.
 - **A metallib** you bring for a free container needs other compiler flags. The guide to
   shaders gives them, with the rest of what free math may change.
 
 **Invariant positions on Metal.** The mark counts in exact containers too now: the driver
-compiles them with `preserveInvariance`, without which Metal may ignore it. A metallib of
-your own with marked positions needs the flag `-fpreserve-invariance`, exact or free.
+compiles them with `preserveInvariance`, without which Metal may ignore it. So marked
+positions can move in their last bits. In a game's still pictures no pixel changed by more
+than 1 of 255, and the time stayed the same. A metallib of your own with marked positions
+needs the flag `-fpreserve-invariance`, exact or free.
 
 **`tools/mrhi_inline.py --drop-loop-counters` gains more.** With it the tool also joins
 the blocks that the inlining leaves in a row. A cloth kernel of 65,536 particles on a
@@ -46,9 +50,10 @@ container is of version 5, and a library before this release refuses it with
 **Tools that read containers** and expect version 4, or Metal source that opens with
 `#pragma clang fp contract(off)`, have to know the free ones, which have neither.
 
-**Drivers built outside the tree** need to be built again: the SPI is version 32. A
-parsed container has a new field, `freeMath`, and there is one conformance case more to
-pass, `binding.free_math`.
+**Drivers built outside the tree** need to be built again: the SPI is version 32, and one
+built for 31 is refused with `mrhi_errorVersion` until then. A parsed container has a new
+field, `freeMath`; a driver that ignores it is still right, and only gains nothing. There
+is one conformance case more to pass, `binding.free_math`.
 
 ### Added
 
