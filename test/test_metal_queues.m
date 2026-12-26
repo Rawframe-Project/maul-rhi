@@ -77,6 +77,7 @@ typedef void (*CommitFn)(id, SEL);
 typedef id (*EncoderFn)(id, SEL);
 typedef id (*ComputeFn)(id, SEL, MTLDispatchType);
 typedef id (*RenderFn)(id, SEL, MTLRenderPassDescriptor*);
+typedef void (*FenceFn)(id, SEL, id<MTLFence>, MTLRenderStages);
 typedef id (*TimedComputeFn)(id, SEL, MTLComputePassDescriptor*);
 typedef id (*TimedBlitFn)(id, SEL, MTLBlitPassDescriptor*);
 
@@ -88,6 +89,8 @@ static Method s_commitMethod;
 static Method s_computeMethod;
 static Method s_blitMethod;
 static Method s_renderMethod;
+static Method s_fenceWaitMethod;
+static Method s_fenceUpdateMethod;
 static Method s_timedComputeMethod;
 static Method s_timedBlitMethod;
 static EventFn s_wait;
@@ -96,6 +99,8 @@ static CommitFn s_commit;
 static ComputeFn s_compute;
 static EncoderFn s_blit;
 static RenderFn s_render;
+static FenceFn s_fenceWait;
+static FenceFn s_fenceUpdate;
 static TimedComputeFn s_timedCompute;
 static TimedBlitFn s_timedBlit;
 static Seen s_seen[BUFFERS];
@@ -105,6 +110,19 @@ static uint32_t s_commitCount;
 // command buffer in another of a class that may inherit the same methods,
 // so only calls on objects of this very class are the library's.
 static Class s_class;
+// The class of its render encoders, and what those did with a fence, in
+// order: the encoder, whether it waited or updated, and the stages.
+typedef struct Fenced
+{
+    const void* encoder;
+    const void* fence;
+    bool waits;
+    MTLRenderStages stages;
+} Fenced;
+
+static Class s_renderClass;
+static Fenced s_fenced[BUFFERS];
+static uint32_t s_fencedCount;
 // The failures before the hooks went in.
 static int s_failuresBefore;
 
@@ -203,14 +221,52 @@ static id BlitHook(id self, SEL command)
     return s_blit(self, command);
 }
 
+// Swaps a method of a class, keeping the one it was.
+static Method Swap(Class class_, SEL selector, IMP hook, IMP* was)
+{
+    Method method = class_getInstanceMethod(class_, selector);
+    *was = method_setImplementation(method, hook);
+    return method;
+}
+
+static void NoteFence(id self, id<MTLFence> fence, bool waits, MTLRenderStages stages)
+{
+    if (object_getClass(self) == s_renderClass && s_fencedCount < BUFFERS)
+    {
+        s_fenced[s_fencedCount++] = (Fenced){(const void*)self, (const void*)fence, waits, stages};
+    }
+}
+
+static void FenceWaitHook(id self, SEL command, id<MTLFence> fence, MTLRenderStages stages)
+{
+    NoteFence(self, fence, true, stages);
+    s_fenceWait(self, command, fence, stages);
+}
+
+static void FenceUpdateHook(id self, SEL command, id<MTLFence> fence, MTLRenderStages stages)
+{
+    NoteFence(self, fence, false, stages);
+    s_fenceUpdate(self, command, fence, stages);
+}
+
+// The render encoders' class is known with the first of them.
 static id RenderHook(id self, SEL command, MTLRenderPassDescriptor* descriptor)
 {
     Seen* seen = See(self);
+    id encoder = s_render(self, command, descriptor);
     if (seen != nullptr)
     {
         ++seen->render;
+        if (s_fenceWaitMethod == nullptr)
+        {
+            s_renderClass = object_getClass(encoder);
+            s_fenceWaitMethod = Swap(s_renderClass, @selector(waitForFence:beforeStages:),
+                                     (IMP)FenceWaitHook, (IMP*)&s_fenceWait);
+            s_fenceUpdateMethod = Swap(s_renderClass, @selector(updateFence:afterStages:),
+                                       (IMP)FenceUpdateHook, (IMP*)&s_fenceUpdate);
+        }
     }
-    return s_render(self, command, descriptor);
+    return encoder;
 }
 
 // A timed pass's encoders are opened from a descriptor.
@@ -234,20 +290,13 @@ static id TimedBlitHook(id self, SEL command, MTLBlitPassDescriptor* descriptor)
     return s_timedBlit(self, command, descriptor);
 }
 
-// Swaps a method of the command buffers' class, keeping the one it was.
-static Method Swap(Class class_, SEL selector, IMP hook, IMP* was)
-{
-    Method method = class_getInstanceMethod(class_, selector);
-    *was = method_setImplementation(method, hook);
-    return method;
-}
-
 // Wraps the methods of the class of the device's command buffers, and
 // forgets what was seen before.
 static void Hook(mrhiDevice* device)
 {
     s_seenCount = 0;
     s_commitCount = 0;
+    s_fencedCount = 0;
     s_failuresBefore = s_failures;
     void* native = nullptr;
     void* queue = nullptr;
@@ -318,6 +367,12 @@ static void Unhook(void)
     method_setImplementation(s_timedComputeMethod, (IMP)s_timedCompute);
     method_setImplementation(s_timedBlitMethod, (IMP)s_timedBlit);
     s_commitMethod = nullptr;
+    if (s_fenceWaitMethod != nullptr)
+    {
+        method_setImplementation(s_fenceWaitMethod, (IMP)s_fenceWait);
+        method_setImplementation(s_fenceUpdateMethod, (IMP)s_fenceUpdate);
+        s_fenceWaitMethod = nullptr;
+    }
 }
 
 // The committed command buffers on a lane (-1 for any), in the order
@@ -858,6 +913,63 @@ static void CheckTimedFrames(mrhiDevice* device, mrhiBufferId buffer,
     CHECK(mrhiDestroyQuerySet(device, times) == mrhi_success, "the set ended");
 }
 
+// Runs a frame of passes that clear a target each, none for a frame that
+// draws nothing.
+static void RunTargets(mrhiDevice* device, mrhiBufferId buffer, uint32_t count,
+                       mrhiComputePipelineId pipeline)
+{
+    (void)Begin(device, buffer);
+    mrhiPassId passes[4] = {{0}};
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        mrhiTextureDef texture = mrhiDefaultTextureDef();
+        texture.format = mrhi_formatRgba8Unorm;
+        texture.width = 4;
+        texture.height = 4;
+        mrhiResourceId target = {0};
+        CHECK(mrhiDeclareTexture(device, &texture, &target) == mrhi_success, "a target");
+        mrhiPassDef def = mrhiDefaultPassDef();
+        def.neverCull = true;
+        def.colorTargets[0] = (mrhiColorTarget){.resource = target, .load = mrhi_loadClear};
+        def.colorTargetCount = 1;
+        CHECK(mrhiAddPass(device, &def, &passes[i]) == mrhi_success, "a pass with a target");
+    }
+    mrhiPassId last = AddPass(device, mrhi_passGraphics, nullptr, false);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the frame compiled");
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        CHECK(mrhiPass_Begin(device, passes[i]) == mrhi_success &&
+                  mrhiPass_End(device, passes[i]) == mrhi_success,
+              "cleared");
+    }
+    Dispatch(device, last, pipeline);
+    Finish(device);
+}
+
+// The vertices of a frame's passes wait for those of the last pass with
+// targets before the frame, and for nothing else: a frame updates the fence
+// once, in its last such pass, after the vertices.
+static void CheckTurn(mrhiDevice* device, mrhiBufferId buffer, mrhiComputePipelineId pipeline)
+{
+    RunTargets(device, buffer, 1, pipeline);
+    Hook(device);
+    RunTargets(device, buffer, 3, pipeline);
+    RunTargets(device, buffer, 0, pipeline);
+    RunTargets(device, buffer, 1, pipeline);
+    // Three waits and an update, then a wait and an update.
+    const bool waits[] = {true, true, true, false, true, false};
+    CHECK(s_fencedCount == 6, "a wait in each pass with targets, an update in each frame");
+    for (uint32_t i = 0; i < s_fencedCount && i < 6; ++i)
+    {
+        CHECK(s_fenced[i].waits == waits[i] && s_fenced[i].stages == MTLRenderStageVertex &&
+                  s_fenced[i].fence == s_fenced[0].fence,
+              "the vertices of one frame after those of the frame before");
+    }
+    CHECK(s_fencedCount == 6 && s_fenced[3].encoder == s_fenced[2].encoder,
+          "the frame's last pass with targets updates");
+    Unhook();
+}
+
 static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
@@ -891,6 +1003,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     CheckGraphics(device, buffer);
     CheckNative(device, buffer);
     CheckCrossed(device);
+    CheckTurn(device, buffer, pipeline);
     if (features.timestampQuery)
     {
         CheckTimedFrames(device, buffer, pipeline);
