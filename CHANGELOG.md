@@ -5,6 +5,66 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.50.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.49.1...v0.50.0) (2026-12-26)
+
+On a Mac, shaders that only draw can take a third to a half less of a picture's time: a
+container can now say that its float math need not be exact. Containers that do not say
+so keep their bytes and are computed as before, but for positions marked `invariant` on
+Metal (below).
+
+**Free float math.** `"math": "free"` in a container's reflection lets a driver regroup
+and fuse its float math and use faster functions. On Metal, with macOS 15 or iOS 18 and
+later, a game's scene at 1080p on an M5 Pro went from 23.4 to 14.2 ms a picture in open
+country, and from 43.9 to 21.4 in a tunnel. Its still pictures differ by more than 2 of
+255 in at most 33 of 2 million pixels.
+
+- **Exact stays the default.** Leave it for kernels whose results have to match a
+  reference or another card, and put those in containers of their own.
+- **Positions marked `invariant` stay the same between two pipelines** that compute them
+  by the same terms, when both are of the same math. Mark them where one pass tests for
+  the depth another wrote, and free the programs of both passes or of neither.
+- **NaN and infinity stay on Metal,** so a shader may still look for them.
+- **Elsewhere nothing is gained yet.** Direct3D 12, Vulkan and the web run the same code
+  as for an exact container. On Direct3D 12 the compiler's freer mode can drop a shader's
+  test for NaN, so the cook leaves it off. Older Apple systems and Macs with another GPU
+  than Apple's compile a free container as exact, but may still fuse a multiply and an
+  add in it, so its bits can differ from those of an exact one there too.
+- **A metallib** you bring for a free container needs other compiler flags. The guide to
+  shaders gives them, with the rest of what free math may change.
+
+**Invariant positions on Metal.** The mark counts in exact containers too now: the driver
+compiles them with `preserveInvariance`, without which Metal may ignore it. So marked
+positions can move in their last bits. In a game's still pictures no pixel changed by more
+than 1 of 255, and the time stayed the same. A metallib of your own with marked positions
+needs the flag `-fpreserve-invariance`, exact or free.
+
+**`tools/mrhi_inline.py --drop-loop-counters` gains more.** With it the tool also joins
+the blocks that the inlining leaves in a row. A cloth kernel of 65,536 particles on a
+GeForce RTX 5080 took 4.6 ms with the counters out alone and takes 2.6 to 2.8 now. That
+is one kernel on one card, so measure yours.
+
+**What has to be cooked again.** Nothing. Containers of version 4 load as before. A free
+container is of version 5, and a library before this release refuses it with
+`mrhi_errorVersion`: update the library first, then cook.
+
+**Tools that read containers** and expect version 4, or Metal source that opens with
+`#pragma clang fp contract(off)`, have to know the free ones, which have neither.
+
+**Drivers built outside the tree** need to be built again: the SPI is version 32, and one
+built for 31 is refused with `mrhi_errorVersion` until then. A parsed container has a new
+field, `freeMath`; a driver that ignores it is still right, and only gains nothing. There
+is one conformance case more to pass, `binding.free_math`.
+
+### Added
+
+* **shader:** a container can free its float math, and Metal keeps positions marked invariant
+  ([#857](https://github.com/Rawframe-Project/maul-rhi/issues/857)) ([d08f19d](https://github.com/Rawframe-Project/maul-rhi/commit/d08f19d778bda1c384ff709f02ee91f58d8e90b4)), refs [#856](https://github.com/Rawframe-Project/maul-rhi/issues/856)
+
+### Changed
+
+* **tools:** `mrhi_inline.py --drop-loop-counters` also merges the blocks that inlining leaves in a row
+  ([#851](https://github.com/Rawframe-Project/maul-rhi/issues/851)) ([9e20ac7](https://github.com/Rawframe-Project/maul-rhi/commit/9e20ac7247599e6654a3ca8457ce8ee8ae19ebe3)), refs [#837](https://github.com/Rawframe-Project/maul-rhi/issues/837)
+
 ## [0.49.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.49.0...v0.49.1) (2026-12-26)
 
 Times that a program reads from the GPU are right on AMD cards with Vulkan now, and
