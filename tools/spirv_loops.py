@@ -172,14 +172,24 @@ class Loops:
                     y[0] == OP_STORE and y[1] == pointer
                     for label in inside for y in function.blocks[label])
             if chain is not None and chain[0] in OP_ACCESS_CHAIN:
-                return self.storage.get(chain[3]) in UNWRITTEN and self.each(function, inside,
-                                                                            pointer, depth)
+                return (self.storage.get(self.root(function, chain)) in UNWRITTEN and
+                        self.each(function, inside, pointer, depth))
             return self.storage.get(pointer) in UNWRITTEN
         if x[0] == OP_EXT_INST and x[4] not in LEAST_OR_MOST:
             return False
         # A buffer's length by its pointer, which is steady as a chain's
         # base and indices are.
         return x[0] in STEADY and self.each(function, inside, ident, depth)
+
+    def root(self, function, chain):
+        """What a chain starts from, through the chains it stands on, whose
+        own indices `each` asks for."""
+        for _ in range(8):
+            base = function.defined.get(chain[3])
+            if base is None or base[0] not in OP_ACCESS_CHAIN:
+                return chain[3]
+            chain = base
+        return None
 
     def each(self, function, inside, ident, depth):
         """Whether all that an instruction uses is steady."""
@@ -516,6 +526,17 @@ CASES = (
      ("61 2 71 41", "61 2 83 22\n    65 25 80 26 83\n    68 2 71 80 0")),
     ("the bound the same by a chain on a chain", False,
      ("61 2 71 41", "61 2 83 22\n    65 25 80 26 83\n    65 25 81 80 10\n    68 2 71 81 0")),
+    ("the bound a uniform's member, by a chain on a chain", True,
+     ("61 2 71 41", "65 9 80 20 10\n    65 9 81 80 11\n    61 2 71 81")),
+    ("the same, the first chain before the loop", True,
+     ("59 8 42 7 19", "59 8 42 7 19\n    65 9 80 20 10"),
+     ("61 2 71 41", "65 9 81 80 11\n    61 2 71 81")),
+    ("a uniform's member another turn chooses in the first chain", False,
+     ("61 2 71 41", "61 2 83 22\n    65 9 80 20 83\n    65 9 81 80 11\n    61 2 71 81")),
+    ("a member of a buffer, which may change, by a chain on a chain", False,
+     ("61 2 71 41", "65 21 80 22 10\n    65 21 81 80 11\n    61 2 71 81")),
+    ("a member of a parameter's pointer, by a chain on a chain", False,
+     ("61 2 71 41", "65 9 80 31 10\n    65 9 81 80 11\n    61 2 71 81")),
     ("the variable given to a call", False, ("248 55\n", "248 55\n    57 1 80 30 40\n")),
     ("a branch before the test", False,
      ("61 2 70 40", "247 55 0\n    250 72 55 58\n    248 58\n    61 2 70 40")),
