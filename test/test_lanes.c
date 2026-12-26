@@ -589,8 +589,7 @@ static mrhiPassId PartPass(mrhiPassClass passClass, mrhiResourceId texture, mrhi
 // A transfer pass goes with the passes that use the part of a texture it
 // writes, and keeps its own class where they use others, as when a mip or a
 // layer is streamed into a texture in use. A 3D texture's slices are one
-// part. A copy that feeds the part goes along, one that feeds another does
-// not.
+// part.
 static void TestTransferParts(void)
 {
     Open();
