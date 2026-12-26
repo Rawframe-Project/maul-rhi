@@ -33,6 +33,8 @@ It helps some kernels and harms others, so measure, and name only those that gai
 | Rigid bodies being made | | 22 % slower |
 | Hulls on a sphere | | 28 % slower |
 
+Do not read back from a buffer what the same invocation has just stored there, but keep it in a variable: with the calls in place, NVIDIA's driver 617.14 gave such a read in one kernel the value from before the store.
+
 **Run your tests on the card again** with the inlined code, not only in software. A driver compiles one large function otherwise than many small ones, and may get it wrong: on the card above one test of one library, of particle chains held to another emitter's particles, was 0.013 off with the calls in place and right with them left, though every operation was marked `NoContraction`, while Mesa's lavapipe gave the right numbers with the same inlined module. Every other test there kept its numbers.
 
 The code grows as well, since a function that many entry points share is written out in each: 35 kernels inlined whole went from 2 to 23 MB of SPIR-V, and the pipeline cache from 33 to 241 MB.
