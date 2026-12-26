@@ -138,6 +138,50 @@ static void MoveScratch(mrhiD3d12Recorder* recorder, D3D12_RESOURCE_STATES state
     }
 }
 
+// Makes a kernel at its first use: whether D3D12 made it, now or before. One
+// refused is not tried again, since it costs a compile, and a driver that
+// fails on a program may do worse the next time.
+MRHI_NODISCARD static bool Make(const mrhiD3d12Recorder* recorder, mrhiD3d12Kernel* kernel)
+{
+    if (kernel->state != nullptr || kernel->refused)
+    {
+        return kernel->state != nullptr;
+    }
+    ID3D12Device* device = recorder->device;
+    if (SUCCEEDED(ID3D12Device_CreateRootSignature(device, 0, kernel->dxil, kernel->bytes,
+                                                   &IID_ID3D12RootSignature,
+                                                   (void**)&kernel->root)))
+    {
+        const D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {
+            .pRootSignature = kernel->root,
+            .CS = {kernel->dxil, kernel->bytes},
+        };
+        if (FAILED(ID3D12Device_CreateComputePipelineState(device, &desc, &IID_ID3D12PipelineState,
+                                                           (void**)&kernel->state)))
+        {
+            kernel->state = nullptr;
+        }
+    }
+    kernel->refused = kernel->state == nullptr;
+    return !kernel->refused;
+}
+
+// Sets a kernel on the list, which the pass's first pipeline replaces, and
+// the next compute pipeline's own root signature: false, failing the frame,
+// when D3D12 does not make it.
+MRHI_NODISCARD static bool SetKernel(mrhiD3d12Recorder* recorder, mrhiD3d12Kernel* kernel)
+{
+    if (!Make(recorder, kernel))
+    {
+        mrhiD3d12RunOut(recorder, mrhi_diagnosticSubmitKernel);
+        return false;
+    }
+    ID3D12GraphicsCommandList_SetComputeRootSignature(recorder->list, kernel->root);
+    recorder->computeRoot = kernel->root;
+    ID3D12GraphicsCommandList_SetPipelineState(recorder->list, kernel->state);
+    return true;
+}
+
 // The kernel's root constants: the records a dispatch writes, the words
 // of each, whether they follow one another, and then the first's byte.
 typedef struct Batch
@@ -280,11 +324,10 @@ void mrhiD3d12ExpandPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass
     recorder->argumentsAt = at;
     MoveScratch(recorder, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     mrhiD3d12FlushBarriers(recorder);
-    // The next compute pipeline sets its own root signature again, and the
-    // pass's first pipeline its state.
-    ID3D12GraphicsCommandList_SetComputeRootSignature(recorder->list, recorder->expandRoot);
-    recorder->computeRoot = recorder->expandRoot;
-    ID3D12GraphicsCommandList_SetPipelineState(recorder->list, recorder->expand);
+    if (!SetKernel(recorder, recorder->expand))
+    {
+        return;
+    }
     Write(recorder, first, at);
     MoveScratch(recorder, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
 }
@@ -349,11 +392,11 @@ void mrhiD3d12GuardPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)
     recorder->argumentsAt = at;
     MoveScratch(recorder, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     mrhiD3d12FlushBarriers(recorder);
+    if (!SetKernel(recorder, recorder->guard))
+    {
+        return;
+    }
     ID3D12GraphicsCommandList* list = recorder->list;
-    // The pass's first pipeline sets its own root signature and state.
-    ID3D12GraphicsCommandList_SetComputeRootSignature(list, recorder->guardRoot);
-    recorder->computeRoot = recorder->guardRoot;
-    ID3D12GraphicsCommandList_SetPipelineState(list, recorder->guard);
     walk = first;
     for (const mrhiCommand* command = NextDispatch(&walk);
          command != nullptr && View(recorder, &recorder->table[command->a - 1]);

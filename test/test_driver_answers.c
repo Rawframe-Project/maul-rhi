@@ -393,6 +393,7 @@ static void TestSubmitBudget(void)
         mrhi_diagnosticSubmitDescriptors,
         mrhi_diagnosticSubmitScratch,
         mrhi_diagnosticSubmitCommandLists,
+        mrhi_diagnosticSubmitKernel,
     };
     for (size_t i = 0; i < sizeof(given) / sizeof(given[0]); ++i)
     {

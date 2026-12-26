@@ -183,7 +183,7 @@ static void CheckGuardedRun(mrhiDevice* device, void (*clear)(void))
 // Checks how many barriers, copies and dispatches a driver recorded right
 // before each of the run's dispatches: none in the first pass and one, the
 // barrier it waits by, in the second. A pass's first may have any.
-static void CheckRunWaits(const uint32_t before[RUN_ALL])
+[[maybe_unused]] static void CheckRunWaits(const uint32_t before[RUN_ALL])
 {
     for (uint32_t i = 0; i < RUN_ALL; ++i)
     {
