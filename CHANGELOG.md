@@ -5,6 +5,51 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.49.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.49.0...v0.49.1) (2026-12-26)
+
+Times that a program reads from the GPU are right on AMD cards with Vulkan now, and
+small async compute passes no longer hold up pictures on Metal. The API does not
+change.
+
+**Times and query results on AMD, with Vulkan on Windows.** A pass that read a buffer
+right after `mrhiPass_ResolveQueries` had written it could get the bytes from before:
+an earlier frame's times, or other data of the program. Programs that resolve and read
+their passes' times in the same frame were hit in most frames on an integrated Radeon
+with driver 24.10.24. So distrust times taken that way. Direct3D 12 on that card, and an
+RTX 5080 with either API, gave right ones.
+
+**Async compute on Metal.** Such a pass waited at each picture's start for all of the
+picture before. Now it waits only for work that shares something with it: what wrote
+a resource it reads, or used one it writes. A picture that begins with a small async
+compute pass took 4.34 ms on an M5 Pro before and takes 3.99 now, as long as without
+that pass. On Direct3D 12 and Vulkan it still waits for the whole picture before, and
+costs 0.1 to 0.25 ms more there than in the graphics class. The guide to frames has the
+numbers and says when to use which.
+
+**`tools/mrhi_inline.py`.** Its output held a module's workgroup variables twice where
+only some of the entry points were named, and most of the copies were unused. Vulkan
+counts them all, so a kernel with much workgroup memory could go over the device's
+limit. The unused ones are left out now. Cook again to get it.
+
+**Drivers built outside the tree** have one conformance case more to pass,
+`api.resolve_read`: a pass that reads what the pass before it resolved gets the queries'
+values. The SPI stays at version 31.
+
+**What has to be built again.** Only the library. No header, container or SPI version
+changes, so programs, containers and drivers made for 0.49.0 go on as they are.
+
+### Fixed
+
+* **vulkan:** on AMD a read waits for the query resolve before it
+  ([#854](https://github.com/Rawframe-Project/maul-rhi/issues/854)) ([0ef16ea](https://github.com/Rawframe-Project/maul-rhi/commit/0ef16eaaa9c931c1f26756c516a6dbe217703c8c)), closes [#853](https://github.com/Rawframe-Project/maul-rhi/issues/853)
+* **tools:** `mrhi_inline.py` leaves out the workgroup variables that inlining makes spare
+  ([#850](https://github.com/Rawframe-Project/maul-rhi/issues/850)) ([dde7358](https://github.com/Rawframe-Project/maul-rhi/commit/dde7358b016d8cbe09052632fe0c03db819f050d)), closes [#849](https://github.com/Rawframe-Project/maul-rhi/issues/849), refs [#846](https://github.com/Rawframe-Project/maul-rhi/issues/846)
+
+### Changed
+
+* **metal:** an async compute pass waits only for what it shares with the frames before
+  ([#840](https://github.com/Rawframe-Project/maul-rhi/issues/840)) ([b6096b1](https://github.com/Rawframe-Project/maul-rhi/commit/b6096b110817916061cf9fcc11c6a634ce21cfa8)), refs [#827](https://github.com/Rawframe-Project/maul-rhi/issues/827)
+
 ## [0.49.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.48.0...v0.49.0) (2026-12-26)
 
 Large compute kernels can run much faster on Vulkan with two new steps for a
