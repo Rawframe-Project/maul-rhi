@@ -5,6 +5,27 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.49.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.48.0...v0.49.0) (2026-12-26)
+
+
+### Added
+
+* **tools:** put the calls of chosen kernels in their place ([#832](https://github.com/Rawframe-Project/maul-rhi/issues/832)) ([33c47d5](https://github.com/Rawframe-Project/maul-rhi/commit/33c47d5d853c78e774f5fbded7bdf4cc5fee3318)), refs [#829](https://github.com/Rawframe-Project/maul-rhi/issues/829)
+* **tools:** take naga's loop counters out where a loop surely ends ([#838](https://github.com/Rawframe-Project/maul-rhi/issues/838)) ([f78d32e](https://github.com/Rawframe-Project/maul-rhi/commit/f78d32ef928324c3d2d487dd220a9601b234d297)), refs [#837](https://github.com/Rawframe-Project/maul-rhi/issues/837)
+
+
+### Fixed
+
+* **metal:** keep the vertices of overlapping pictures in turn ([#843](https://github.com/Rawframe-Project/maul-rhi/issues/843)) ([ab6e28a](https://github.com/Rawframe-Project/maul-rhi/commit/ab6e28a08fb7181bc3f9d048338c52270229db66)), refs [#842](https://github.com/Rawframe-Project/maul-rhi/issues/842)
+* **tools:** refuse an unknown kind of operand in SPIR-V's grammar ([#841](https://github.com/Rawframe-Project/maul-rhi/issues/841)) ([3daef41](https://github.com/Rawframe-Project/maul-rhi/commit/3daef41a25a13aeb27bf9c8211693daa4682f3ff)), refs [#837](https://github.com/Rawframe-Project/maul-rhi/issues/837)
+* **tools:** see a loop's bound in a uniform through a chain on a chain ([#844](https://github.com/Rawframe-Project/maul-rhi/issues/844)) ([892c22e](https://github.com/Rawframe-Project/maul-rhi/commit/892c22e7bedee099f7abf688439a29459c00abd5)), refs [#837](https://github.com/Rawframe-Project/maul-rhi/issues/837)
+
+
+### Changed
+
+* **binding:** take less stack for the check of storage bindings ([#834](https://github.com/Rawframe-Project/maul-rhi/issues/834)) ([626a569](https://github.com/Rawframe-Project/maul-rhi/commit/626a569ccffdd12be66fed71ddfc0ae83561e4ec)), refs [#833](https://github.com/Rawframe-Project/maul-rhi/issues/833)
+* **webgpu:** leave heaps and shared textures out of the web's library ([#835](https://github.com/Rawframe-Project/maul-rhi/issues/835)) ([6ec2fb9](https://github.com/Rawframe-Project/maul-rhi/commit/6ec2fb902bbc4399066196e484f1ba7e51ae9749)), refs [#833](https://github.com/Rawframe-Project/maul-rhi/issues/833)
+
 ## [0.48.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.47.0...v0.48.0) (2026-12-25)
 
 This release lets more of a frame's work run at once: pictures on Metal overlap
