@@ -6432,6 +6432,58 @@ static void CheckFrameRead(Scene* scene, mrhiPassClass passClass, uint32_t adds)
           "the sums of the frame before");
 }
 
+// A picture that reads what the last one made, as one reads its history: a
+// long pass of one class adds, and in the next frame a pass of another copies
+// the sums before anything else of its frame, which uses nothing more of the
+// frame before.
+static void CheckFrameHistory(Scene* scene, mrhiPassClass made, mrhiPassClass reads)
+{
+    mrhiDevice* device = scene->device;
+    mrhiRequestId tokens[2];
+    BeginScene(scene);
+    const mrhiAccess fill = Whole(scene->d, mrhi_accessCopyDestination);
+    mrhiPassId filled = ClassPass(device, mrhi_passTransfer, &fill, 1);
+    const mrhiAccess uses[3] = {Whole(scene->u, mrhi_accessUniform),
+                                Whole(scene->d, mrhi_accessStorageReadWrite),
+                                Whole(scene->w, mrhi_accessSampled)};
+    mrhiPassId adding = ClassPass(device, made, uses, 3);
+    const uint32_t values[4] = {5, 6, 7, 8};
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, filled) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, filled, scene->d, 0, values, sizeof(values)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, filled) == mrhi_success,
+          "uploaded");
+    AddMany(scene, adding, LONG_DISPATCHES);
+    tokens[0] = Submit(device);
+    BeginScene(scene);
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = sizeof(values);
+    mrhiResourceId kept = {0};
+    CHECK(mrhiDeclareBuffer(device, &def, &kept) == mrhi_success, "a declared buffer");
+    const mrhiAccess copies[2] = {Whole(scene->d, mrhi_accessCopySource),
+                                  Whole(kept, mrhi_accessCopyDestination)};
+    mrhiPassId copy = ClassPass(device, reads, copies, 2);
+    const mrhiAccess back = Whole(kept, mrhi_accessCopySource);
+    mrhiPassId read = CopyPass(device, &back, 1);
+    mrhiRequestId sums = {0};
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, copy) == mrhi_success &&
+              mrhiPass_CopyBuffer(device, copy, scene->d, 0, kept, 0, sizeof(values)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, copy) == mrhi_success &&
+              mrhiPass_Begin(device, read) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, kept, 0, sizeof(values), &sums) == mrhi_success &&
+              mrhiPass_End(device, read) == mrhi_success,
+          "copied and read");
+    tokens[1] = Submit(device);
+    SettleTwo(device, tokens);
+    const uint32_t expected[4] = {5 + LONG_DISPATCHES, 6 + LONG_DISPATCHES, 7 + LONG_DISPATCHES,
+                                  8 + LONG_DISPATCHES};
+    CHECK(Taken(device, sums, (const uint8_t*)expected, sizeof(expected)),
+          "the whole of what the frame before made");
+}
+
 // Two frames, the second submitted while the first runs, that count into
 // the same occlusion query and share nothing else: the first draws pixels
 // after a long pass, the second nothing. Each reads its own count.
@@ -6535,6 +6587,11 @@ static void CheckFrames(Scene* scene, bool timestamps)
     for (int i = 0; i < 4; ++i)
     {
         CheckFrameRead(scene, mrhi_passAsyncCompute, LONG_DISPATCHES);
+    }
+    for (int i = 0; i < 4; ++i)
+    {
+        CheckFrameHistory(scene, mrhi_passGraphics, mrhi_passAsyncCompute);
+        CheckFrameHistory(scene, mrhi_passAsyncCompute, mrhi_passGraphics);
     }
     CHECK(!timestamps || mrhiDestroyQuerySet(scene->device, times) == mrhi_success, "destroyed");
 }

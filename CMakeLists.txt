@@ -227,7 +227,7 @@ if(MAUL_RHI_METAL_DRIVER)
                                    src/metal_frame.m src/metal_guard.m
                                    src/metal_graphics.m src/metal_lanes.m src/metal_pipeline.m
                                    src/metal_resource.m src/metal_shared.m src/metal_surface.m
-                                   src/metal_transient.m)
+                                   src/metal_transient.m src/metal_uses.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_METAL_DRIVER)
     # The family's C23 for Objective-C, with manual retain and release so
     # that Metal objects sit in plain C structs.
