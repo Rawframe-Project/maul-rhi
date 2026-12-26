@@ -89,7 +89,7 @@ CI builds and tests every one of them.
 
 ## Maul RHI or SDL's GPU API?
 
-[SDL](https://github.com/libsdl-org/SDL) 3 has a GPU API too, over Vulkan, Direct3D 12 and Metal, and it also keeps barriers out of the program's hands.
+[SDL](https://github.com/libsdl-org/SDL/tree/release-3.4.22) 3.4.22 has a GPU API too, over Vulkan, Direct3D 12 and Metal, and it also keeps barriers out of the program's hands.
 
 | Choose Maul RHI if you need | Choose SDL's GPU API if you need |
 |---|---|
