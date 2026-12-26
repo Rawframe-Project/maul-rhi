@@ -19,7 +19,7 @@ The library's tools make containers from GLSL, HLSL or any source that compiles 
 
 **Calls in a large kernel.** Most compilers to SPIR-V leave a shader's functions as calls, naga and glslang among them, and a Vulkan driver may run them so. NVIDIA's did on a GeForce RTX 5080 with kernels of many small functions, written in WGSL. Direct3D 12 and Metal need nothing here, since their compilers put calls in their place themselves. `tools/mrhi_inline.py --entry NAME SPIRV OUTPUT` does it for Vulkan, for the entry points it is given, one `--entry` for each. Hand its output to step 4 as the SPIR-V, and leave step 3 the module as it was. It runs `spirv-opt` of the pinned release and refuses its own output if a call of a named entry point is left, if a decoration that matters was lost, or if the entry points or the bindings are not what they were. The outcome is the same bytes on Windows, macOS and Linux.
 
-Its passes do no arithmetic, so results that are marked `precise` in GLSL or HLSL keep their bits. Others may not: a Vulkan driver may fuse a multiply and an add into one rounding, and with the calls gone also where the two stood in different functions. A shader cooked from WGSL marks nothing, unless its cook adds `NoContraction` itself.
+Its passes do no arithmetic, so the module still asks for the same bits where a result is marked `precise` in GLSL or HLSL. Whether a driver gives them, only a test on the card shows. What is not marked may change by right: a Vulkan driver may fuse a multiply and an add into one rounding, and with the calls gone also where the two stood in different functions. A shader cooked from WGSL marks nothing, unless its cook adds `NoContraction` itself.
 
 naga gives arrays in workgroup memory a stride, which Vulkan forbids there and drivers ignore, but the pinned SPIRV-Tools refuse. The tool takes it off, in the whole module, and changes nothing else in the entry points it was not given.
 
@@ -27,15 +27,17 @@ It helps some kernels and harms others, so measure, and name only those that gai
 
 | Kernels | As compiled | Calls in their place |
 |---|---:|---:|
-| Cloth | 30.2 ms | 4.5 ms |
+| Cloth | 28.8 ms | 4.2 ms |
 | 512 boxes that meet each other | 36.9 ms | 27.7 ms |
 | 20 crowds of 16 boxes | 13.8 ms | 11.6 ms |
 | Rigid bodies being made | | 22 % slower |
 | Hulls on a sphere | | 28 % slower |
 
+**Run your tests on the card again** with the inlined code, not only in software. A driver compiles one large function otherwise than many small ones, and may get it wrong: on the card above one test of one library, of particle chains held to another emitter's particles, was 0.013 off with the calls in place and right with them left, though every operation was marked `NoContraction`, while Mesa's lavapipe gave the right numbers with the same inlined module. Every other test there kept its numbers.
+
 The code grows as well, since a function that many entry points share is written out in each: 35 kernels inlined whole went from 2 to 23 MB of SPIR-V, and the pipeline cache from 33 to 241 MB.
 
-**Counters in the loops.** naga counts the turns of every loop and leaves it after 2^64, since a driver may do anything with a loop that never ends. The count is work in each turn, and it hides from a driver how often a short loop runs. `tools/mrhi_inline.py --drop-loop-counters` takes it out of the loops of the entry points it inlines, but only where a loop surely ends, and prints how many those were; every other loop keeps its counter, and nothing is refused. On the card above, a cook with the same rule took cloth, its calls already in their place, from 5.3 to 3.1 ms, and gained the boxes nothing. A loop surely ends when each turn begins with its test, the test compares a variable with a bound that stays the same in the loop, the variable changes once a turn, by a constant and in the loop's last part, and it cannot step over the bound. `for (var i = 0u; i < n; i++)` does, for any `n` the loop does not change. That says nothing of how soon: a loop of nearly 2^32 turns ends too, and hangs a card with naga's counter as without it. Three habits keep a loop from it:
+**Counters in the loops.** naga counts the turns of every loop and leaves it after 2^64, since a driver may do anything with a loop that never ends. The count is work in each turn, and it hides from a driver how often a short loop runs. `tools/mrhi_inline.py --drop-loop-counters` takes it out of the loops of the entry points it inlines, but only where a loop surely ends, and prints how many those were; every other loop keeps its counter, and nothing is refused. How much it gains hangs on the kernel and the driver, so measure it too. A loop surely ends when each turn begins with its test, the test compares a variable with a bound that stays the same in the loop, the variable changes once a turn, by a constant and in the loop's last part, and it cannot step over the bound. `for (var i = 0u; i < n; i++)` does, for any `n` the loop does not change. That says nothing of how soon: a loop of nearly 2^32 turns ends too, and hangs a card with naga's counter as without it. Three habits keep a loop from it:
 
 - **The bound is read from a storage buffer in the test.** Another invocation could change it: read it into a `let` before the loop.
 - **The step is larger than 1 and the bound is only known when the shader runs.** The variable could wrap past the largest number: write `i < min(n, 0xffffff00u)` for a step of 256.
