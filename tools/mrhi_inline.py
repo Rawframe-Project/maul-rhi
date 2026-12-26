@@ -44,8 +44,11 @@
 # --drop-loop-counters also takes out the counter naga puts into every loop,
 # in the named entry points and what they call, but only where the loop surely
 # ends (tools/spirv_loops.py says when). It prints how many of the loops that
-# were. The count keeps a driver from anything it might do with a loop that
-# never ends, so every other loop keeps its own.
+# were. A fifth pass then merges each block with the one it alone leads to: the
+# inlining leaves many of those, and on NVIDIA's a kernel gained 40 % from both
+# together and next to nothing from either alone. The count keeps a driver from
+# anything it might do with a loop that never ends, so every other loop keeps its
+# own.
 #
 # It then compares the outcome with the module it was given (problem) and
 # refuses it when
@@ -81,6 +84,8 @@ import spirv_words  # noqa: E402
 
 PASSES = ("--eliminate-dead-branches", "--merge-return", "--inline-entry-points-exhaustive",
           "--eliminate-dead-functions")
+# Beside them where loops lose their counters.
+MERGING = ("--merge-blocks",)
 ENVIRONMENT = "vulkan1.3"
 MAGIC = 0x07230203
 OP_ENTRY_POINT = 15
@@ -416,14 +421,15 @@ def inline(source, output, names, counters=True):
         print(f"{source}: {taken} of {loops} loops lost their counter")
         return code
 
+    passes = PASSES if counters else PASSES + MERGING
     with tempfile.TemporaryDirectory() as work:
         made = os.path.join(work, "inlined.spv")
         if entries == set(names):
-            optimise(of_named(mended), PASSES, made)
+            optimise(of_named(mended), passes, made)
         else:
             rest = os.path.join(work, "rest.spv")
             named = os.path.join(work, "named.spv")
-            optimise(of_named(only(mended, lambda name: name in names)), PASSES, named)
+            optimise(of_named(only(mended, lambda name: name in names)), passes, named)
             optimise(only(mended, lambda name: name not in names), PASSES[-1:], rest)
             run("spirv-link", "--target-env", ENVIRONMENT, rest, named, "-o", made)
         run("spirv-val", "--target-env", ENVIRONMENT, made)
