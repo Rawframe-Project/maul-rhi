@@ -683,6 +683,38 @@ def main():
                                       metal_options(folder, msl, metallib))
             check(status == 1 and not os.path.exists(output), f"refused: {what}")
 
+        # Free float math: a section of its own and version 5, and no MSL that
+        # keeps the math exact. Exact math is the default, and writes the same
+        # bytes with the word as without it.
+        written = {}
+        for word in (None, "exact", "free"):
+            reflection = REFLECTION if word is None else dict(REFLECTION, math=word)
+            status, errors, output = write(folder, code, WGSL, reflection,
+                                           metal_options(folder, MSL))
+            check(status == 0, f"math {word} is written: {errors}")
+            with open(output, "rb") as f:
+                written[word] = f.read()
+        check(written["exact"] == written[None] and written[None][4:8] == struct.pack("<I", 4)
+              and section(written[None], 16) is None, "exact math leaves the container as it was")
+        check(written["free"][4:8] == struct.pack("<I", 5)
+              and section(written["free"], 16) == struct.pack("<II", 1, 0),
+              "free math is said by its section")
+        library_reads(folder, written["free"], ["3", str(len(REFLECTION["bindings"])),
+                                                str(REFLECTION["root_block_bytes"]), "0"],
+                      "the library reads a container of free math")
+        for wrong in ("fast", "", None, True, 1):
+            status, errors, _ = write(folder, code, WGSL, dict(REFLECTION, math=wrong))
+            check(status != 0 and "math" in errors, f"math {wrong!r} is refused: {errors}")
+        for pragma in ("#pragma clang fp contract(off)", "# pragma METAL fp contract( off )"):
+            metal_refused(f"free math whose MSL has {pragma}", msl=dict(MSL, vs=pragma + "\n" + MSL["vs"]),
+                          reflection=dict(REFLECTION, math="free"))
+        marked = dict(MSL, vs=mrhi_container.FREE_MARK.decode() + MSL["vs"])
+        metal_refused("MSL of free math in exact math", msl=marked)
+        metal_refused("MSL of free math where the reflection says exact", msl=marked,
+                      reflection=dict(REFLECTION, math="exact"))
+        status, errors, _ = write(folder, code, WGSL, dict(REFLECTION, math="free"),
+                                  metal_options(folder, marked))
+        check(status == 0, f"MSL of free math in free math is written: {errors}")
         metal_refused("an entry without MSL", msl={"vs": MSL["vs"], "fs": MSL["fs"]})
         metal_refused("MSL without its function", msl=dict(MSL, vs=MSL["vs"].replace("vs(", "vx(")))
         metal_refused("MSL with its function commented out",

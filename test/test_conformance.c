@@ -36,6 +36,8 @@
 #include "shaders/discards_container.h"
 #include "shaders/dual_container.h"
 #include "shaders/f16_container.h"
+#include "shaders/free_container.h"
+#include "shaders/free_kernel_container.h"
 #include "shaders/instanced_container.h"
 #include "shaders/int64_container.h"
 #include "shaders/late_loads_container.h"
@@ -705,6 +707,7 @@ static Case s_cases[] = {
     {"binding.constants", 0, 0},
     {"binding.names", 0, 0},
     {"binding.late_loads", 0, 0},
+    {"binding.free_math", 0, 0},
     {"binding.many_tables", 0, 0},
     {"binding.kept_tables", 0, 0},
     {"binding.sampler_tables", 0, 0},
@@ -5103,6 +5106,171 @@ static mrhiGraphicsPipelineId MakeDepthReader(mrhiDevice* device, mrhiShaderId s
     return pipeline;
 }
 
+// A pipeline of the free container's: "early", which writes depth alone, or
+// "late", which draws where the depth is equal.
+static mrhiGraphicsPipelineId MakeFreeDraw(mrhiDevice* device, mrhiShaderId shader, bool late)
+{
+    mrhiGraphicsPipelineDef def = GraphicsDef(shader);
+    def.vertexEntry = late ? "late" : "early";
+    def.vertexEntryLength = late ? 4 : 5;
+    def.fragmentEntry = late ? "fs" : nullptr;
+    def.fragmentEntryLength = late ? 2 : 0;
+    def.colorTargetCount = late ? 1 : 0;
+    def.depthStencilFormat = mrhi_formatDepth32Float;
+    def.depthWrite = !late;
+    def.depthCompare = late ? mrhi_compareEqual : mrhi_compareAlways;
+    mrhiGraphicsPipelineId pipeline = {0};
+    mrhiRequestId request = {0};
+    CHECK(mrhiCreateGraphicsPipeline(device, &def, &pipeline, &request) == mrhi_success,
+          "a pipeline of free math");
+    AwaitPipelines(device, 1, 0);
+    return pipeline;
+}
+
+// Two entries of a container whose float math is free compute one position,
+// marked invariant, the second beside a value made of the same terms: a pass
+// draws the first's depth over the whole target, and another draws the second
+// where the depth is equal, which is everywhere.
+static void CheckInvariantPosition(mrhiDevice* device)
+{
+    enum
+    {
+        SIZE = 64,
+        VERTICES = 16 * 16 * 6,
+    };
+    // A turn by some 30 degrees and twice the size, then the depth's slopes.
+    static const float kRoot[8] = {0.8660254f, 0.5f,    2.0f,    0.013f,
+                                   0.0519f,    0.0713f, 0.0207f, 0.5003f};
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_freeContainer;
+    shaderDef.byteCount = sizeof(s_freeContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "the shader");
+    const mrhiGraphicsPipelineId pipelines[2] = {MakeFreeDraw(device, shader, false),
+                                                 MakeFreeDraw(device, shader, true)};
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.width = SIZE;
+    def.height = SIZE;
+    def.format = mrhi_formatDepth32Float;
+    mrhiResourceId depth = {0};
+    mrhiResourceId color = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiDeclareTexture(device, &def, &depth) == mrhi_success,
+          "a frame and its depth");
+    def.format = mrhi_formatRgba8Unorm;
+    CHECK(mrhiDeclareTexture(device, &def, &color) == mrhi_success, "a target");
+    mrhiPassId passes[2] = {{0}};
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        mrhiPassDef draw = mrhiDefaultPassDef();
+        draw.depthTarget = (mrhiDepthTarget){.resource = depth,
+                                             .depthLoad = i == 0 ? mrhi_loadClear : mrhi_loadKeep};
+        draw.colorTargets[0] = (mrhiColorTarget){.resource = color, .load = mrhi_loadClear};
+        draw.colorTargetCount = i;
+        CHECK(mrhiAddPass(device, &draw, &passes[i]) == mrhi_success, "a pass that draws");
+    }
+    const mrhiAccess copied = Whole(color, mrhi_accessCopySource);
+    mrhiPassId read = CopyPass(device, &copied, 1);
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        CHECK(mrhiPass_Begin(device, passes[i]) == mrhi_success &&
+                  mrhiPass_SetGraphicsPipeline(device, passes[i], pipelines[i]) == mrhi_success &&
+                  mrhiPass_SetRootBlock(device, passes[i], 0, kRoot, sizeof(kRoot)) ==
+                      mrhi_success &&
+                  mrhiPass_Draw(device, passes[i], VERTICES, 1, 0, 0) == mrhi_success &&
+                  mrhiPass_End(device, passes[i]) == mrhi_success,
+              "drawn");
+    }
+    mrhiRequestId pixels = {0};
+    CHECK(mrhiPass_Begin(device, read) == mrhi_success &&
+              mrhiPass_ReadTexture(device, read, &(mrhiTextureCopy){.resource = color},
+                                   &(mrhiExtent3d){SIZE, SIZE, 1}, &pixels) == mrhi_success &&
+              mrhiPass_End(device, read) == mrhi_success,
+          "read back");
+    Finish(device, 1);
+    static uint8_t image[SIZE * SIZE * 4];
+    size_t taken = 0;
+    CHECK(mrhiRequest_TakeReadback(device, pixels, image, sizeof(image), &taken) == mrhi_success &&
+              taken == sizeof(image),
+          "the target");
+    uint32_t apart = 0;
+    for (uint32_t p = 0; p < SIZE * SIZE; ++p)
+    {
+        const uint8_t kGreen[4] = {0, 255, 0, 255};
+        apart += memcmp(&image[p * 4], kGreen, 4) == 0 ? 0 : 1;
+    }
+    CHECK(!s_runs || apart == 0, "both entries land every pixel on the same depth");
+    CHECK(mrhiDestroyGraphicsPipeline(device, pipelines[0]) == mrhi_success &&
+              mrhiDestroyGraphicsPipeline(device, pipelines[1]) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
+// A container whose float math is free: its invariant positions agree. A kernel
+// of it finds the NaN and the infinity it is given on Metal and Direct3D 12,
+// and on Metal the NaN it makes of an infinity less itself. Direct3D 12 drivers
+// may take that for 0 whatever the DXIL says, as AMD's 24.10.24 does; Vulkan
+// and WebGPU promise neither value.
+static void CheckFreeMath(mrhiDevice* device, mrhiDriverKind driver)
+{
+    const bool given = driver == mrhi_driverMetal || driver == mrhi_driverD3d12;
+    const bool made = driver == mrhi_driverMetal;
+    CheckInvariantPosition(device);
+    mrhiShaderId shader = {0};
+    const mrhiComputePipelineId pipeline =
+        MakeTables(device, s_free_kernelContainer, sizeof(s_free_kernelContainer), &shader);
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = 32;
+    mrhiResourceId values = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiDeclareBuffer(device, &def, &values) == mrhi_success,
+          "a frame and its values");
+    const mrhiAccess uses[3] = {Whole(values, mrhi_accessCopyDestination),
+                                Whole(values, mrhi_accessStorageReadWrite),
+                                Whole(values, mrhi_accessCopySource)};
+    mrhiPassId passes[3] = {{0}};
+    for (int i = 0; i < 3; ++i)
+    {
+        passes[i] = CopyPass(device, &uses[i], 1);
+    }
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    // A NaN, an infinity, 1 and 1e8.
+    static const uint32_t kGiven[8] = {0x7FC00000u, 0x7F800000u, 0x3F800000u, 0x4CBEBC20u};
+    const mrhiBinding binding = {.resource = values, .size = MRHI_WHOLE_SIZE};
+    mrhiRequestId request = {0};
+    CHECK(mrhiPass_Begin(device, passes[0]) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, passes[0], values, 0, kGiven, sizeof(kGiven)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, passes[0]) == mrhi_success &&
+              mrhiPass_Begin(device, passes[1]) == mrhi_success &&
+              mrhiPass_SetComputePipeline(device, passes[1], pipeline) == mrhi_success &&
+              mrhiPass_SetBindings(device, passes[1], 0, &binding, 1) == mrhi_success &&
+              mrhiPass_Dispatch(device, passes[1], 1, 1, 1) == mrhi_success &&
+              mrhiPass_End(device, passes[1]) == mrhi_success &&
+              mrhiPass_Begin(device, passes[2]) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, passes[2], values, 0, sizeof(kGiven), &request) ==
+                  mrhi_success &&
+              mrhiPass_End(device, passes[2]) == mrhi_success,
+          "looked at");
+    Finish(device, 1);
+    uint32_t found[8] = {0};
+    size_t taken = 0;
+    CHECK(mrhiRequest_TakeReadback(device, request, found, sizeof(found), &taken) == mrhi_success &&
+              taken == sizeof(found),
+          "what it found");
+    CHECK(!s_runs || !given || ((found[4] & 15) == 1 && found[5] == 2),
+          "the NaN and the infinity given");
+    CHECK(!s_runs || !made || found[4] == 17, "the NaN made of an infinity");
+    // (1 + 1e8) - 1e8: 0 as written, 1 regrouped.
+    CHECK(!s_runs || found[6] == 0 || found[6] == 0x3F800000u, "a sum in either order");
+    CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
 // Three passes in a row that sample the second mip or layer of a depth
 // texture: one with no depth target, which leaves a stencil plane as it
 // was; one that tests the first part without writing it; and one that does
@@ -8235,6 +8403,11 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, const mrh
         CheckDepthReads(device, mrhi_formatDepth32Float, true);
         CheckDepthReads(device, mrhi_formatDepthStencil, false);
         CheckDepthReads(device, mrhi_formatDepthStencil, true);
+    });
+    RUN("binding.free_math", {
+        mrhiAdapterInfo info = {0};
+        CHECK(mrhiAdapter_GetInfo(instance, adapter, &info) == mrhi_success, "its driver");
+        CheckFreeMath(device, info.driver);
     });
     RUN("hazards.lone_usages", CheckLoneUsages(device, asked->bindlessSampling));
     RUN("binding.dispatch_past_limit", CheckDispatchPastLimit(device));

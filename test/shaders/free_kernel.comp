@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sirac Ozmen
+//
+// The free_kernel container's compute entry "cs": which of the values it is given
+// are NaN and which infinite, a bit each, and whether an infinity less itself
+// is a NaN; and a sum that regrouping changes, (1 + 1e8) - 1e8.
+
+#version 450
+
+layout(local_size_x = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer Values
+{
+    float given[4];
+    uint nans;
+    uint infinities;
+    float sum;
+    uint spare;
+};
+
+void main()
+{
+    uint nan = isnan(given[1] - given[1]) ? 16u : 0u;
+    uint infinite = 0u;
+    for (int i = 0; i < 4; ++i)
+    {
+        nan |= isnan(given[i]) ? 1u << i : 0u;
+        infinite |= isinf(given[i]) ? 1u << i : 0u;
+    }
+    nans = nan;
+    infinities = infinite;
+    sum = (given[2] + given[3]) - given[3];
+}

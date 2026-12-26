@@ -1,4 +1,4 @@
-# Maul RHI conformance cases, SPI version 31.
+# Maul RHI conformance cases, SPI version 32.
 # A driver is admitted on a run that passes every case listed.
 api.adapters
 api.devices
@@ -37,6 +37,7 @@ binding.compute_split
 binding.constants
 binding.names
 binding.late_loads
+binding.free_math
 binding.many_tables
 binding.kept_tables
 binding.sampler_tables

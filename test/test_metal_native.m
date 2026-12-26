@@ -12,7 +12,8 @@
 // destroyed buffer until the next frame retires it; and the options a
 // shader's MSL is compiled with, seen through the device's method the
 // suite swaps: the safe math mode with the precise math functions, or
-// without fast math before macOS 15 and iOS 18; and on macOS, shared
+// without fast math before macOS 15 and iOS 18, and for a container of free
+// math the relaxed mode with the fast functions and invariant positions; and on macOS, shared
 // surfaces no maker exports refused before Metal sees them. Skipped where there is
 // no Metal adapter, unless MAUL_RHI_REQUIRE_METAL is set.
 
@@ -317,6 +318,7 @@ static void CheckUsages(mrhiDevice* device)
 typedef id (*NewLibraryFn)(id, SEL, NSString*, MTLCompileOptions*, NSError**);
 static NewLibraryFn s_newLibrary;
 static int s_preciseLibraries;
+static int s_freeLibraries;
 static int s_otherLibraries;
 
 // Whether options keep the float math and its functions as the source
@@ -324,6 +326,10 @@ static int s_otherLibraries;
 // has them, no fast math before.
 static bool KeepsMath(MTLCompileOptions* options)
 {
+    if (!options.preserveInvariance)
+    {
+        return false;
+    }
     if (@available(macOS 15.0, iOS 18.0, *))
     {
         return options.mathMode == MTLMathModeSafe &&
@@ -335,6 +341,19 @@ static bool KeepsMath(MTLCompileOptions* options)
 #pragma clang diagnostic pop
 }
 
+// Whether options free the float math: the relaxed math mode, which keeps NaN
+// and infinity, with the fast functions, and positions marked invariant kept.
+static bool FreesMath(MTLCompileOptions* options)
+{
+    if (@available(macOS 15.0, iOS 18.0, *))
+    {
+        return options.mathMode == MTLMathModeRelaxed &&
+               options.mathFloatingPointFunctions == MTLMathFloatingPointFunctionsFast &&
+               options.preserveInvariance;
+    }
+    return false;
+}
+
 // Whether Metal is to refuse the source.
 static bool s_refuses;
 
@@ -344,7 +363,9 @@ static id CountLibrary(id self, SEL selector, NSString* source, MTLCompileOption
     // Pipelines on two threads may compile at once, and should not.
     @synchronized([MTLCompileOptions class])
     {
-        ++*(KeepsMath(options) ? &s_preciseLibraries : &s_otherLibraries);
+        ++*(KeepsMath(options)   ? &s_preciseLibraries
+            : FreesMath(options) ? &s_freeLibraries
+                                 : &s_otherLibraries);
     }
     // Long enough for another thread to come for the same entry.
     usleep(50000); // hygiene: stands for a long compile
@@ -423,6 +444,82 @@ static uint32_t BuildTwo(mrhiDevice* device, mrhiShaderId shader, mrhiResult out
     return answered;
 }
 
+// A copy of an exact container that says its float math is free: version 5, one
+// record more in its table, and that section at its end.
+static uint8_t* FreeCopy(const uint8_t* bytes, size_t size, size_t* sizeOut)
+{
+    uint32_t count = 0;
+    memcpy(&count, bytes + 48, sizeof(count));
+    const size_t tableEnd = 64 + (size_t)count * 24;
+    const uint64_t whole = size + 32;
+    uint8_t* copy = calloc(1, whole);
+    if (copy == nullptr)
+    {
+        abort();
+    }
+    memcpy(copy, bytes, tableEnd);
+    memcpy(copy + tableEnd + 24, bytes + tableEnd, size - tableEnd);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        uint64_t offset = 0;
+        memcpy(&offset, copy + 64 + (size_t)i * 24 + 8, sizeof(offset));
+        offset += 24;
+        memcpy(copy + 64 + (size_t)i * 24 + 8, &offset, sizeof(offset));
+    }
+    const uint32_t version = 5;
+    const uint32_t type = 16;
+    const uint32_t one = 1;
+    const uint64_t place[2] = {size + 24, 8};
+    ++count;
+    memcpy(copy + 4, &version, sizeof(version));
+    memcpy(copy + 8, &whole, sizeof(whole));
+    memcpy(copy + 48, &count, sizeof(count));
+    memcpy(copy + tableEnd, &type, sizeof(type));
+    memcpy(copy + tableEnd + 8, place, sizeof(place));
+    memcpy(copy + size + 24, &one, sizeof(one));
+    CC_SHA256(copy + 48, (CC_LONG)(whole - 48), copy + 16);
+    *sizeOut = whole;
+    return copy;
+}
+
+// The same MSL in an exact container and in a free one, on one device: each
+// is compiled for itself, with the options of its own math. Metal before the
+// relaxed mode, and a GPU that is not Apple's, compile both as exact.
+static void CheckBothMaths(mrhiDevice* device, id<MTLDevice> native)
+{
+    s_preciseLibraries = 0;
+    s_freeLibraries = 0;
+    s_otherLibraries = 0;
+    size_t size = 0;
+    uint8_t* free_ = FreeCopy(s_noopContainer, sizeof(s_noopContainer), &size);
+    const mrhiShaderId shaders[2] = {MslShader(device, s_noopContainer, sizeof(s_noopContainer)),
+                                     MslShader(device, free_, size)};
+    for (int i = 0; i < 2; ++i)
+    {
+        mrhiComputePipelineId pipeline = {0};
+        mrhiDeviceNotification record = {0};
+        CHECK(MakeNoop(device, shaders[i], mrhi_buildAtCreation, &pipeline) == mrhi_success &&
+                  mrhiDevice_TakeNotification(device, &record) == mrhi_success &&
+                  record.outcome == mrhi_success &&
+                  mrhiDestroyComputePipeline(device, pipeline) == mrhi_success,
+              "a pipeline of either math");
+    }
+    bool relaxed = false;
+    if (@available(macOS 15.0, iOS 18.0, *))
+    {
+        relaxed = [native supportsFamily:MTLGPUFamilyApple4];
+    }
+    CHECK(s_preciseLibraries == (relaxed ? 1 : 2) && s_freeLibraries == (relaxed ? 1 : 0) &&
+              s_otherLibraries == 0,
+          "each compiled with its own options");
+    CHECK(mrhiDestroyShader(device, shaders[0]) == mrhi_success &&
+              mrhiDestroyShader(device, shaders[1]) == mrhi_success,
+          "both ended");
+    free(free_);
+    s_preciseLibraries = 1;
+    s_freeLibraries = 0;
+}
+
 // A shader from a container of MSL alone compiles nothing itself. The first
 // pipeline of an entry has it compiled, once however many need it, on two
 // threads at once too, with the options that keep its math: Metal's precise
@@ -453,6 +550,7 @@ static void CheckCompiles(mrhiDevice* device, id<MTLDevice> native)
     CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
               mrhiDestroyShader(device, shader) == mrhi_success,
           "ended");
+    CheckBothMaths(device, native);
     s_refuses = true;
     shader = MslShader(device, s_noopContainer, sizeof(s_noopContainer));
     CHECK(BuildTwo(device, shader, mrhi_errorPlatform) == 2, "both pipelines tell the refusal");
