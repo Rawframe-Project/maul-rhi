@@ -5,6 +5,15 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.51.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.50.1...v0.51.0) (2026-12-27)
+
+
+### Added
+
+* **device:** ask before the first frame whether indirect work runs ([#866](https://github.com/Rawframe-Project/maul-rhi/issues/866)) ([4c1de24](https://github.com/Rawframe-Project/maul-rhi/commit/4c1de245efbccbe194852cbeb2833ac0620e8256))
+* **device:** tell which part of a device was refused ([#867](https://github.com/Rawframe-Project/maul-rhi/issues/867)) ([4deb9e8](https://github.com/Rawframe-Project/maul-rhi/commit/4deb9e834343b5aa75ab004313d8972a582982b0)), refs [#862](https://github.com/Rawframe-Project/maul-rhi/issues/862)
+* **instance:** tell of the adapters a search left out ([#864](https://github.com/Rawframe-Project/maul-rhi/issues/864)) ([9fd45cb](https://github.com/Rawframe-Project/maul-rhi/commit/9fd45cbfcc9f768ca980e18769a9083a16cd1b95))
+
 ## [0.50.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.50.0...v0.50.1) (2026-12-27)
 
 On Direct3D 12 a device now opens where the graphics card's driver refuses one of the
