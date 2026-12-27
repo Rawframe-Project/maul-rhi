@@ -23,7 +23,7 @@
 #define MRHI_SPI_VERSION 34
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: cebf4090123e9242a1eb33b6572a8a4247429c9fc505978e84b68dd96db0c35b
+// SPI digest: f95ccd4c186c8b0715edc40e25e83803898b05bd523a2f4f1a8114ee785ea4c2
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -415,6 +415,13 @@ typedef struct mrhiDeviceDriverVtable
     // A resource made later is not held to the budget. A driver that places
     // nothing itself succeeds and does nothing.
     mrhiResult (*reserveMemory)(void* self, uint64_t bufferBytes, uint64_t textureBytes);
+    // Makes what the driver itself needs for indirect dispatches, for
+    // indirect draws whose vertex entry reads the vertex or instance number,
+    // or for both, unless it is made: mrhi_success when it has all that is
+    // asked for, mrhi_errorUnsupported when the system refuses some of it,
+    // then or before, or mrhi_errorDeviceLost. A driver that needs nothing
+    // succeeds. Builds may run on other threads meanwhile.
+    mrhiResult (*prepareIndirect)(void* self, bool dispatches, bool draws);
     // Fills in how the card's memory stands, given as zeros: what the
     // driver cannot tell stays 0. A frame may be open.
     void (*deviceMemory)(void* self, mrhiDeviceMemory* memoryOut);

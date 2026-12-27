@@ -265,6 +265,16 @@ static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textu
     return mrhiVulkanKeepBlocks(&device->memory, bytes);
 }
 
+// The kernel that guards dispatches was made with the device, and draws need
+// none.
+static mrhiResult PrepareIndirect(void* self, bool dispatches, bool draws)
+{
+    (void)self;
+    (void)dispatches;
+    (void)draws;
+    return mrhi_success;
+}
+
 static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
 {
     const VulkanDevice* device = self;
@@ -471,6 +481,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
     .reserveMemory = ReserveMemory,
+    .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = Poll,

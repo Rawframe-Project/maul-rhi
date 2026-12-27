@@ -299,6 +299,31 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     mrhiD3d12BufferMemory(&device->objects, def, bytesOut, alignmentOut);
 }
 
+static mrhiResult PrepareIndirect(void* self, bool dispatches, bool draws)
+{
+    D3d12Device* device = self;
+    mrhiD3d12Kernel* const kernels[2] = {
+        dispatches ? &device->frames.guard : nullptr,
+        draws ? &device->frames.expand : nullptr,
+    };
+    bool made = true;
+    for (int i = 0; i < 2; ++i)
+    {
+        if (kernels[i] != nullptr)
+        {
+            mrhiD3d12MakeKernel(device->device, kernels[i]);
+            made = made && kernels[i]->state != nullptr;
+        }
+    }
+    if (made)
+    {
+        return mrhi_success;
+    }
+    // A removed device refuses every program too.
+    return FAILED(ID3D12Device_GetDeviceRemovedReason(device->device)) ? mrhi_errorDeviceLost
+                                                                       : mrhi_errorUnsupported;
+}
+
 static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
 {
     D3d12Device* device = self;
@@ -407,6 +432,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
     .reserveMemory = ReserveMemory,
+    .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = Poll,

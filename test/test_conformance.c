@@ -675,6 +675,7 @@ static Case s_cases[] = {
     {"api.devices", 0, 0},
     {"api.objects", 0, 0},
     {"api.memory", 0, 0},
+    {"api.prepare_indirect", 0, 0},
     {"api.pipelines", 0, 0},
     {"api.built_pipelines", 0, 0},
     {"api.cache_import", 0, 0},
@@ -1277,6 +1278,22 @@ static void CheckMemory(mrhiDevice* device)
               placed.bufferBlockBytes <= ahead.bufferBlockBytes &&
               placed.textureBlockBytes <= ahead.textureBlockBytes,
           "given back");
+}
+
+// Whether a device runs indirect work is known before its first pipeline:
+// nothing asked for is there, both are where each is, and an answer stays.
+static void CheckPrepareIndirect(mrhiDevice* device)
+{
+    CHECK(mrhiDevice_PrepareIndirect(device, false, false) == mrhi_success, "nothing asked for");
+    mrhiResult dispatches = mrhiDevice_PrepareIndirect(device, true, false);
+    mrhiResult draws = mrhiDevice_PrepareIndirect(device, false, true);
+    CHECK(dispatches == mrhi_success || dispatches == mrhi_errorUnsupported, "dispatches");
+    CHECK(draws == mrhi_success || draws == mrhi_errorUnsupported, "draws");
+    mrhiResult both = dispatches != mrhi_success ? dispatches : draws;
+    CHECK(mrhiDevice_PrepareIndirect(device, true, true) == both &&
+              mrhiDevice_PrepareIndirect(device, true, false) == dispatches &&
+              mrhiDevice_PrepareIndirect(device, false, true) == draws,
+          "the same when asked again");
 }
 
 // The writes of one pass take effect in their order: a large clear and a
@@ -8413,6 +8430,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter, const mrh
     RUN("hazards.lone_usages", CheckLoneUsages(device, asked->bindlessSampling));
     RUN("binding.dispatch_past_limit", CheckDispatchPastLimit(device));
     RUN("api.memory", CheckMemory(device));
+    RUN("api.prepare_indirect", CheckPrepareIndirect(device));
     RUN("api.pipelines", CheckPipelines(device));
     RUN("transfers.round_trip", CheckRoundTrip(device));
     RUN("transfers.order", CheckTransferOrder(device));

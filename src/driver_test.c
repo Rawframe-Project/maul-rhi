@@ -166,6 +166,7 @@ typedef struct TestDevice
     uint32_t imagesOut;
     // The flag that refuses every object made, as memory running out.
     const bool* refuseObjects;
+    bool refuseIndirect;
     // The flag that loses the device, why, and whether it is lost and the
     // loss reported.
     const bool* loseDevice;
@@ -641,6 +642,12 @@ static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textu
     return mrhiTestReserve(&device->blocks, bufferBytes, textureBytes);
 }
 
+static mrhiResult PrepareIndirect(void* self, bool dispatches, bool draws)
+{
+    const TestDevice* device = self;
+    return device->refuseIndirect && (dispatches || draws) ? mrhi_errorUnsupported : mrhi_success;
+}
+
 static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
 {
     const TestDevice* device = self;
@@ -854,6 +861,7 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .textureMemory = mrhiTestTextureMemory,
     .bufferMemory = mrhiTestBufferMemory,
     .reserveMemory = ReserveMemory,
+    .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = PollDevice,
@@ -891,6 +899,7 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
         .acquireOutcome = driver->adapters[adapter - 1].acquireOutcome,
         .loseDevice = driver->adapters[adapter - 1].loseDevice,
         .refuseObjects = driver->adapters[adapter - 1].refuseObjects,
+        .refuseIndirect = driver->adapters[adapter - 1].refuseIndirect,
         .lossReason = driver->adapters[adapter - 1].lossReason,
         .timestampPeriod = driver->adapters[adapter - 1].timestampPeriod > 0.0
                                ? driver->adapters[adapter - 1].timestampPeriod

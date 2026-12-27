@@ -497,6 +497,12 @@ static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textu
     return device->inner.vtable->reserveMemory(device->inner.self, bufferBytes, textureBytes);
 }
 
+static mrhiResult PrepareIndirect(void* self, bool dispatches, bool draws)
+{
+    const DeviceLayer* device = self;
+    return device->inner.vtable->prepareIndirect(device->inner.self, dispatches, draws);
+}
+
 static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
 {
     const DeviceLayer* device = self;
@@ -640,6 +646,7 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
     .reserveMemory = ReserveMemory,
+    .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = PollDevice,
