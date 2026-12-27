@@ -172,18 +172,31 @@ static void DestroyShader(void* self, uint64_t handle)
     mrhiD3d12DestroyShader(&device->pipelines, handle);
 }
 
-// The library's kernels are made with the first pipeline that may need each:
-// a device that needs none opens where the graphics card's driver refuses
-// one, and no frame waits for their compile. A refusal fails the frames that
-// need the kernel, and not the pipeline.
+// Makes the kernel a compiled pipeline may need, on the thread that compiled
+// it. So a device that needs none opens where the graphics card's driver
+// refuses one, no frame waits for its compile, and a pipeline the program
+// builds costs its creation nothing. A refusal fails the frames that need the
+// kernel, and not the pipeline.
+static void MakeKernelFor(D3d12Device* device, uint64_t handle, bool compute)
+{
+    if (compute)
+    {
+        mrhiD3d12MakeKernel(device->device, &device->frames.guard);
+    }
+    else if (device->pipelines.pipelines[handle - 1].vertexInfo)
+    {
+        mrhiD3d12MakeKernel(device->device, &device->frames.expand);
+    }
+}
+
 static mrhiResult CreateComputePipeline(void* self, const mrhiDriverComputePipeline* pipeline,
                                         uint64_t tag, uint64_t* handleOut)
 {
     D3d12Device* device = self;
     mrhiResult status = mrhiD3d12CreateCompute(&device->pipelines, pipeline, tag, handleOut);
-    if (status == mrhi_success)
+    if (status == mrhi_success && !pipeline->byProgram)
     {
-        mrhiD3d12MakeKernel(device->device, &device->frames.guard);
+        MakeKernelFor(device, *handleOut, true);
     }
     return status;
 }
@@ -193,9 +206,9 @@ static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPip
 {
     D3d12Device* device = self;
     mrhiResult status = mrhiD3d12CreateGraphics(&device->pipelines, pipeline, tag, handleOut);
-    if (status == mrhi_success && device->pipelines.pipelines[*handleOut - 1].vertexInfo)
+    if (status == mrhi_success && !pipeline->byProgram)
     {
-        mrhiD3d12MakeKernel(device->device, &device->frames.expand);
+        MakeKernelFor(device, *handleOut, false);
     }
     return status;
 }
@@ -205,7 +218,12 @@ static mrhiResult BuildPipeline(void* self, uint64_t handle,
                                 const mrhiDriverGraphicsPipeline* graphics)
 {
     D3d12Device* device = self;
-    return mrhiD3d12Build(&device->pipelines, handle, compute, graphics);
+    mrhiResult status = mrhiD3d12Build(&device->pipelines, handle, compute, graphics);
+    if (status == mrhi_success)
+    {
+        MakeKernelFor(device, handle, compute != nullptr);
+    }
+    return status;
 }
 
 static void DestroyPipeline(void* self, uint64_t handle)

@@ -7,7 +7,8 @@
 // table in this process, and puts it back at the end. A device opens and
 // runs frames without asking for either program. Each comes with the first
 // pipeline that may need it, which is made though the program is refused,
-// once for a device and never in a frame. A frame of indirect dispatches,
+// once for a device and never in a frame, and by the thread that builds the
+// pipeline. A frame of indirect dispatches,
 // whose counts one of them checks, or of indirect draws whose vertex shader
 // reads the vertex's number, whose arguments the other writes, is then
 // refused for capacity each time, with a diagnostic that says why, and the
@@ -23,6 +24,7 @@
 #include "d3d12_debug.h"
 #include "guarded_run.h"
 #include "test_harness.h"
+#include "test_threads.h"
 
 #include "maul-rhi/d3d12.h"
 #include "maul-rhi/encoder.h"
@@ -44,28 +46,54 @@ typedef HRESULT(STDMETHODCALLTYPE* MakeFn)(ID3D12Device*, const D3D12_COMPUTE_PI
 
 static ID3D12DeviceVtbl* s_table;
 static MakeFn s_make;
-// The compute programs asked of D3D12, and whether it refuses them, but for
-// the next few: a pipeline of the suite's own is asked for before the
-// library's program that comes with it.
-static uint32_t s_asked;
+// The bytes of the library's guard of dispatches and of its writer of draws'
+// arguments, which tell them from the suite's programs and from those Windows
+// itself asks for as a device opens; and of the program last asked for.
+typedef enum Kernel
+{
+    Guard,
+    Writer,
+    KernelCount,
+} Kernel;
+static size_t s_kernels[KernelCount];
+static size_t s_lastBytes;
+// The compute programs asked of D3D12, the library's two among them, and
+// those two made; whether it refuses them, or makes them slowly.
+static volatile LONG s_programs;
+static volatile LONG s_asked;
+static volatile LONG s_made;
 static bool s_refusing;
-static uint32_t s_spared;
+static bool s_slow;
 
 static HRESULT STDMETHODCALLTYPE Make(ID3D12Device* device,
                                       const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, REFIID riid,
                                       void** out)
 {
-    ++s_asked;
-    if (s_refusing && s_spared > 0)
+    size_t bytes = desc->CS.BytecodeLength;
+    (void)InterlockedIncrement(&s_programs);
+    if (bytes != s_kernels[Guard] && bytes != s_kernels[Writer])
     {
-        --s_spared;
+        if (!s_slow)
+        {
+            s_lastBytes = bytes;
+        }
+        return s_make(device, desc, riid, out);
     }
-    else if (s_refusing)
+    (void)InterlockedIncrement(&s_asked);
+    if (s_refusing)
     {
         *out = nullptr;
         return E_OUTOFMEMORY;
     }
-    return s_make(device, desc, riid, out);
+    if (s_slow)
+    {
+        // A build that does not wait for the program is seen by its early
+        // end; one that waits passes however long this takes.
+        Sleep(200); // hygiene: never fails a build that waits
+    }
+    HRESULT result = s_make(device, desc, riid, out);
+    (void)InterlockedIncrement(&s_made);
+    return result;
 }
 
 static void Patch(void* entry, const void* value, size_t size)
@@ -187,12 +215,11 @@ static void CheckDispatchRefused(mrhiDevice* device)
     mrhiComputePipelineId pipeline = {0};
     mrhiRequestId request = {0};
     s_asked = 0;
-    s_spared = 1;
     CHECK(mrhiCreateShader(device, &shaderDef, &def.shader) == mrhi_success &&
               mrhiCreateComputePipeline(device, &def, &pipeline, &request) == mrhi_success &&
               Ready(device),
           "a compute pipeline, though the library's program is refused");
-    CHECK(s_asked == 2, "the program asked for with the pipeline");
+    CHECK(s_asked == 1, "the program asked for with the pipeline");
     for (uint32_t i = 0; i < 2; ++i)
     {
         mrhiFrameDef frame = mrhiDefaultFrameDef();
@@ -216,7 +243,7 @@ static void CheckDispatchRefused(mrhiDevice* device)
                   mrhiPass_End(device, pass) == mrhi_success,
               "dispatched");
         Submit(device, true);
-        CHECK(s_asked == 2, "the program asked for once");
+        CHECK(s_asked == 1, "the program asked for once");
         CheckPlain(device);
     }
     CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
@@ -263,6 +290,7 @@ static void Draw(mrhiDevice* device, mrhiGraphicsPipelineId pipeline, bool indir
 
 static void CheckDraws(mrhiDevice* device, bool refused)
 {
+    s_programs = 0;
     mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
     shaderDef.bytes = s_triangleContainer;
     shaderDef.byteCount = sizeof(s_triangleContainer);
@@ -275,16 +303,15 @@ static void CheckDraws(mrhiDevice* device, bool refused)
     def.colorTargetCount = 1;
     mrhiGraphicsPipelineId pipeline = {0};
     mrhiRequestId request = {0};
-    s_asked = 0;
     CHECK(mrhiCreateShader(device, &shaderDef, &def.shader) == mrhi_success &&
               mrhiCreateGraphicsPipeline(device, &def, &pipeline, &request) == mrhi_success &&
               Ready(device),
           "a graphics pipeline");
-    CHECK(s_asked == 1, "the program asked for with the pipeline");
+    CHECK(s_programs == 1, "the program asked for with the pipeline");
     for (uint32_t i = 0; i < 2; ++i)
     {
         Draw(device, pipeline, true, refused);
-        CHECK(s_asked == 1, "the program asked for once");
+        CHECK(s_programs == 1, "the program asked for once");
         Draw(device, pipeline, false, false);
     }
     CHECK(mrhiDestroyGraphicsPipeline(device, pipeline) == mrhi_success &&
@@ -294,42 +321,124 @@ static void CheckDraws(mrhiDevice* device, bool refused)
 
 // The programs asked for until the run's frame, after which the count
 // starts again.
-static uint32_t s_before;
+static LONG s_before;
 
-static void ClearAsked(void)
+static void ClearPrograms(void)
 {
-    s_before = s_asked;
-    s_asked = 0;
+    s_before = s_programs;
+    s_programs = 0;
 }
 
-// The devices the suite runs on: the table is every device's, so one
-// opened after the patch is seen from its start.
-static void Run(mrhiInstance* instance, mrhiAdapterId adapter)
+// A pipeline a thread builds, and whether the library's program was made
+// when its build returned.
+typedef struct Builder
 {
-    s_refusing = true;
+    mrhiDevice* device;
+    mrhiComputePipelineId pipeline;
+    mrhiResult status;
+    LONG made;
+} Builder;
+
+static void Build(void* given)
+{
+    Builder* builder = given;
+    builder->status = mrhiComputePipeline_Build(builder->device, builder->pipeline);
+    builder->made = s_made;
+}
+
+// Pipelines the program builds: their creation asks for no program, and two
+// built at once ask for the library's once and both wait for it.
+static void CheckBuilds(mrhiDevice* device)
+{
+    s_slow = true;
+    s_made = 0;
+    s_programs = 0;
+    s_asked = 0;
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_late_loadsContainer;
+    shaderDef.byteCount = sizeof(s_late_loadsContainer);
+    mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
+    def.entry = "cs";
+    def.entryLength = 2;
+    def.build = mrhi_buildByProgram;
+    CHECK(mrhiCreateShader(device, &shaderDef, &def.shader) == mrhi_success, "a shader");
+    Builder builders[2] = {{.device = device}, {.device = device}};
+    TestWork works[2] = {{Build, &builders[0]}, {Build, &builders[1]}};
+    TestThread threads[2];
+    mrhiRequestId request = {0};
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        CHECK(mrhiCreateComputePipeline(device, &def, &builders[i].pipeline, &request) ==
+                  mrhi_success,
+              "a pipeline to build");
+    }
+    CHECK(s_programs == 0, "a creation compiles nothing");
+    bool started = TestThreadStart(&threads[0], &works[0]);
+    if (TestThreadStart(&threads[1], &works[1]))
+    {
+        TestThreadJoin(threads[1]);
+    }
+    if (started)
+    {
+        TestThreadJoin(threads[0]);
+    }
+    CHECK(s_programs == 3 && s_asked == 1, "two pipelines, and the library's program once");
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        CHECK(builders[i].status == mrhi_success && builders[i].made == 1 && Ready(device),
+              "built, and not before the program was made");
+        CHECK(mrhiDestroyComputePipeline(device, builders[i].pipeline) == mrhi_success,
+              "destroyed");
+    }
+    CHECK(mrhiDestroyShader(device, def.shader) == mrhi_success, "destroyed");
+    s_slow = false;
+}
+
+// Learns the library's programs on a device that has them made: each is the
+// last asked for with the first pipeline that may need it.
+static void CheckMade(mrhiDevice* device)
+{
+    s_programs = 0;
+    CheckGuardedRun(device, ClearPrograms);
+    CHECK(s_before == 2 && s_programs == 0, "made with the first pipeline and in no frame");
+    s_kernels[Guard] = s_lastBytes;
+    CheckGuardedRun(device, ClearPrograms);
+    CHECK(s_before == 1 && s_programs == 0, "and kept for the next");
+    s_lastBytes = 0;
+    CheckDraws(device, false);
+    CHECK(s_programs == 1 && s_lastBytes != 0, "the other made with a graphics pipeline");
+    s_kernels[Writer] = s_lastBytes;
+}
+
+static void CheckRefused(mrhiDevice* device)
+{
+    CheckPlain(device);
+    CHECK(s_asked == 0, "a device that opens and runs a frame asks for no program");
+    CheckDispatchRefused(device);
+    CheckDraws(device, true);
+}
+
+// Runs a check on a device of its own. The table is every device's, so one
+// opened after the patch is seen from its start.
+static void On(mrhiInstance* instance, mrhiAdapterId adapter, void (*check)(mrhiDevice*))
+{
     s_asked = 0;
     mrhiDevice* device = OpenDevice(instance, adapter);
     CHECK(device != nullptr && TableOf(device) == s_table, "a device of the patched table");
     if (device != nullptr)
     {
-        CheckPlain(device);
-        CHECK(s_asked == 0, "a device that opens and runs a frame asks for no program");
-        CheckDispatchRefused(device);
-        CheckDraws(device, true);
+        check(device);
         mrhiDestroyDevice(device);
     }
+}
+
+static void Run(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    On(instance, adapter, CheckMade);
+    s_refusing = true;
+    On(instance, adapter, CheckRefused);
     s_refusing = false;
-    device = OpenDevice(instance, adapter);
-    if (device != nullptr)
-    {
-        s_asked = 0;
-        CheckGuardedRun(device, ClearAsked);
-        CHECK(s_before == 2 && s_asked == 0, "made with the first pipeline and in no frame");
-        CheckGuardedRun(device, ClearAsked);
-        CHECK(s_before == 1 && s_asked == 0, "and kept for the next");
-        CheckDraws(device, false);
-        mrhiDestroyDevice(device);
-    }
+    On(instance, adapter, CheckBuilds);
 }
 
 int main(void)

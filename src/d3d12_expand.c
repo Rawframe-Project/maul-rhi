@@ -29,6 +29,13 @@
 // The single draws one dispatch takes at most: 64 a workgroup.
 #define MOST_BATCHED (64 * D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)
 
+// A kernel, and the device asked for it.
+typedef struct KernelCall
+{
+    ID3D12Device* device;
+    mrhiD3d12Kernel* kernel;
+} KernelCall;
+
 // A pass's commands from the first, and the pipeline set at each.
 typedef struct Walk
 {
@@ -138,14 +145,14 @@ static void MoveScratch(mrhiD3d12Recorder* recorder, D3D12_RESOURCE_STATES state
     }
 }
 
-void mrhiD3d12MakeKernel(ID3D12Device* device, mrhiD3d12Kernel* kernel)
+// Asks D3D12 for a kernel: the one call that writes it.
+static BOOL CALLBACK Ask(INIT_ONCE* once, void* given, void** unused)
 {
-    if (kernel->asked)
-    {
-        return;
-    }
-    kernel->asked = true;
-    if (SUCCEEDED(ID3D12Device_CreateRootSignature(device, 0, kernel->dxil, kernel->bytes,
+    (void)once;
+    (void)unused;
+    const KernelCall* call = given;
+    mrhiD3d12Kernel* kernel = call->kernel;
+    if (SUCCEEDED(ID3D12Device_CreateRootSignature(call->device, 0, kernel->dxil, kernel->bytes,
                                                    &IID_ID3D12RootSignature,
                                                    (void**)&kernel->root)))
     {
@@ -153,12 +160,19 @@ void mrhiD3d12MakeKernel(ID3D12Device* device, mrhiD3d12Kernel* kernel)
             .pRootSignature = kernel->root,
             .CS = {kernel->dxil, kernel->bytes},
         };
-        if (FAILED(ID3D12Device_CreateComputePipelineState(device, &desc, &IID_ID3D12PipelineState,
-                                                           (void**)&kernel->state)))
+        if (FAILED(ID3D12Device_CreateComputePipelineState(
+                call->device, &desc, &IID_ID3D12PipelineState, (void**)&kernel->state)))
         {
             kernel->state = nullptr;
         }
     }
+    return TRUE;
+}
+
+void mrhiD3d12MakeKernel(ID3D12Device* device, mrhiD3d12Kernel* kernel)
+{
+    KernelCall call = {.device = device, .kernel = kernel};
+    (void)InitOnceExecuteOnce(&kernel->once, Ask, &call, nullptr);
 }
 
 // Sets a kernel on the list, which the pass's first pipeline replaces, and
@@ -166,8 +180,6 @@ void mrhiD3d12MakeKernel(ID3D12Device* device, mrhiD3d12Kernel* kernel)
 // when D3D12 did not make it.
 MRHI_NODISCARD static bool SetKernel(mrhiD3d12Recorder* recorder, const mrhiD3d12Kernel* kernel)
 {
-    // The pipeline that needs it had it asked for.
-    MRHI_ASSERT(kernel->asked);
     if (kernel->state == nullptr)
     {
         mrhiD3d12RunOut(recorder, mrhi_diagnosticSubmitKernel);

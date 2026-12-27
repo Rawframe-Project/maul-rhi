@@ -163,7 +163,7 @@ typedef enum mrhiD3d12Indirect
 } mrhiD3d12Indirect;
 
 // One of the library's own compute programs: its DXIL, with the root
-// signature embedded in it, whether D3D12 was asked for it, and what it
+// signature embedded in it, the one time D3D12 is asked for it, and what it
 // made: no state where it refused.
 typedef struct mrhiD3d12Kernel
 {
@@ -171,7 +171,7 @@ typedef struct mrhiD3d12Kernel
     size_t bytes;
     ID3D12RootSignature* root;
     ID3D12PipelineState* state;
-    bool asked;
+    INIT_ONCE once;
 } mrhiD3d12Kernel;
 
 typedef struct mrhiD3d12Recorder
