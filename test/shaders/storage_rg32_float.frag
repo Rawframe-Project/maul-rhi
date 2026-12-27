@@ -1,10 +1,13 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2019 WebGPU CTS Contributors
 //
 // The storage_rg32_float container's fragment entry "fs": binds 2D
 // rg32_float read-only, 2D rg32_float write-only, 3D rg32_float read-
 // only and 3D rg32_float write-only storage textures and writes one
 // color.
+// Written after the WebGPU CTS's shaders, whose license is in
+// LICENSES/BSD-3-Clause-webgpu-cts.txt.
 
 #version 450
 

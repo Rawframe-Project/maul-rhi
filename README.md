@@ -121,4 +121,11 @@ Issues are welcome. Pull requests are accepted for issues a maintainer has appro
 
 ## License
 
-[MIT](LICENSE). The Khronos headers in `khronos/` are under the Apache 2.0 and MIT licenses, and the DirectX headers in `directx/` under the MIT license; their READMEs give the details.
+Maul RHI is under the [MIT license](LICENSE). Some files come from other projects, or are altered versions of their code, and stay under those projects' licenses too:
+
+- The allocator that hands out GPU memory on Vulkan and Direct3D 12 follows [Matt Conte's TLSF](https://github.com/mattconte/tlsf), copyright 2006-2016 Matt Conte, under the [BSD 3-Clause license](LICENSES/BSD-3-Clause-tlsf.txt).
+- The table of SPIR-V instructions that the shader tools read is made from Khronos' [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers), under the [MIT license](LICENSES/MIT-spirv-headers.txt).
+- Some tests are translated from the [WebGPU conformance test suite](https://github.com/gpuweb/cts), copyright 2019 WebGPU CTS Contributors, under the [BSD 3-Clause license](LICENSES/BSD-3-Clause-webgpu-cts.txt).
+- The Khronos headers in `khronos/` are under the Apache 2.0 and MIT licenses, and the DirectX headers in `directx/` under the MIT license; their READMEs give the details.
+
+If you pass the library on inside a program, pass on `LICENSE` and Matt Conte's text with it; an installed package has them in `share/licenses/maul-rhi/`. If you pass on the source, pass on all of these texts.

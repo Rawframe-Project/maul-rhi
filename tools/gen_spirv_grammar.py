@@ -30,7 +30,8 @@ HEAD = '''# SPDX-License-Identifier: MIT
 #
 # What each word of a SPIR-V instruction is. Written by
 # tools/gen_spirv_grammar.py from the grammar of SPIRV-Headers {version},
-# Copyright 2014-2024 The Khronos Group Inc., MIT license; do not edit.
+# Copyright 2014-2024 The Khronos Group Inc., whose MIT license is in
+# LICENSES/MIT-spirv-headers.txt; do not edit.
 # tools/spirv_words.py reads it.
 
 # The opcodes by what follows them: `type` and `result` for the ids of the

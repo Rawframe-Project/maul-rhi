@@ -5,7 +5,7 @@
 // from samples/shaders/triangle.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:c2218d8582d99037422a1ddf9c7e5293e9ddd36af5d19e057676068dde0cc83b
+// inputs sha256:55a3ceade17a301bb1a6d5d752b2932284e2d074fe964c849b3fa288dcf555ab
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0
