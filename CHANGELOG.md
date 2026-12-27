@@ -7,10 +7,45 @@ may change the API, the ABI and every data format.
 
 ## [0.50.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.50.0...v0.50.1) (2026-12-27)
 
+On Direct3D 12 a device now opens where the graphics card's driver refuses one of the
+library's own small programs.
+
+The library has two: one checks the counts of indirect dispatches, the other writes the
+arguments of indirect draws whose vertex shader reads the vertex or instance number. A
+GeForce RTX 2060 with driver 610.88 refused the first, and `mrhiCreateDevice` answered
+`mrhi_errorCapacity` there at every budget. The new release has not been tried on that
+card.
+
+### Added
+
+* `mrhi_diagnosticSubmitKernel`: a frame was refused because the graphics card's driver
+  does not make one of these programs.
+
+### Changed
+
+* **Drivers built outside the tree:** the driver interface is version 33. Build such a
+  driver again with this release.
+* **The two programs are made with the first pipeline that may need each,** and no longer
+  while the device opens: the first compute pipeline, and the first graphics pipeline
+  whose vertex shader reads the vertex or instance number. That pipeline takes longer
+  instead, once for a device. On a GeForce RTX 5080 one program took 16 to 143 ms at the
+  first start on a computer, and 1 to 2 ms at later ones. Make these pipelines while the
+  program loads. With `mrhi_buildByProgram` the time falls on the thread that builds the
+  pipeline, and never on its creation.
 
 ### Fixed
 
-* **d3d12:** open a device whose driver refuses the library's kernels ([#861](https://github.com/Rawframe-Project/maul-rhi/issues/861)) ([d71674e](https://github.com/Rawframe-Project/maul-rhi/commit/d71674e3bf26bc028c8118bbdd8e35dd6063a8c4)), refs [#860](https://github.com/Rawframe-Project/maul-rhi/issues/860)
+* **A refused program no longer costs the device.** The device and its pipelines are made,
+  and only a frame that needs the refused program is refused, with `mrhi_errorCapacity`
+  and the new diagnostic. It is refused each time on that device, so do not submit it
+  again: run without those indirect passes, or ask the player for a newer driver. A
+  device made anew asks for the program again.
+* **The check of indirect dispatches has no integer division any more,** which may be what
+  that driver refused. It gives the same results in the same time.
+
+Shader containers stay as they are: nothing has to be cooked again.
+
+([#861](https://github.com/Rawframe-Project/maul-rhi/issues/861)) ([d71674e](https://github.com/Rawframe-Project/maul-rhi/commit/d71674e3bf26bc028c8118bbdd8e35dd6063a8c4)), refs [#860](https://github.com/Rawframe-Project/maul-rhi/issues/860)
 
 ## [0.50.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.49.1...v0.50.0) (2026-12-26)
 
