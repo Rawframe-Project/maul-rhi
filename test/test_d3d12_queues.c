@@ -809,6 +809,8 @@ typedef struct Gate
 static void OpenGate(void* given)
 {
     Gate* gate = given;
+    // The device's end is waiting by then: a wake before it would be reset.
+    Sleep(200); // hygiene: never fails a device that waits
     (void)ID3D12Fence_Signal(gate->fence, 1);
     // A device that goes too early is seen by its end before the second
     // frame may run; one that waits passes however long this takes.
@@ -833,6 +835,10 @@ static void CheckWaitedAgain(mrhiDevice* device)
         mrhiDestroyDevice(device);
         return;
     }
+    // Held past the device's end, as Direct3D 12 may wait by itself for the
+    // work of a queue that goes, which would hide a device that did not.
+    (void)ID3D12Device_AddRef((ID3D12Device*)native);
+    (void)ID3D12CommandQueue_AddRef((ID3D12CommandQueue*)queue);
     mrhiRequestId tokens[2] = {{0}};
     for (UINT64 f = 0; f < 2; ++f)
     {
@@ -872,6 +878,8 @@ static void CheckWaitedAgain(mrhiDevice* device)
     {
         TestThreadJoin(thread);
     }
+    (void)ID3D12CommandQueue_Release((ID3D12CommandQueue*)queue);
+    (void)ID3D12Device_Release((ID3D12Device*)native);
     ID3D12Fence_Release(gate.fence);
 }
 
