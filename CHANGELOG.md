@@ -5,6 +5,58 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.51.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.50.1...v0.51.0) (2026-12-27)
+
+A program can now tell its player why the graphics card is not used: which cards a search
+left out, whether the card's driver runs indirect work, and what was refused when a
+device did not open.
+
+**Build your program again with this release:** `mrhiAdapterInfo` and `mrhiTestAdapter`
+have grown.
+
+### Added
+
+* **Cards a search left out.** `mrhiInstance_GetLeftOutAdapters` lists the adapters the
+  last search found but cannot use, at most 8, each with its name, the version of its
+  driver, a reason a program can decide by (the system did not open it, API version,
+  shader model, a feature, a format, a limit) and the system's own answer where there is
+  one. Until now such a card was left out without a word, and the program ran on the
+  software adapter at a picture or two a second. Pass over entries whose `info.kind` is
+  `mrhi_adapterSoftware` when you name a card to the player.
+* **`driverVersion` in `mrhiAdapterInfo`,** the version of the card's driver as the
+  system writes it, such as `32.0.16.1088`. It is empty on Metal and on the web.
+* **Asking before the first frame.** `mrhiDevice_PrepareIndirect` makes the small programs
+  the library needs on Direct3D 12 for indirect dispatches, and for indirect draws whose
+  vertex shader reads the vertex or instance number. It answers `mrhi_errorUnsupported`
+  where the card's driver refuses one. Call it once the device is ready, while the program
+  loads: it may take a tenth of a second and more at the first start on a computer. On the
+  other systems it succeeds at once. Without the call everything stays as it was: a frame
+  that needs a refused program is refused with `mrhi_diagnosticSubmitKernel`.
+* **Why a device did not open.** `mrhiInstance_GetDeviceRefusal` tells which part of the
+  last device was refused, how much of it was asked for, and the system's answer. Write
+  all of it into your log. Smaller budgets may help where it was descriptors or memory,
+  and nowhere else: where it was a program of the library's, the card needs a newer
+  driver. Metal tells only the part, and the size of a buffer.
+* **The test driver** can do all of this on request, so you can test what your program
+  tells its player: `leftOut`, `leftOutResult`, `refuseDispatches`, `refuseDraws` and
+  `deviceRefusal` in `mrhiTestAdapter`.
+
+### Changed
+
+* **Drivers built outside the tree:** the driver interface is version 34. `getAdapters`
+  has a table to write left out adapters to, `createDevice` a record of what was refused,
+  and the device's table a new entry, `prepareIndirect`. A driver without that entry has
+  its devices refused; one that needs nothing for indirect work returns `mrhi_success`.
+
+Shader containers stay as they are: nothing has to be cooked again.
+
+**Not tried:** a card below Direct3D's feature level 12_0, and a Vulkan driver older than
+1.3. None was at hand.
+
+([#864](https://github.com/Rawframe-Project/maul-rhi/issues/864)) ([9fd45cb](https://github.com/Rawframe-Project/maul-rhi/commit/9fd45cbfcc9f768ca980e18769a9083a16cd1b95)),
+([#866](https://github.com/Rawframe-Project/maul-rhi/issues/866)) ([4c1de24](https://github.com/Rawframe-Project/maul-rhi/commit/4c1de245efbccbe194852cbeb2833ac0620e8256)),
+([#867](https://github.com/Rawframe-Project/maul-rhi/issues/867)) ([4deb9e8](https://github.com/Rawframe-Project/maul-rhi/commit/4deb9e834343b5aa75ab004313d8972a582982b0)), closes [#862](https://github.com/Rawframe-Project/maul-rhi/issues/862)
+
 ## [0.50.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.50.0...v0.50.1) (2026-12-27)
 
 On Direct3D 12 a device now opens where the graphics card's driver refuses one of the
