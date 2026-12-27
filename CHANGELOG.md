@@ -7,13 +7,34 @@ may change the API, the ABI and every data format.
 
 ## [0.51.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.0...v0.51.1) (2026-12-27)
 
+Four mends for frames that are refused, for waits, and for queries. Every release so far
+has these faults. Nothing in the interface changes, so a program only needs to link this
+release.
 
 ### Fixed
 
-* **d3d12:** forget the queries a refused frame wrote ([#873](https://github.com/Rawframe-Project/maul-rhi/issues/873)) ([b0e02c2](https://github.com/Rawframe-Project/maul-rhi/commit/b0e02c2d24fd99b0715350704cf0542105b560b5)), refs [#872](https://github.com/Rawframe-Project/maul-rhi/issues/872)
-* **d3d12:** keep the device when a frame runs out inside a query ([#876](https://github.com/Rawframe-Project/maul-rhi/issues/876)) ([9482c72](https://github.com/Rawframe-Project/maul-rhi/commit/9482c7219b384f1fec228b0f11f42904e0f67ea6)), refs [#875](https://github.com/Rawframe-Project/maul-rhi/issues/875)
-* **d3d12:** wait until the frame waited for has finished ([#871](https://github.com/Rawframe-Project/maul-rhi/issues/871)) ([ef9cac5](https://github.com/Rawframe-Project/maul-rhi/commit/ef9cac5896f77d0e027d9d8ab3a6cb6d1348b786)), refs [#869](https://github.com/Rawframe-Project/maul-rhi/issues/869)
-* **webgpu:** let resolved buffers take the zeros of unwritten queries ([#878](https://github.com/Rawframe-Project/maul-rhi/issues/878)) ([40bfb23](https://github.com/Rawframe-Project/maul-rhi/commit/40bfb2372d181e3bbc5949516552b74bfef0e37d)), refs [#877](https://github.com/Rawframe-Project/maul-rhi/issues/877)
+* **Direct3D 12: a wait could end before the frame had.** After a
+  `mrhiRequest_WaitFrame` or `mrhiDevice_WaitNotification` that ran out of time, the end of
+  a device, or a surface configured again or unconfigured, could release what the graphics
+  card still used: a lost device or a crash, now and then.
+* **Direct3D 12: a frame too large for the driver inside a query lost the device.** A frame
+  that ran out of something, such as one with more than 2,048 samplers, while an occlusion
+  or pipeline statistics query was open got `mrhi_errorDeviceLost`, and no later frame ran.
+  It now gets `mrhi_errorCapacity` with a diagnostic that names what ran out, and the next
+  frame runs.
+* **Direct3D 12: queries of a refused frame counted as written in the next.** That frame,
+  resolving such a query before it writes it, got a result from another frame. It reads
+  zeros now, as the contract says.
+* **Web: a frame that resolved queries it had not written did not run,** when the buffer
+  was declared in the frame and nothing copied to it. The browser logged "usage doesn't
+  include BufferUsage::CopyDst".
+
+### For drivers built outside the tree
+
+* The conformance suite has one case more to pass, `api.queries_dropped`: a frame that
+  resolves two timestamps before it writes them reads zeros, also right after a refused
+  frame. `api.queries` now resolves into a declared buffer too. The driver interface stays
+  at version 34.
 
 ## [0.51.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.50.1...v0.51.0) (2026-12-27)
 
