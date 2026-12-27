@@ -329,8 +329,8 @@ static ID3D12CommandSignature* SignatureOf(ID3D12Device* device, mrhiD3d12Indire
 
 // Makes the command signatures and the zeros resolves and clears copy,
 // which D3D12 zeroes as it commits them, with set bytes beside them on a
-// device that fills transients. The library's kernels are made at their
-// first use (d3d12_expand.c), so that a device needs none it does not use.
+// device that fills transients. The library's kernels are made with
+// the first pipeline that may need each (d3d12_device.c).
 MRHI_NODISCARD static bool OpenShared(mrhiD3d12Frames* frames)
 {
     frames->guard =

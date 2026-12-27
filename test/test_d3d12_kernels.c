@@ -5,14 +5,15 @@
 // library's two compute programs, as one may with E_OUTOFMEMORY: the suite
 // wraps the device's CreateComputePipelineState, patching the runtime's
 // table in this process, and puts it back at the end. A device opens and
-// runs frames without asking for either program. A frame of indirect
-// dispatches, whose counts one of them checks, or of indirect draws whose
-// vertex shader reads the vertex's number, whose arguments the other writes,
-// is refused for capacity with a diagnostic that says why, each time, though
-// the program is asked for once; the frames after it run. Where the programs
-// are made, that is once for a device, at the first frame that needs each.
-// Under the debug layer, whose errors fail the suite. Skipped where there is
-// no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
+// runs frames without asking for either program. Each comes with the first
+// pipeline that may need it, which is made though the program is refused,
+// once for a device and never in a frame. A frame of indirect dispatches,
+// whose counts one of them checks, or of indirect draws whose vertex shader
+// reads the vertex's number, whose arguments the other writes, is then
+// refused for capacity each time, with a diagnostic that says why, and the
+// frames after it run. Under the debug layer, whose errors fail the suite.
+// Skipped where there is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is
+// set.
 
 // getenv is standard C; MSVC's runtime deprecates it for its own.
 #define _CRT_SECURE_NO_WARNINGS
@@ -43,16 +44,23 @@ typedef HRESULT(STDMETHODCALLTYPE* MakeFn)(ID3D12Device*, const D3D12_COMPUTE_PI
 
 static ID3D12DeviceVtbl* s_table;
 static MakeFn s_make;
-// The compute programs asked of D3D12, and whether it refuses them.
+// The compute programs asked of D3D12, and whether it refuses them, but for
+// the next few: a pipeline of the suite's own is asked for before the
+// library's program that comes with it.
 static uint32_t s_asked;
 static bool s_refusing;
+static uint32_t s_spared;
 
 static HRESULT STDMETHODCALLTYPE Make(ID3D12Device* device,
                                       const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, REFIID riid,
                                       void** out)
 {
     ++s_asked;
-    if (s_refusing)
+    if (s_refusing && s_spared > 0)
+    {
+        --s_spared;
+    }
+    else if (s_refusing)
     {
         *out = nullptr;
         return E_OUTOFMEMORY;
@@ -178,13 +186,13 @@ static void CheckDispatchRefused(mrhiDevice* device)
     def.entryLength = 2;
     mrhiComputePipelineId pipeline = {0};
     mrhiRequestId request = {0};
-    s_refusing = false;
+    s_asked = 0;
+    s_spared = 1;
     CHECK(mrhiCreateShader(device, &shaderDef, &def.shader) == mrhi_success &&
               mrhiCreateComputePipeline(device, &def, &pipeline, &request) == mrhi_success &&
               Ready(device),
-          "a compute pipeline");
-    s_refusing = true;
-    s_asked = 0;
+          "a compute pipeline, though the library's program is refused");
+    CHECK(s_asked == 2, "the program asked for with the pipeline");
     for (uint32_t i = 0; i < 2; ++i)
     {
         mrhiFrameDef frame = mrhiDefaultFrameDef();
@@ -208,7 +216,7 @@ static void CheckDispatchRefused(mrhiDevice* device)
                   mrhiPass_End(device, pass) == mrhi_success,
               "dispatched");
         Submit(device, true);
-        CHECK(s_asked == 1, "the program asked for once");
+        CHECK(s_asked == 2, "the program asked for once");
         CheckPlain(device);
     }
     CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
@@ -267,13 +275,12 @@ static void CheckDraws(mrhiDevice* device, bool refused)
     def.colorTargetCount = 1;
     mrhiGraphicsPipelineId pipeline = {0};
     mrhiRequestId request = {0};
+    s_asked = 0;
     CHECK(mrhiCreateShader(device, &shaderDef, &def.shader) == mrhi_success &&
               mrhiCreateGraphicsPipeline(device, &def, &pipeline, &request) == mrhi_success &&
               Ready(device),
           "a graphics pipeline");
-    s_asked = 0;
-    Draw(device, pipeline, false, false);
-    CHECK(s_asked == 0, "a direct draw asks for no program");
+    CHECK(s_asked == 1, "the program asked for with the pipeline");
     for (uint32_t i = 0; i < 2; ++i)
     {
         Draw(device, pipeline, true, refused);
@@ -285,8 +292,13 @@ static void CheckDraws(mrhiDevice* device, bool refused)
           "destroyed");
 }
 
+// The programs asked for until the run's frame, after which the count
+// starts again.
+static uint32_t s_before;
+
 static void ClearAsked(void)
 {
+    s_before = s_asked;
     s_asked = 0;
 }
 
@@ -310,10 +322,11 @@ static void Run(mrhiInstance* instance, mrhiAdapterId adapter)
     device = OpenDevice(instance, adapter);
     if (device != nullptr)
     {
+        s_asked = 0;
         CheckGuardedRun(device, ClearAsked);
-        CHECK(s_asked == 1, "the program made at the first frame that needs it");
+        CHECK(s_before == 2 && s_asked == 0, "made with the first pipeline and in no frame");
         CheckGuardedRun(device, ClearAsked);
-        CHECK(s_asked == 0, "and kept");
+        CHECK(s_before == 1 && s_asked == 0, "and kept for the next");
         CheckDraws(device, false);
         mrhiDestroyDevice(device);
     }

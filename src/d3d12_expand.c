@@ -138,16 +138,13 @@ static void MoveScratch(mrhiD3d12Recorder* recorder, D3D12_RESOURCE_STATES state
     }
 }
 
-// Makes a kernel at its first use: whether D3D12 made it, now or before. One
-// refused is not tried again, since it costs a compile, and a driver that
-// fails on a program may do worse the next time.
-MRHI_NODISCARD static bool Make(const mrhiD3d12Recorder* recorder, mrhiD3d12Kernel* kernel)
+void mrhiD3d12MakeKernel(ID3D12Device* device, mrhiD3d12Kernel* kernel)
 {
-    if (kernel->state != nullptr || kernel->refused)
+    if (kernel->asked)
     {
-        return kernel->state != nullptr;
+        return;
     }
-    ID3D12Device* device = recorder->device;
+    kernel->asked = true;
     if (SUCCEEDED(ID3D12Device_CreateRootSignature(device, 0, kernel->dxil, kernel->bytes,
                                                    &IID_ID3D12RootSignature,
                                                    (void**)&kernel->root)))
@@ -162,16 +159,16 @@ MRHI_NODISCARD static bool Make(const mrhiD3d12Recorder* recorder, mrhiD3d12Kern
             kernel->state = nullptr;
         }
     }
-    kernel->refused = kernel->state == nullptr;
-    return !kernel->refused;
 }
 
 // Sets a kernel on the list, which the pass's first pipeline replaces, and
 // the next compute pipeline's own root signature: false, failing the frame,
-// when D3D12 does not make it.
-MRHI_NODISCARD static bool SetKernel(mrhiD3d12Recorder* recorder, mrhiD3d12Kernel* kernel)
+// when D3D12 did not make it.
+MRHI_NODISCARD static bool SetKernel(mrhiD3d12Recorder* recorder, const mrhiD3d12Kernel* kernel)
 {
-    if (!Make(recorder, kernel))
+    // The pipeline that needs it had it asked for.
+    MRHI_ASSERT(kernel->asked);
+    if (kernel->state == nullptr)
     {
         mrhiD3d12RunOut(recorder, mrhi_diagnosticSubmitKernel);
         return false;

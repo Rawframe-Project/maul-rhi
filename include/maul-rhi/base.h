@@ -759,7 +759,8 @@ extern "C"
         // needs: on Direct3D 12 the one that checks the counts of indirect
         // dispatches, or the one that writes the arguments of indirect draws
         // whose vertex shader reads the vertex or instance number. Frames
-        // without such work run on.
+        // without such work run on. The device does not ask for the program
+        // again; one made anew does.
         mrhi_diagnosticSubmitKernel = 172,
     };
 

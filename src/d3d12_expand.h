@@ -13,6 +13,11 @@
 #include "command.h"
 #include "d3d12_state.h"
 
+// Has D3D12 make a kernel, unless it was asked before: one refused is not
+// asked for again, since a try costs a compile, and a driver that fails on a
+// program may do worse the next time.
+void mrhiD3d12MakeKernel(ID3D12Device* device, mrhiD3d12Kernel* kernel);
+
 // Writes the arguments of every indirect draw in the pass whose pipeline
 // reads the vertex information, each record after its base vertex and
 // first instance, before the pass sets or draws anything. A pass never

@@ -15,6 +15,7 @@
 #include "d3d12_device.h"
 
 #include "allocator.h"
+#include "d3d12_expand.h"
 #include "d3d12_frame.h"
 #include "d3d12_heap.h"
 #include "d3d12_names.h"
@@ -171,18 +172,32 @@ static void DestroyShader(void* self, uint64_t handle)
     mrhiD3d12DestroyShader(&device->pipelines, handle);
 }
 
+// The library's kernels are made with the first pipeline that may need each:
+// a device that needs none opens where the graphics card's driver refuses
+// one, and no frame waits for their compile. A refusal fails the frames that
+// need the kernel, and not the pipeline.
 static mrhiResult CreateComputePipeline(void* self, const mrhiDriverComputePipeline* pipeline,
                                         uint64_t tag, uint64_t* handleOut)
 {
     D3d12Device* device = self;
-    return mrhiD3d12CreateCompute(&device->pipelines, pipeline, tag, handleOut);
+    mrhiResult status = mrhiD3d12CreateCompute(&device->pipelines, pipeline, tag, handleOut);
+    if (status == mrhi_success)
+    {
+        mrhiD3d12MakeKernel(device->device, &device->frames.guard);
+    }
+    return status;
 }
 
 static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPipeline* pipeline,
                                          uint64_t tag, uint64_t* handleOut)
 {
     D3d12Device* device = self;
-    return mrhiD3d12CreateGraphics(&device->pipelines, pipeline, tag, handleOut);
+    mrhiResult status = mrhiD3d12CreateGraphics(&device->pipelines, pipeline, tag, handleOut);
+    if (status == mrhi_success && device->pipelines.pipelines[*handleOut - 1].vertexInfo)
+    {
+        mrhiD3d12MakeKernel(device->device, &device->frames.expand);
+    }
+    return status;
 }
 
 static mrhiResult BuildPipeline(void* self, uint64_t handle,
