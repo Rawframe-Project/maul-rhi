@@ -417,6 +417,10 @@ mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames, mrhiDeviceRefusal* refus
         return mrhi_errorCapacity;
     }
     frames->event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (frames->event == nullptr)
+    {
+        mrhiRefusePart(refusal, mrhi_refusedQueue, 0, HRESULT_FROM_WIN32(GetLastError()));
+    }
     D3D12_FEATURE_DATA_D3D12_OPTIONS options = {0};
     frames->placing =
         SUCCEEDED(ID3D12Device_CheckFeatureSupport(frames->device, D3D12_FEATURE_D3D12_OPTIONS,

@@ -23,6 +23,7 @@
 #include "vulkan_object.h"
 #include "vulkan_pipeline.h"
 #include "vulkan_recipe.h"
+#include "vulkan_refusal.h"
 #include "vulkan_resource.h"
 #include "vulkan_shared.h"
 #include "vulkan_swapchain.h"
@@ -536,13 +537,16 @@ static VkDevice AdoptedOf(const mrhiDeviceDef* def)
     return VK_NULL_HANDLE;
 }
 
-static VkResult Open(VulkanDevice* device, const mrhiDeviceDef* def)
+static VkResult Open(VulkanDevice* device, const mrhiDeviceDef* def, mrhiDeviceRefusal* refusal)
 {
     mrhiVulkanRecipe recipe;
     mrhiResult composed =
         mrhiVulkanComposeDevice(device->vulkan, &device->allocator, device->physical, def, &recipe);
     if (composed != mrhi_success)
     {
+        mrhiRefusePart(refusal,
+                       composed == mrhi_errorCapacity ? mrhi_refusedHostMemory : mrhi_refusedOpen,
+                       0, 0);
         return composed == mrhi_errorCapacity ? VK_ERROR_OUT_OF_HOST_MEMORY
                                               : VK_ERROR_INITIALIZATION_FAILED;
     }
@@ -560,8 +564,9 @@ static VkResult Open(VulkanDevice* device, const mrhiDeviceDef* def)
     }
     else
     {
-        result = device->vulkan->vkCreateDevice(device->physical, &recipe.info, nullptr,
-                                                &device->device);
+        result = mrhiVulkanTook(device->vulkan->vkCreateDevice(device->physical, &recipe.info,
+                                                               nullptr, &device->device),
+                                refusal, mrhi_refusedOpen, 0);
     }
     mrhiVulkanEndRecipe(&device->allocator, &recipe);
     if (result != VK_SUCCESS)
@@ -579,6 +584,7 @@ static VkResult Open(VulkanDevice* device, const mrhiDeviceDef* def)
         {
             destroy(device->device, nullptr);
         }
+        mrhiRefusePart(refusal, mrhi_refusedOpen, 0, 0);
         return VK_ERROR_INITIALIZATION_FAILED;
     }
     device->api.vkGetDeviceQueue(device->device, family, 0, &device->queue);
@@ -601,7 +607,9 @@ static VkResult Open(VulkanDevice* device, const mrhiDeviceDef* def)
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
         .pNext = &timeline,
     };
-    result = device->api.vkCreateSemaphore(device->device, &semaphore, nullptr, &device->timeline);
+    result = mrhiVulkanTook(
+        device->api.vkCreateSemaphore(device->device, &semaphore, nullptr, &device->timeline),
+        refusal, mrhi_refusedQueue, 0);
     if (result != VK_SUCCESS && !device->adopted)
     {
         device->api.vkDestroyDevice(device->device, nullptr);
@@ -815,25 +823,19 @@ static mrhiResult OpenParts(VulkanDevice* device, const mrhiDeviceDef* def,
     device->heaps.entries = sampling ? def->limits.heapSize : 0;
     device->heaps.samplers = sampling ? def->limits.samplerHeapSize : 0;
     device->heaps.heterogeneous = def->features.bindlessHeterogeneous;
-    mrhiRefusedPart part = mrhi_refusedDescriptors;
-    mrhiResult status = mrhiVulkanHeapsInit(&device->heaps);
+    mrhiResult status = mrhiVulkanHeapsInit(&device->heaps, refusalOut);
     device->pipelines.heapLayout = device->heaps.layout;
     if (status == mrhi_success)
     {
-        part = mrhi_refusedProgram;
-        status = mrhiVulkanPipelinesInit(&device->pipelines);
+        status = mrhiVulkanPipelinesInit(&device->pipelines, refusalOut);
     }
     device->frames.workgroupsPerDimension = def->limits.workgroupsPerDimension;
     device->frames.multiDraw = def->features.multiDrawIndirectCount;
     if (status == mrhi_success)
     {
-        part = mrhi_refusedMemory;
-        status = mrhiVulkanFramesInit(&device->frames, &def->budgets,
-                                      def->limits.textureDimension2d, def->fillTransients);
-    }
-    if (status != mrhi_success)
-    {
-        mrhiRefusePart(refusalOut, part, 0, 0);
+        status =
+            mrhiVulkanFramesInit(&device->frames, &def->budgets, def->limits.textureDimension2d,
+                                 def->fillTransients, refusalOut);
     }
     return status;
 }
@@ -875,11 +877,10 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
     }
     VkPhysicalDeviceMemoryProperties properties;
     ReadPhysical(device, &properties);
-    VkResult result = Open(device, def);
+    VkResult result = Open(device, def, refusalOut);
     if (result != VK_SUCCESS)
     {
         mrhiRelease(allocator, device, at.layout.size, alignof(VulkanDevice));
-        mrhiRefusePart(refusalOut, mrhi_refusedOpen, 0, result);
         mrhiResult status = StatusOf(result);
         return status == mrhi_errorDeviceLost ? mrhi_errorPlatform : status;
     }

@@ -605,8 +605,10 @@ mrhiResult mrhiCreateDevice(mrhiInstance* instance, const mrhiDeviceDef* def,
 mrhiResult mrhiFinishOpening(mrhiDevice* device, mrhiResult outcome)
 {
     device->state = outcome == mrhi_success ? mrhi_deviceReady : mrhi_deviceFailed;
-    // One made after it has a refusal of its own to tell.
-    if (outcome != mrhi_success && device->request == device->instance->lastDevice)
+    // One made after it has a refusal of its own to tell, and one that the
+    // program destroyed was refused by nobody.
+    if (outcome != mrhi_success && outcome != mrhi_errorStale &&
+        device->request == device->instance->lastDevice)
     {
         device->instance->refusal =
             (mrhiDeviceRefusal){.result = outcome, .part = mrhi_refusedOpen};

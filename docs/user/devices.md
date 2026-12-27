@@ -51,6 +51,7 @@ A device has exactly what it asked for, not what the adapter could give: asking 
 - **`mrhi_refusedDescriptors`, `mrhi_refusedMemory`:** a try with smaller budgets may succeed.
 - **`mrhi_refusedOpen`, `mrhi_refusedQueue`, `mrhi_refusedProgram`:** budgets do not help. Take the next adapter, or tell the player that the card needs a newer driver.
 - **`mrhi_refusedHostMemory`:** the program's own allocator had no room.
+- **`mrhi_refusedNone` with a failed `result`:** the driver refused what was asked for before it made anything, as heaps past what Direct3D 12 holds, or does not say. Ask for smaller budgets and limits.
 
 ### A driver that refuses indirect work
 

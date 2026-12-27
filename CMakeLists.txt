@@ -291,11 +291,12 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(vulkan_views WHITEBOX)
         maul_add_test(vulkan_zero)
         maul_add_test(vulkan_dispatch)
+        maul_add_test(vulkan_refusal WHITEBOX)
         maul_add_test(vulkan_cache WHITEBOX)
         foreach(test vulkan_label vulkan_limits vulkan_facts vulkan_surface vulkan_swapchain
                      vulkan_timing vulkan_memory vulkan_external vulkan_frame vulkan_memory_types
                      vulkan_transients vulkan_tables vulkan_views vulkan_zero vulkan_cache
-                     vulkan_dispatch)
+                     vulkan_dispatch vulkan_refusal)
             if(TARGET test_${test})
                 target_include_directories(test_${test} SYSTEM PRIVATE
                                            ${PROJECT_SOURCE_DIR}/khronos)
@@ -303,10 +304,10 @@ if(MAUL_RHI_BUILD_TESTS)
         endforeach()
     endif()
     if(MAUL_RHI_METAL_DRIVER)
-        # A native pass on Metal, and the queues a frame's passes run on,
-        # seen through the command buffers' methods the suite swaps; in
-        # Objective-C as the driver is, without ARC.
-        foreach(test metal_native metal_queues metal_transients)
+        # A native pass on Metal, the queues a frame's passes run on and the
+        # parts of a device refused, seen through the methods the suites swap;
+        # in Objective-C as the driver is, without ARC.
+        foreach(test metal_native metal_queues metal_refusal metal_transients)
             add_executable(test_${test} test/test_${test}.m)
             target_link_libraries(test_${test} PRIVATE maul-rhi "-framework Metal"
                                   "-framework Foundation")
@@ -647,7 +648,7 @@ if(MAUL_RHI_BUILD_TESTS)
     # check leaves them out, every other check runs them.
     foreach(test conformance conformance_worker conformance_external conformance_app
                  vulkan_external vulkan_frame vulkan_zero vulkan_cache vulkan_dispatch
-                 metal_native metal_queues metal_transients d3d12_kernels d3d12_left_out d3d12_native
+                 vulkan_refusal metal_native metal_queues metal_refusal metal_transients d3d12_kernels d3d12_left_out d3d12_native
                  d3d12_queues d3d12_queues_held external_build)
         if(TEST ${test})
             set_property(TEST ${test} APPEND PROPERTY LABELS integration)

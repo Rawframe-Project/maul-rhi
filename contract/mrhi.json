@@ -7170,7 +7170,7 @@
             {
               "name": "refused_program",
               "value": 5,
-              "doc": "A program or a layout of the library's own. No budget changes it; a newer driver may."
+              "doc": "A program of the library's own, or another object it needs, such as a layout, a state or a cache. No budget changes it; a newer driver may."
             },
             {
               "name": "refused_host_memory",
@@ -7188,7 +7188,7 @@
             {
               "name": "result",
               "type": "result",
-              "doc": "What the call answered, or the outcome of the opening where that failed later; mrhi_success before the first call and while the last one stands."
+              "doc": "What the call answered, or the outcome of the opening where that failed later; mrhi_success before the first call, while the last one stands, and for one that the program destroyed as it opened."
             },
             {
               "name": "part",

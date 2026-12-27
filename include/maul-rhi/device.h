@@ -166,8 +166,8 @@ extern "C"
         // readback buffers; size counts bytes. The budgets of frame commands,
         // upload and readback bytes decide it.
         mrhi_refusedMemory = 4,
-        // A program or a layout of the library's own. No budget changes it; a
-        // newer driver may.
+        // A program of the library's own, or another object it needs, such as a
+        // layout, a state or a cache. No budget changes it; a newer driver may.
         mrhi_refusedProgram = 5,
         // Memory of the def's allocator; size counts bytes where the driver
         // asked for them.
@@ -178,8 +178,8 @@ extern "C"
     typedef struct mrhiDeviceRefusal
     {
         // What the call answered, or the outcome of the opening where that
-        // failed later; mrhi_success before the first call and while the last
-        // one stands.
+        // failed later; mrhi_success before the first call, while the last one
+        // stands, and for one that the program destroyed as it opened.
         mrhiResult result;
         // The first part that was refused.
         mrhiRefusedPart part;

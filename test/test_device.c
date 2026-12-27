@@ -152,6 +152,10 @@ static void TestDeviceRefusal(void)
     def = Def(adapter);
     CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_success, "made");
     CheckRefusal(instance, &none, "nothing while it opens");
+    mrhiDestroyDevice(device);
+    CheckRefusal(instance, &none, "nor of one the program destroyed as it opened");
+    CHECK(Ready(instance, request) == mrhi_errorStale, "which its request says");
+    CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_success, "made again");
     CHECK(Ready(instance, request) == mrhi_errorPlatform, "and fails");
     CheckRefusal(instance, &failed, "the outcome of its opening");
     mrhiDestroyDevice(device);

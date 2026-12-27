@@ -737,6 +737,28 @@ static void Lay(MetalDevice* made, const Room* room, const mrhiDeviceBudgets* li
     made->retireeLimit = room->retireeLimit;
 }
 
+// Opens a placed device's queues, what its frames share and, for heaps, its
+// residency set: whether Metal made them all.
+static bool OpenParts(MetalDevice* device, bool heaps, mrhiDeviceRefusal* refusal)
+{
+    if (!mrhiMetalOpenLanes(&device->frames.lanes, device->device, device->queue,
+                            device->queue.label))
+    {
+        mrhiRefusePart(refusal, mrhi_refusedQueue, 0, 0);
+        return false;
+    }
+    if (mrhiMetalOpenFrames(&device->frames, refusal) != mrhi_success)
+    {
+        return false;
+    }
+    if (heaps && !OpenResidency(device))
+    {
+        mrhiRefusePart(refusal, mrhi_refusedProgram, 0, 0);
+        return false;
+    }
+    return true;
+}
+
 mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> device,
                                  const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut,
                                  mrhiDeviceRefusal* refusalOut)
@@ -794,14 +816,8 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
                                        ? (samplerBytes + METAL_OFFSET_ALIGNMENT - 1) /
                                              METAL_OFFSET_ALIGNMENT * METAL_OFFSET_ALIGNMENT
                                        : 0;
-    bool lanes =
-        mrhiMetalOpenLanes(&made->frames.lanes, made->device, made->queue, made->queue.label);
-    if (!lanes || mrhiMetalOpenFrames(&made->frames) != mrhi_success ||
-        (def->features.bindlessSampling && !OpenResidency(made)))
+    if (!OpenParts(made, def->features.bindlessSampling, refusalOut))
     {
-        // Past the lanes it is the frames' buffers, or with them the kernel
-        // guarding dispatches.
-        mrhiRefusePart(refusalOut, lanes ? mrhi_refusedMemory : mrhi_refusedQueue, 0, 0);
         Destroy(made);
         return mrhi_errorPlatform;
     }
