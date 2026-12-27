@@ -5,6 +5,16 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.51.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.0...v0.51.1) (2026-12-27)
+
+
+### Fixed
+
+* **d3d12:** forget the queries a refused frame wrote ([#873](https://github.com/Rawframe-Project/maul-rhi/issues/873)) ([b0e02c2](https://github.com/Rawframe-Project/maul-rhi/commit/b0e02c2d24fd99b0715350704cf0542105b560b5)), refs [#872](https://github.com/Rawframe-Project/maul-rhi/issues/872)
+* **d3d12:** keep the device when a frame runs out inside a query ([#876](https://github.com/Rawframe-Project/maul-rhi/issues/876)) ([9482c72](https://github.com/Rawframe-Project/maul-rhi/commit/9482c7219b384f1fec228b0f11f42904e0f67ea6)), refs [#875](https://github.com/Rawframe-Project/maul-rhi/issues/875)
+* **d3d12:** wait until the frame waited for has finished ([#871](https://github.com/Rawframe-Project/maul-rhi/issues/871)) ([ef9cac5](https://github.com/Rawframe-Project/maul-rhi/commit/ef9cac5896f77d0e027d9d8ab3a6cb6d1348b786)), refs [#869](https://github.com/Rawframe-Project/maul-rhi/issues/869)
+* **webgpu:** let resolved buffers take the zeros of unwritten queries ([#878](https://github.com/Rawframe-Project/maul-rhi/issues/878)) ([40bfb23](https://github.com/Rawframe-Project/maul-rhi/commit/40bfb2372d181e3bbc5949516552b74bfef0e37d)), refs [#877](https://github.com/Rawframe-Project/maul-rhi/issues/877)
+
 ## [0.51.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.50.1...v0.51.0) (2026-12-27)
 
 A program can now tell its player why the graphics card is not used: which cards a search
