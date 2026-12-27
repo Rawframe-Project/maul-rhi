@@ -10,6 +10,7 @@
 #ifndef MAUL_RHI_TEST_D3D12_DEBUG_H
 #define MAUL_RHI_TEST_D3D12_DEBUG_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 // Turns the debug layer on where asked and watches every adapter's
@@ -19,6 +20,11 @@
 // a queue behind a fence it signals from the CPU turns it off, since
 // the layer may never let that queue go.
 void mrhiTestWatchD3d12(bool synchronizedQueues);
+
+// Whether the debug layer was turned on. A suite that counts a list's calls
+// through the runtime's tables needs it: without it a graphics card's lists
+// may have tables of their own, and the suite counts none.
+bool mrhiTestD3d12Layer(void);
 
 // The errors the debug layer has reported so far.
 uint32_t mrhiTestD3d12Errors(void);

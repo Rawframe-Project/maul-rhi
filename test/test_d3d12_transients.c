@@ -17,8 +17,10 @@
 // transfer pass that writes a texture stays on the compute queue in
 // every frame, though the frame before left the texture to the pixel
 // shader. A pass's barriers go out in one call, its new targets' among
-// them, each of which is then discarded. Under the debug layer, whose errors fail the suite.
-// Skipped where there is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
+// them, each of which is then discarded. Under the debug layer,
+// whose errors fail the suite. Skipped without it, as the lists' calls may
+// not be seen then; and where there is no D3D12 adapter, unless
+// MAUL_RHI_REQUIRE_D3D12 is set.
 
 // getenv is standard C; MSVC's runtime deprecates it for its own.
 #define _CRT_SECURE_NO_WARNINGS
@@ -801,6 +803,11 @@ int main(void)
 {
     // Before the library opens a device, as the debug layer needs.
     mrhiTestWatchD3d12(true);
+    if (!mrhiTestD3d12Layer() && mrhiTestD3d12Errors() == 0)
+    {
+        printf("skip: no debug layer (MAUL_RHI_D3D12_DEBUG), which shows the calls counted\n");
+        return 77; // hygiene: its counts need the layer; CI fails any skipped test
+    }
     mrhiInstanceDef def = mrhiDefaultInstanceDef();
     mrhiInstance* instance = nullptr;
     CHECK(mrhiCreateInstance(&def, &instance) == mrhi_success, "an instance");
