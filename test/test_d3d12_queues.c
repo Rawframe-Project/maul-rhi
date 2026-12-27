@@ -15,12 +15,12 @@
 // without running anything, and the next runs; and a frame whose last
 // signal fails, its work held behind a fence of the suite's, is waited
 // for before its device goes, so nothing the GPU still reads is
-// released. Passes that follow what their queue has waited for already
-// share its list. A transfer pass that clears runs on the compute queue, and
-// clears past a slot's views zero their words too. Under the debug layer,
-// whose errors fail the suite; the checks holding a queue behind a
-// fence the suite signals from the CPU run apart, as main says. Skipped
-// where there is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is set.
+// released, also after a wait for an earlier frame ran out of time. Passes that follow what their
+// queue has waited for already share its list. A transfer pass that clears runs on the compute
+// queue, and clears past a slot's views zero their words too. Under the debug layer, whose errors
+// fail the suite; the checks holding a queue behind a fence the suite signals from the CPU run
+// apart, as main says. Skipped where there is no D3D12 adapter, unless MAUL_RHI_REQUIRE_D3D12 is
+// set.
 
 // getenv is standard C; MSVC's runtime deprecates it for its own.
 #define _CRT_SECURE_NO_WARNINGS
@@ -30,6 +30,7 @@
 #include "crossed_frame.h"
 #include "d3d12_debug.h"
 #include "test_harness.h"
+#include "test_threads.h"
 
 #include "maul-rhi/d3d12.h"
 #include "maul-rhi/encoder.h"
@@ -796,6 +797,84 @@ static void CheckLostFrame(mrhiDevice* device)
     }
 }
 
+// The fence that holds the direct queue before each of two frames, and
+// whether the second may run by now.
+typedef struct Gate
+{
+    ID3D12Fence* fence;
+    volatile LONG open;
+} Gate;
+
+// Lets the first frame run, and the second a good while later.
+static void OpenGate(void* given)
+{
+    Gate* gate = given;
+    (void)ID3D12Fence_Signal(gate->fence, 1);
+    // A device that goes too early is seen by its end before the second
+    // frame may run; one that waits passes however long this takes.
+    Sleep(200); // hygiene: never fails a device that waits
+    (void)InterlockedExchange(&gate->open, 1);
+    (void)ID3D12Fence_Signal(gate->fence, 2);
+}
+
+// A frame waited for in vain, whose end comes while the device waits for
+// the frame after it: the device goes only once that one has finished too.
+static void CheckWaitedAgain(mrhiDevice* device)
+{
+    void* native = nullptr;
+    void* queue = nullptr;
+    Gate gate = {0};
+    CHECK(mrhiDevice_GetD3d12Device(device, &native, &queue) == mrhi_success &&
+              SUCCEEDED(ID3D12Device_CreateFence((ID3D12Device*)native, 0, D3D12_FENCE_FLAG_NONE,
+                                                 &IID_ID3D12Fence, (void**)&gate.fence)),
+          "a fence to hold the queue");
+    if (gate.fence == nullptr)
+    {
+        mrhiDestroyDevice(device);
+        return;
+    }
+    mrhiRequestId tokens[2] = {{0}};
+    for (UINT64 f = 0; f < 2; ++f)
+    {
+        CHECK(SUCCEEDED(ID3D12CommandQueue_Wait((ID3D12CommandQueue*)queue, gate.fence, f + 1)),
+              "the queue held before the frame");
+        mrhiFrameDef frame = mrhiDefaultFrameDef();
+        mrhiBufferDef def = mrhiDefaultBufferDef();
+        def.size = sizeof(kWords);
+        mrhiResourceId b = {0};
+        CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+                  mrhiDeclareBuffer(device, &def, &b) == mrhi_success,
+              "a frame");
+        const mrhiAccess write = Whole(b, mrhi_accessCopyDestination);
+        mrhiPassId pass = AddPass(device, mrhi_passGraphics, &write);
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+                  mrhiPass_Begin(device, pass) == mrhi_success &&
+                  mrhiPass_WriteBuffer(device, pass, b, 0, kWords, sizeof(kWords)) ==
+                      mrhi_success &&
+                  mrhiPass_End(device, pass) == mrhi_success &&
+                  mrhiDevice_SubmitFrame(device, &tokens[f]) == mrhi_success,
+              "submitted");
+    }
+    CHECK(mrhiRequest_WaitFrame(device, tokens[0], 1000000) == mrhi_timeout,
+          "the first frame waited for in vain");
+    TestThread thread;
+    TestWork work = {OpenGate, &gate};
+    bool started = TestThreadStart(&thread, &work);
+    if (!started)
+    {
+        // A teardown with the queue still held does not return.
+        OpenGate(&gate);
+    }
+    mrhiDestroyDevice(device);
+    CHECK(InterlockedCompareExchange(&gate.open, 0, 0) == 1,
+          "the device waited for the second frame");
+    if (started)
+    {
+        TestThreadJoin(thread);
+    }
+    ID3D12Fence_Release(gate.fence);
+}
+
 static mrhiDevice* OpenWith(mrhiInstance* instance, mrhiAdapterId adapter, bool timestamps)
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
@@ -1310,6 +1389,11 @@ int main(int argc, char** argv)
         if (lost != nullptr)
         {
             CheckLostFrame(lost);
+        }
+        mrhiDevice* waiting = OpenDevice(instance, adapter);
+        if (waiting != nullptr)
+        {
+            CheckWaitedAgain(waiting);
         }
         CheckLostLane(instance, adapter, 0);
         CheckLostLane(instance, adapter, 1);
