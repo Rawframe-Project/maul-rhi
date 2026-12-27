@@ -318,6 +318,34 @@ void mrhiD3d12PassTimestamp(const mrhiD3d12Recorder* recorder, bool end)
                                        query);
 }
 
+static void EndOcclusion(mrhiD3d12Recorder* recorder)
+{
+    ID3D12GraphicsCommandList_EndQuery(recorder->list,
+                                       SetOf(recorder, recorder->openOcclusionSet)->heap,
+                                       D3D12_QUERY_TYPE_BINARY_OCCLUSION, recorder->openQuery);
+    recorder->openOcclusionSet = 0;
+}
+
+static void EndStatistics(mrhiD3d12Recorder* recorder)
+{
+    ID3D12GraphicsCommandList_EndQuery(
+        recorder->list, SetOf(recorder, recorder->openStatisticsSet)->heap,
+        D3D12_QUERY_TYPE_PIPELINE_STATISTICS, recorder->openStatistics);
+    recorder->openStatisticsSet = 0;
+}
+
+void mrhiD3d12EndQueries(mrhiD3d12Recorder* recorder)
+{
+    if (recorder->openOcclusionSet != 0)
+    {
+        EndOcclusion(recorder);
+    }
+    if (recorder->openStatisticsSet != 0)
+    {
+        EndStatistics(recorder);
+    }
+}
+
 void mrhiD3d12Query(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
 {
     switch (command->type)
@@ -326,27 +354,27 @@ void mrhiD3d12Query(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
     {
         mrhiD3d12QuerySet* set = SetOf(recorder, command->b);
         Mark(recorder, set, command->a);
+        recorder->openOcclusionSet = command->b;
         recorder->openQuery = command->a;
         ID3D12GraphicsCommandList_BeginQuery(recorder->list, set->heap,
                                              D3D12_QUERY_TYPE_BINARY_OCCLUSION, command->a);
         break;
     }
     case mrhiCommandEndOcclusionQuery:
-        ID3D12GraphicsCommandList_EndQuery(recorder->list,
-                                           SetOf(recorder, recorder->pass->occlusionSet)->heap,
-                                           D3D12_QUERY_TYPE_BINARY_OCCLUSION, recorder->openQuery);
+        EndOcclusion(recorder);
         break;
     case mrhiCommandBeginStatisticsQuery:
     {
         mrhiD3d12QuerySet* set = SetOf(recorder, command->b);
         Mark(recorder, set, command->a);
+        recorder->openStatisticsSet = command->b;
+        recorder->openStatistics = command->a;
         ID3D12GraphicsCommandList_BeginQuery(recorder->list, set->heap,
                                              D3D12_QUERY_TYPE_PIPELINE_STATISTICS, command->a);
         break;
     }
     case mrhiCommandEndStatisticsQuery:
-        ID3D12GraphicsCommandList_EndQuery(recorder->list, SetOf(recorder, command->b)->heap,
-                                           D3D12_QUERY_TYPE_PIPELINE_STATISTICS, command->a);
+        EndStatistics(recorder);
         break;
     default:
         Resolve(recorder, command);

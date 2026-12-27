@@ -246,8 +246,12 @@ typedef struct mrhiD3d12Recorder
     uint32_t vertexSlots;
     bool verticesChanged;
     uint32_t indexObject;
-    // The query the pass has open.
+    // The queries the pass has open, by set, 0 for none, and index: the list
+    // does not close with one open.
+    uint64_t openOcclusionSet;
+    uint64_t openStatisticsSet;
     uint32_t openQuery;
+    uint32_t openStatistics;
     ID3D12CommandSignature* const* signatures;
     // The zeros a resolve copies for queries the frame did not write,
     // and a clear copies, MRHI_D3D12_ZERO_BYTES of them, and the CPU-only
