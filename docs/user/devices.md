@@ -44,6 +44,15 @@ A pipeline cache is state, not an asset: it is read only under the ABI version t
 
 A device has exactly what it asked for, not what the adapter could give: asking for more than the adapter grants is `mrhi_errorUnsupported`, and a limit below the floor, or an alignment that is not a power of two, is invalid. A program that runs on one adapter therefore runs on any other that grants the same. `mrhiDevice_GetFeatures` and `mrhiDevice_GetLimits` read back what was granted.
 
+### A driver that refuses indirect work
+
+Indirect dispatches, and indirect draws whose vertex shader reads the vertex or instance number, need a small program of the library's on Direct3D 12, and a graphics card's driver may refuse it. Every frame that needs it is then refused with `mrhi_errorCapacity` and `mrhi_diagnosticSubmitKernel`. A program that builds on such work asks at its start, once the device is ready:
+
+- `mrhiDevice_PrepareIndirect(device, true, true)` makes both programs and answers `mrhi_errorUnsupported` when the driver refuses one. Then take the next adapter, or tell the player that the card needs a newer driver.
+- Ask for each alone to learn which is refused, if the program can do without one of them.
+
+The first start on a computer may take a tenth of a second and more there. Without the call each program is made with the first pipeline that may need it.
+
 ### Past a device limit
 
 A call given a value past one of the device's limits answers by what the adapter can do. When the adapter's limit (`mrhiAdapter_GetLimits`) holds the value, the call is `mrhi_errorCapacity`: a device asking for more would take it. When the adapter's limit does not hold it either, the call is `mrhi_errorUnsupported`. For an alignment, a value on the adapter's alignment but off the device's is capacity. This holds alike for:

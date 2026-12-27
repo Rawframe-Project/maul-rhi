@@ -432,11 +432,33 @@ static void On(mrhiInstance* instance, mrhiAdapterId adapter, void (*check)(mrhi
     }
 }
 
+// Asks before any pipeline whether the device runs indirect work: each
+// program is asked for once, then, and the answer stays.
+static void CheckPrepared(mrhiDevice* device)
+{
+    const mrhiResult answer = s_refusing ? mrhi_errorUnsupported : mrhi_success;
+    CHECK(mrhiDevice_PrepareIndirect(device, false, false) == mrhi_success && s_asked == 0,
+          "nothing asked for");
+    CHECK(mrhiDevice_PrepareIndirect(device, true, false) == answer && s_asked == 1,
+          "dispatches alone");
+    CHECK(mrhiDevice_PrepareIndirect(device, false, true) == answer && s_asked == 2, "draws alone");
+    CHECK(mrhiDevice_PrepareIndirect(device, true, true) == answer && s_asked == 2,
+          "both, known by then");
+    s_programs = 0;
+    if (!s_refusing)
+    {
+        CheckGuardedRun(device, ClearPrograms);
+        CHECK(s_before == 1 && s_programs == 0, "a pipeline finds its program made");
+    }
+}
+
 static void Run(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     On(instance, adapter, CheckMade);
+    On(instance, adapter, CheckPrepared);
     s_refusing = true;
     On(instance, adapter, CheckRefused);
+    On(instance, adapter, CheckPrepared);
     s_refusing = false;
     On(instance, adapter, CheckBuilds);
 }

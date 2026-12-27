@@ -142,6 +142,10 @@ extern "C"
         // Set to refuse every object its devices make with mrhi_errorCapacity,
         // as a driver out of memory does, read at each; NULL for never.
         const bool* refuseObjects;
+        // Has its devices lack what the library needs for indirect work, as
+        // mrhiDevice_PrepareIndirect tells; set submitBudget to
+        // mrhi_diagnosticSubmitKernel to have frames refused too.
+        bool refuseIndirect;
         // The reason a lost device's report gives.
         mrhiDeviceLossReason lossReason;
     } mrhiTestAdapter;

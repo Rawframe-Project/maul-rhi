@@ -103,6 +103,40 @@ static mrhiResult Ready(mrhiInstance* instance, mrhiRequestId request)
     return record.outcome;
 }
 
+// A program asks before its first frame whether the device runs indirect
+// work: a driver that lacks what the library needs for it says so for what
+// is asked for, and nothing else.
+static void TestPrepareIndirect(void)
+{
+    CHECK(mrhiDevice_PrepareIndirect(nullptr, true, true) == mrhi_errorInvalid, "no device");
+    for (int refusing = 0; refusing < 2; ++refusing)
+    {
+        mrhiAdapterId adapter;
+        SetAdapter(mrhi_success);
+        s_adapter.refuseIndirect = refusing != 0;
+        mrhiInstance* instance = Find(64, &adapter);
+        mrhiDeviceDef def = Def(adapter);
+        mrhiDevice* device = nullptr;
+        mrhiRequestId request;
+        CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_success, "made");
+        CHECK(mrhiDevice_PrepareIndirect(device, true, true) == mrhi_errorState,
+              "not while it opens");
+        CHECK(Ready(instance, request) == mrhi_success, "ready");
+        mrhiResult answer = refusing != 0 ? mrhi_errorUnsupported : mrhi_success;
+        CHECK(mrhiDevice_PrepareIndirect(device, true, false) == answer &&
+                  mrhiDevice_PrepareIndirect(device, false, true) == answer &&
+                  mrhiDevice_PrepareIndirect(device, true, true) == answer &&
+                  mrhiDevice_PrepareIndirect(device, false, false) == mrhi_success,
+              "what is asked for");
+        CHECK(mrhiDevice_GetMisuse(device) == 0, "no misuse");
+        CHECK(mrhiDevice_SimulateLoss(device) == mrhi_success &&
+                  mrhiDevice_PrepareIndirect(device, true, true) == mrhi_errorDeviceLost,
+              "not of a lost device");
+        mrhiDestroyDevice(device);
+        mrhiDestroyInstance(instance);
+    }
+}
+
 // The driver is asked for the blocks a program wants ahead, and tells how
 // the memory stands: the test driver has 16 blocks of 64 MiB.
 static void TestMemory(void)
@@ -525,6 +559,7 @@ int main(void)
 {
     TestOpensLater();
     TestMemory();
+    TestPrepareIndirect();
     TestFailedOpening();
     TestGrants();
     TestAlignmentLimits();

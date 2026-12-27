@@ -854,3 +854,22 @@ mrhiResult mrhiCheckObjectDefWith(mrhiDevice* device, mrhiDefHead head, uint32_t
     }
     return label == mrhi_errorLimit ? mrhiDeviceOverLimit(device, mrhi_diagnosticDefHeader) : chain;
 }
+
+mrhiResult mrhiDevice_PrepareIndirect(mrhiDevice* device, bool dispatches, bool draws)
+{
+    if (device == nullptr)
+    {
+        return mrhi_errorInvalid;
+    }
+    if (device->allocatorGuard.busy)
+    {
+        return mrhiDeviceBusy(device);
+    }
+    mrhiResult status = mrhiDeviceUsable(device);
+    if (status != mrhi_success)
+    {
+        return status;
+    }
+    return mrhiDriverStatus(
+        device, device->driver.vtable->prepareIndirect(device->driver.self, dispatches, draws));
+}

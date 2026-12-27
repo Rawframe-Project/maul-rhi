@@ -259,6 +259,32 @@ extern "C"
         uint64_t textureUsedBytes;
     } mrhiDeviceMemory;
 
+    /// Makes ahead what the library itself needs to run indirect work, and says
+    /// whether the device has it. Call it while loading, before the first
+    /// pipeline: a program so learns at its start, and not from a refused
+    /// frame, that a graphics card's driver refuses one of the library's own
+    /// small programs (mrhi_diagnosticSubmitKernel), and can take another
+    /// adapter or tell its user. It may take a tenth of a second and more at
+    /// the first start on a computer. Without it nothing is lost: each is made
+    /// with the first pipeline that may need it. Asking again costs nothing and
+    /// has the same answer until the device ends.
+    ///
+    /// @param device      The device.
+    /// @param dispatches  Whether to ask for indirect dispatches.
+    /// @param draws       Whether to ask for indirect draws whose vertex shader
+    ///                    reads the vertex or instance number. Other indirect
+    ///                    draws need nothing of the library's.
+    /// @return `mrhi_success` when the device runs all that is asked for, at
+    /// once on a driver that needs nothing for it; `mrhi_errorUnsupported` when
+    /// it does not: ask for each alone to learn which. `mrhi_errorInvalid` for
+    /// a NULL device; `mrhi_errorBusy` from inside the allocator;
+    /// `mrhi_errorState` for a device that is not ready;
+    /// `mrhi_errorDeviceLost`.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_PrepareIndirect(mrhiDevice* device,
+                                                                  bool dispatches, bool draws);
+
     /// Makes blocks of the card's memory ahead, so that making buffers and
     /// textures later need not ask the system for memory, which takes
     /// milliseconds and may halt a frame. Call it while loading. The device's
