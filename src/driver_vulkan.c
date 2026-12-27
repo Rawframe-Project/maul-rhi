@@ -198,7 +198,7 @@ MRHI_NODISCARD static bool IsDescribed(const VulkanDriver* driver, uint64_t adap
 
 // Opens the device at once and answers the opening at the next poll.
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
-                               mrhiDeviceDriver* deviceOut)
+                               mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut)
 {
     VulkanDriver* driver = self;
     if (driver->pendingCount == driver->pendingLimit)
@@ -213,8 +213,8 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
     {
         return mrhi_errorUnsupported;
     }
-    mrhiResult status =
-        mrhiCreateVulkanDevice(&def->allocator, &driver->vulkan, DeviceOf(adapter), def, deviceOut);
+    mrhiResult status = mrhiCreateVulkanDevice(&def->allocator, &driver->vulkan, DeviceOf(adapter),
+                                               def, deviceOut, refusalOut);
     if (status == mrhi_success)
     {
         driver->pending[driver->pendingCount++] =

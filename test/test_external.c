@@ -125,7 +125,8 @@ static mrhiDeviceDriverVtable s_deviceVtable;
 static int s_breaking;
 
 static mrhiResult CreateBrokenDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def,
-                                     uint64_t tag, mrhiDeviceDriver* deviceOut)
+                                     uint64_t tag, mrhiDeviceDriver* deviceOut,
+                                     mrhiDeviceRefusal* refusalOut)
 {
     // A device of no vtable, which the core can neither use nor destroy.
     if (s_breaking == 3)
@@ -133,7 +134,7 @@ static mrhiResult CreateBrokenDevice(void* self, uint64_t adapter, const mrhiDev
         *deviceOut = (mrhiDeviceDriver){0};
         return mrhi_success;
     }
-    mrhiResult status = s_made.vtable->createDevice(self, adapter, def, tag, deviceOut);
+    mrhiResult status = s_made.vtable->createDevice(self, adapter, def, tag, deviceOut, refusalOut);
     if (status == mrhi_success)
     {
         s_deviceVtable = *deviceOut->vtable;
@@ -196,9 +197,10 @@ static size_t GrowingExport(void* self, void* bytes, size_t capacity)
 }
 
 static mrhiResult CreateGrowingDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def,
-                                      uint64_t tag, mrhiDeviceDriver* deviceOut)
+                                      uint64_t tag, mrhiDeviceDriver* deviceOut,
+                                      mrhiDeviceRefusal* refusalOut)
 {
-    mrhiResult status = s_made.vtable->createDevice(self, adapter, def, tag, deviceOut);
+    mrhiResult status = s_made.vtable->createDevice(self, adapter, def, tag, deviceOut, refusalOut);
     if (status == mrhi_success)
     {
         s_deviceVtable = *deviceOut->vtable;

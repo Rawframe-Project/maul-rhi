@@ -523,7 +523,7 @@ static IDXGIAdapter1* AdapterOf(const D3d12Driver* driver, uint64_t handle)
 
 // Opens the device at once and answers the opening at the next poll.
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
-                               mrhiDeviceDriver* deviceOut)
+                               mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut)
 {
     D3d12Driver* driver = self;
     if (driver->pendingCount == driver->pendingLimit)
@@ -535,18 +535,22 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
     // program that has opened one needs the rest no longer.
     LetGo(&driver->held);
     IDXGIAdapter1* found = device == nullptr ? AdapterOf(driver, adapter) : nullptr;
+    // The answer for an adapter that is gone.
+    HRESULT refused = DXGI_ERROR_NOT_FOUND;
     if (found != nullptr)
     {
         Lack lack;
         device = OpenDevice(driver, found, &lack);
         IDXGIAdapter1_Release(found);
+        refused = lack.result;
     }
     if (device == nullptr)
     {
+        mrhiRefusePart(refusalOut, mrhi_refusedOpen, 0, refused);
         return mrhi_errorPlatform;
     }
     mrhiResult status = mrhiCreateD3d12Device(&def->allocator, &driver->api, driver->factory,
-                                              device, def, deviceOut);
+                                              device, def, deviceOut, refusalOut);
     if (status == mrhi_success)
     {
         driver->pending[driver->pendingCount++] =

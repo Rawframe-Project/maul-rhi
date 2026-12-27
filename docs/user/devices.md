@@ -44,6 +44,14 @@ A pipeline cache is state, not an asset: it is read only under the ABI version t
 
 A device has exactly what it asked for, not what the adapter could give: asking for more than the adapter grants is `mrhi_errorUnsupported`, and a limit below the floor, or an alignment that is not a power of two, is invalid. A program that runs on one adapter therefore runs on any other that grants the same. `mrhiDevice_GetFeatures` and `mrhiDevice_GetLimits` read back what was granted.
 
+### A device that does not open
+
+`mrhiInstance_GetDeviceRefusal` tells how the last `mrhiCreateDevice` ended: which part of the device was refused (`mrhiRefusedPart`), how much of it was asked for, and what the system answered. Write all of it into the program's log, with the adapter's name and `driverVersion`: it is what finds the cause on a computer nobody can sit at.
+
+- **`mrhi_refusedDescriptors`, `mrhi_refusedMemory`:** a try with smaller budgets may succeed.
+- **`mrhi_refusedOpen`, `mrhi_refusedQueue`, `mrhi_refusedProgram`:** budgets do not help. Take the next adapter, or tell the player that the card needs a newer driver.
+- **`mrhi_refusedHostMemory`:** the program's own allocator had no room.
+
 ### A driver that refuses indirect work
 
 Indirect dispatches, and indirect draws whose vertex shader reads the vertex or instance number, need a small program of the library's on Direct3D 12, and a graphics card's driver may refuse it. Every frame that needs it is then refused with `mrhi_errorCapacity` and `mrhi_diagnosticSubmitKernel`. A program that builds on such work asks at its start, once the device is ready:

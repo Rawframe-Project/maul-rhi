@@ -154,6 +154,17 @@ static inline void mrhiOutFormatCaps(
     out->sampleCounts = value.sampleCounts;
 }
 
+static inline void mrhiOutDeviceRefusal(
+    mrhiDeviceRefusal* out, const mrhiDeviceRefusal* from)
+{
+    const mrhiDeviceRefusal value = *from;
+    memset(out, 0, sizeof(*out));
+    out->result = value.result;
+    out->part = value.part;
+    out->size = value.size;
+    out->nativeResult = value.nativeResult;
+}
+
 static inline void mrhiOutDeviceBudgets(
     mrhiDeviceBudgets* out, const mrhiDeviceBudgets* from)
 {

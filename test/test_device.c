@@ -103,17 +103,120 @@ static mrhiResult Ready(mrhiInstance* instance, mrhiRequestId request)
     return record.outcome;
 }
 
+// How the last device ended, checked against what it should say.
+static void CheckRefusal(mrhiInstance* instance, const mrhiDeviceRefusal* wanted, const char* what)
+{
+    mrhiDeviceRefusal told;
+    CHECK(mrhiInstance_GetDeviceRefusal(instance, &told) == mrhi_success, "how it ended");
+    CHECK(told.result == wanted->result && told.part == wanted->part && told.size == wanted->size &&
+              told.nativeResult == wanted->nativeResult,
+          what);
+}
+
+// A device the driver refuses tells which part was refused, how much of it
+// and the system's answer, until the next one; one that fails as it opens
+// tells its outcome; and a def the library refuses changes nothing.
+static void TestDeviceRefusal(void)
+{
+    const mrhiDeviceRefusal none = {0};
+    const mrhiDeviceRefusal heap = {mrhi_errorCapacity, mrhi_refusedDescriptors, 4096, -9};
+    const mrhiDeviceRefusal failed = {.result = mrhi_errorPlatform, .part = mrhi_refusedOpen};
+    mrhiAdapterId adapter;
+    SetAdapter(mrhi_success);
+    s_adapter.deviceRefusal = heap;
+    mrhiInstance* instance = Find(64, &adapter);
+    CheckRefusal(instance, &none, "nothing before the first");
+    mrhiDeviceDef def = Def(adapter);
+    mrhiDevice* device = nullptr;
+    mrhiRequestId request;
+    CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_errorCapacity &&
+              device == nullptr,
+          "refused");
+    CheckRefusal(instance, &heap, "as the driver tells");
+    def.cookie = 0;
+    CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_errorInvalid, "no def");
+    CheckRefusal(instance, &heap, "a def refused changes nothing");
+    mrhiDeviceRefusal told;
+    CHECK(mrhiInstance_GetDeviceRefusal(nullptr, &told) == mrhi_errorInvalid &&
+              mrhiInstance_GetDeviceRefusal(instance, nullptr) == mrhi_errorInvalid,
+          "a NULL argument");
+    mrhiDestroyInstance(instance);
+    s_adapter.deviceRefusal.part = INT32_MAX;
+    instance = Find(64, &adapter);
+    def = Def(adapter);
+    CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_errorCapacity, "refused");
+    const mrhiDeviceRefusal unlisted = {mrhi_errorCapacity, mrhi_refusedNone, 4096, -9};
+    CheckRefusal(instance, &unlisted, "a part the contract does not list");
+    mrhiDestroyInstance(instance);
+    instance = Create(64, mrhi_errorPlatform, &adapter);
+    def = Def(adapter);
+    CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_success, "made");
+    CheckRefusal(instance, &none, "nothing while it opens");
+    CHECK(Ready(instance, request) == mrhi_errorPlatform, "and fails");
+    CheckRefusal(instance, &failed, "the outcome of its opening");
+    mrhiDestroyDevice(device);
+    mrhiDestroyInstance(instance);
+}
+
+// Of two devices opening at once the last alone tells how it ended: the
+// first, which fails, does not speak for it.
+static void TestRefusalOfTwo(void)
+{
+    SetAdapter(mrhi_success);
+    mrhiTestAdapter adapters[2] = {s_adapter, s_adapter};
+    adapters[1].info.kind = mrhi_adapterIntegrated;
+    adapters[1].openOutcome = mrhi_errorPlatform;
+    s_driver.adapters = adapters;
+    s_driver.adapterCount = 2;
+    mrhiInstanceDef instanceDef = mrhiDefaultInstanceDef();
+    instanceDef.next = &s_driver.chain;
+    mrhiInstance* instance = nullptr;
+    CHECK(mrhiCreateInstance(&instanceDef, &instance) == mrhi_success, "the instance");
+    mrhiAdapterRequestDef search = mrhiDefaultAdapterRequestDef();
+    mrhiRequestId request;
+    mrhiInstanceNotification record;
+    CHECK(mrhiInstance_RequestAdapters(instance, &search, &request) == mrhi_success &&
+              mrhiInstance_TakeNotification(instance, &record) == mrhi_success,
+          "the search");
+    mrhiAdapterId found[2];
+    size_t count = 0;
+    CHECK(mrhiInstance_GetAdapters(instance, found, 2, &count) == mrhi_success && count == 2,
+          "both");
+    mrhiAdapterInfo info;
+    CHECK(mrhiAdapter_GetInfo(instance, found[0], &info) == mrhi_success, "its info");
+    const int fails = info.kind == mrhi_adapterIntegrated ? 0 : 1;
+    mrhiDevice* devices[2] = {nullptr, nullptr};
+    for (int i = 0; i < 2; ++i)
+    {
+        mrhiDeviceDef def = Def(found[i == 0 ? fails : 1 - fails]);
+        CHECK(mrhiCreateDevice(instance, &def, &devices[i], &request) == mrhi_success, "made");
+    }
+    int failures = 0;
+    for (int i = 0; i < 2; ++i)
+    {
+        CHECK(mrhiInstance_TakeNotification(instance, &record) == mrhi_success, "answered");
+        failures += record.outcome == mrhi_errorPlatform;
+    }
+    CHECK(failures == 1, "the first failed");
+    const mrhiDeviceRefusal none = {0};
+    CheckRefusal(instance, &none, "the last one stands");
+    mrhiDestroyDevice(devices[0]);
+    mrhiDestroyDevice(devices[1]);
+    mrhiDestroyInstance(instance);
+}
+
 // A program asks before its first frame whether the device runs indirect
 // work: a driver that lacks what the library needs for it says so for what
 // is asked for, and nothing else.
 static void TestPrepareIndirect(void)
 {
     CHECK(mrhiDevice_PrepareIndirect(nullptr, true, true) == mrhi_errorInvalid, "no device");
-    for (int refusing = 0; refusing < 2; ++refusing)
+    for (int refused = 0; refused < 4; ++refused)
     {
         mrhiAdapterId adapter;
         SetAdapter(mrhi_success);
-        s_adapter.refuseIndirect = refusing != 0;
+        s_adapter.refuseDispatches = (refused & 1) != 0;
+        s_adapter.refuseDraws = (refused & 2) != 0;
         mrhiInstance* instance = Find(64, &adapter);
         mrhiDeviceDef def = Def(adapter);
         mrhiDevice* device = nullptr;
@@ -122,10 +225,12 @@ static void TestPrepareIndirect(void)
         CHECK(mrhiDevice_PrepareIndirect(device, true, true) == mrhi_errorState,
               "not while it opens");
         CHECK(Ready(instance, request) == mrhi_success, "ready");
-        mrhiResult answer = refusing != 0 ? mrhi_errorUnsupported : mrhi_success;
-        CHECK(mrhiDevice_PrepareIndirect(device, true, false) == answer &&
-                  mrhiDevice_PrepareIndirect(device, false, true) == answer &&
-                  mrhiDevice_PrepareIndirect(device, true, true) == answer &&
+        const mrhiResult dispatches = (refused & 1) != 0 ? mrhi_errorUnsupported : mrhi_success;
+        const mrhiResult draws = (refused & 2) != 0 ? mrhi_errorUnsupported : mrhi_success;
+        const mrhiResult both = refused != 0 ? mrhi_errorUnsupported : mrhi_success;
+        CHECK(mrhiDevice_PrepareIndirect(device, true, false) == dispatches &&
+                  mrhiDevice_PrepareIndirect(device, false, true) == draws &&
+                  mrhiDevice_PrepareIndirect(device, true, true) == both &&
                   mrhiDevice_PrepareIndirect(device, false, false) == mrhi_success,
               "what is asked for");
         CHECK(mrhiDevice_GetMisuse(device) == 0, "no misuse");
@@ -560,6 +665,8 @@ int main(void)
     TestOpensLater();
     TestMemory();
     TestPrepareIndirect();
+    TestDeviceRefusal();
+    TestRefusalOfTwo();
     TestFailedOpening();
     TestGrants();
     TestAlignmentLimits();

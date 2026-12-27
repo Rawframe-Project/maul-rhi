@@ -93,7 +93,7 @@ static void GetSurfaceCaps(const void* self, uint64_t surface, uint64_t adapter,
 }
 
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
-                               mrhiDeviceDriver* deviceOut)
+                               mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut)
 {
     (void)self;
     (void)adapter;

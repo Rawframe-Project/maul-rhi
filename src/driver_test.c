@@ -166,7 +166,7 @@ typedef struct TestDevice
     uint32_t imagesOut;
     // The flag that refuses every object made, as memory running out.
     const bool* refuseObjects;
-    bool refuseIndirect;
+    bool lacksIndirect[2]; // for dispatches, for draws
     // The flag that loses the device, why, and whether it is lost and the
     // loss reported.
     const bool* loseDevice;
@@ -645,7 +645,8 @@ static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textu
 static mrhiResult PrepareIndirect(void* self, bool dispatches, bool draws)
 {
     const TestDevice* device = self;
-    return device->refuseIndirect && (dispatches || draws) ? mrhi_errorUnsupported : mrhi_success;
+    const bool* lacks = device->lacksIndirect;
+    return (lacks[0] && dispatches) || (lacks[1] && draws) ? mrhi_errorUnsupported : mrhi_success;
 }
 
 static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
@@ -873,51 +874,53 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
 };
 
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
-                               mrhiDeviceDriver* deviceOut)
+                               mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut)
 {
     TestDriver* driver = self;
     if (driver->pendingCount == driver->pendingLimit)
     {
         return mrhi_errorCapacity;
     }
+    const mrhiTestAdapter* from = &driver->adapters[adapter - 1];
+    if (from->deviceRefusal.result != mrhi_success)
+    {
+        *refusalOut = from->deviceRefusal;
+        return from->deviceRefusal.result;
+    }
     TestDevice* device = mrhiAllocate(&def->allocator, sizeof(TestDevice), alignof(TestDevice));
     if (device == nullptr)
     {
+        mrhiRefusePart(refusalOut, mrhi_refusedHostMemory, sizeof(TestDevice), 0);
         return mrhi_errorCapacity;
     }
     *device = (TestDevice){
         .allocator = def->allocator,
         .share = {.table = &driver->shared, .adapter = adapter},
         .nextHandle = HANDLE_BASE,
-        .madeBeforeFailure = driver->adapters[adapter - 1].objectsBeforeFailure,
+        .madeBeforeFailure = from->objectsBeforeFailure,
         .limits = def->limits,
-        .holdFrames = driver->adapters[adapter - 1].holdFrames,
-        .frameOutcome = driver->adapters[adapter - 1].frameOutcome,
-        .submitBudget = driver->adapters[adapter - 1].submitBudget,
-        .pipelineOutcome = driver->adapters[adapter - 1].pipelineOutcome,
-        .frameLog = driver->adapters[adapter - 1].frameLog,
-        .acquireOutcome = driver->adapters[adapter - 1].acquireOutcome,
-        .loseDevice = driver->adapters[adapter - 1].loseDevice,
-        .refuseObjects = driver->adapters[adapter - 1].refuseObjects,
-        .refuseIndirect = driver->adapters[adapter - 1].refuseIndirect,
-        .lossReason = driver->adapters[adapter - 1].lossReason,
-        .timestampPeriod = driver->adapters[adapter - 1].timestampPeriod > 0.0
-                               ? driver->adapters[adapter - 1].timestampPeriod
-                               : 1.0,
+        .holdFrames = from->holdFrames,
+        .frameOutcome = from->frameOutcome,
+        .submitBudget = from->submitBudget,
+        .pipelineOutcome = from->pipelineOutcome,
+        .frameLog = from->frameLog,
+        .acquireOutcome = from->acquireOutcome,
+        .loseDevice = from->loseDevice,
+        .refuseObjects = from->refuseObjects,
+        .lacksIndirect = {from->refuseDispatches, from->refuseDraws},
+        .lossReason = from->lossReason,
+        .timestampPeriod = from->timestampPeriod > 0.0 ? from->timestampPeriod : 1.0,
     };
     // The display holds as many reports as the core may owe.
     uint32_t timed = def->features.presentTiming ? def->budgets.presentTimings : 0;
-    if (!mrhiTestOpenDisplay(&device->display, &def->allocator, timed,
-                             &driver->adapters[adapter - 1]))
+    if (!mrhiTestOpenDisplay(&device->display, &def->allocator, timed, from))
     {
         mrhiRelease(&def->allocator, device, sizeof(TestDevice), alignof(TestDevice));
         return mrhi_errorCapacity;
     }
     Name(device, def->label, def->labelLength);
-    driver->pending[driver->pendingCount++] = (mrhiDriverEvent){
-        .tag = tag,
-        .outcome = driver->adapters[adapter - 1].openOutcome,
-    };
+    driver->pending[driver->pendingCount++] =
+        (mrhiDriverEvent){.tag = tag, .outcome = from->openOutcome};
     *deviceOut = (mrhiDeviceDriver){.vtable = &s_deviceVtable, .self = device};
     return mrhi_success;
 }

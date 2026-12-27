@@ -30,9 +30,19 @@
 #include <windows.h>
 
 typedef HRESULT(STDMETHODCALLTYPE* CheckFn)(ID3D12Device*, D3D12_FEATURE, void*, UINT);
+typedef HRESULT(STDMETHODCALLTYPE* HeapFn)(ID3D12Device*, const D3D12_DESCRIPTOR_HEAP_DESC*, REFIID,
+                                           void**);
+typedef HRESULT(STDMETHODCALLTYPE* QueueFn)(ID3D12Device*, const D3D12_COMMAND_QUEUE_DESC*, REFIID,
+                                            void**);
+typedef HRESULT(STDMETHODCALLTYPE* BufferFn)(ID3D12Device*, const D3D12_HEAP_PROPERTIES*,
+                                             D3D12_HEAP_FLAGS, const D3D12_RESOURCE_DESC*,
+                                             D3D12_RESOURCE_STATES, const D3D12_CLEAR_VALUE*,
+                                             REFIID, void**);
 
 static ID3D12DeviceVtbl* s_table;
 static CheckFn s_check;
+// The adapter the last whole search found first.
+static mrhiAdapterId s_found;
 // What the cards answer: as they are where 0.
 static mrhiLeftOutReason s_lacking;
 static HRESULT s_refusal;
@@ -58,14 +68,68 @@ static HRESULT STDMETHODCALLTYPE Check(ID3D12Device* device, D3D12_FEATURE featu
     return result;
 }
 
-static void Patch(CheckFn method)
+static HeapFn s_heap;
+static QueueFn s_queue;
+static BufferFn s_buffer;
+// The bytes of the readback buffer the suite's devices ask for, which tell
+// it from the buffers the debug layer makes through the same table: that
+// ends the process where one of its own is refused.
+#define READBACK_BYTES (2049 * 512)
+
+// The part of a device D3D12 refuses, mrhi_refusedNone for none, and how
+// much of it the first call refused asked for: 0 before one.
+static mrhiRefusedPart s_refused;
+static uint64_t s_size;
+
+static HRESULT STDMETHODCALLTYPE Heap(ID3D12Device* device, const D3D12_DESCRIPTOR_HEAP_DESC* desc,
+                                      REFIID riid, void** out)
+{
+    if (s_refused == mrhi_refusedDescriptors)
+    {
+        s_size = s_size == 0 ? desc->NumDescriptors : s_size;
+        return E_OUTOFMEMORY;
+    }
+    return s_heap(device, desc, riid, out);
+}
+
+static HRESULT STDMETHODCALLTYPE Queue(ID3D12Device* device, const D3D12_COMMAND_QUEUE_DESC* desc,
+                                       REFIID riid, void** out)
+{
+    // The direct queue goes, so that the driver's later ones are reached.
+    if (s_refused == mrhi_refusedQueue && desc->Type != D3D12_COMMAND_LIST_TYPE_DIRECT)
+    {
+        return E_OUTOFMEMORY;
+    }
+    return s_queue(device, desc, riid, out);
+}
+
+static HRESULT STDMETHODCALLTYPE Buffer(ID3D12Device* device, const D3D12_HEAP_PROPERTIES* heap,
+                                        D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC* desc,
+                                        D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear,
+                                        REFIID riid, void** out)
+{
+    if (s_refused == mrhi_refusedMemory && desc->Width == READBACK_BYTES)
+    {
+        s_size = desc->Width;
+        return E_OUTOFMEMORY;
+    }
+    return s_buffer(device, heap, flags, desc, state, clear, riid, out);
+}
+
+static void PatchEntry(void* entry, const void* method, size_t size)
 {
     DWORD old = 0;
-    void* entry = &s_table->CheckFeatureSupport;
-    CHECK(VirtualProtect(entry, sizeof(method), PAGE_READWRITE, &old) != 0,
-          "the table's page writable");
-    memcpy(entry, &method, sizeof(method));
-    CHECK(VirtualProtect(entry, sizeof(method), old, &old) != 0, "the table's page as before");
+    CHECK(VirtualProtect(entry, size, PAGE_READWRITE, &old) != 0, "the table's page writable");
+    memcpy(entry, method, size);
+    CHECK(VirtualProtect(entry, size, old, &old) != 0, "the table's page as before");
+}
+
+static void Patch(CheckFn check, HeapFn heap, QueueFn queue, BufferFn buffer)
+{
+    PatchEntry(&s_table->CheckFeatureSupport, &check, sizeof(check));
+    PatchEntry(&s_table->CreateDescriptorHeap, &heap, sizeof(heap));
+    PatchEntry(&s_table->CreateCommandQueue, &queue, sizeof(queue));
+    PatchEntry(&s_table->CreateCommittedResource, &buffer, sizeof(buffer));
 }
 
 // Searches for every adapter: how many suit.
@@ -162,6 +226,39 @@ static void Run(mrhiInstance* instance, mrhiAdapterId adapter, size_t present)
     mrhiAdapterId again;
     CHECK(Search(instance, &again) == present && Told(instance, told) == before,
           "as they are, found again");
+    s_found = again;
+}
+
+// Opens a device with a part refused, and reads how it ended.
+static void CheckDeviceRefused(mrhiInstance* instance, mrhiAdapterId adapter, mrhiRefusedPart part)
+{
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = adapter;
+    mrhiDevice* device = nullptr;
+    mrhiRequestId request = {0};
+    def.budgets.readbackBytes = READBACK_BYTES;
+    s_size = 0;
+    s_refused = part;
+    mrhiResult status = mrhiCreateDevice(instance, &def, &device, &request);
+    s_refused = mrhi_refusedNone;
+    mrhiDeviceRefusal told;
+    CHECK(mrhiInstance_GetDeviceRefusal(instance, &told) == mrhi_success && told.result == status,
+          "how it ended");
+    if (part == mrhi_refusedNone)
+    {
+        mrhiInstanceNotification record;
+        CHECK(status == mrhi_success && told.part == mrhi_refusedNone && told.nativeResult == S_OK,
+              "one that opens tells of nothing");
+        CHECK(mrhiInstance_TakeNotification(instance, &record) == mrhi_success &&
+                  record.outcome == mrhi_success,
+              "and is ready");
+        mrhiDestroyDevice(device);
+        return;
+    }
+    CHECK(status == mrhi_errorCapacity && device == nullptr, "refused");
+    CHECK(told.part == part && told.size == s_size && told.nativeResult == E_OUTOFMEMORY,
+          "which part, how much of it and Windows' answer");
+    CHECK((told.size > 0) == (part != mrhi_refusedQueue), "a size where the part has one");
 }
 
 int main(void)
@@ -190,9 +287,16 @@ int main(void)
     {
         s_table = (ID3D12DeviceVtbl*)((ID3D12Device*)native)->lpVtbl;
         s_check = s_table->CheckFeatureSupport;
-        Patch(Check);
+        s_heap = s_table->CreateDescriptorHeap;
+        s_queue = s_table->CreateCommandQueue;
+        s_buffer = s_table->CreateCommittedResource;
+        Patch(Check, Heap, Queue, Buffer);
         Run(instance, deviceDef.adapter, present);
-        Patch(s_check);
+        CheckDeviceRefused(instance, s_found, mrhi_refusedDescriptors);
+        CheckDeviceRefused(instance, s_found, mrhi_refusedQueue);
+        CheckDeviceRefused(instance, s_found, mrhi_refusedMemory);
+        CheckDeviceRefused(instance, s_found, mrhi_refusedNone);
+        Patch(s_check, s_heap, s_queue, s_buffer);
         mrhiDestroyDevice(device);
     }
     else

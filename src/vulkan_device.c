@@ -805,9 +805,42 @@ MRHI_NODISCARD static bool WithRetiring(const mrhiDeviceDef* def, mrhiDeviceDef*
            !ckd_mul(&limits->pipelines, limits->pipelines, 2u);
 }
 
+// Opens what a placed device makes of Vulkan's objects before its first use:
+// its heaps' layout, its pipelines' parts and its frames.
+static mrhiResult OpenParts(VulkanDevice* device, const mrhiDeviceDef* def,
+                            mrhiDeviceRefusal* refusalOut)
+{
+    // A device without bindless sampling has no heap layout.
+    bool sampling = def->features.bindlessSampling;
+    device->heaps.entries = sampling ? def->limits.heapSize : 0;
+    device->heaps.samplers = sampling ? def->limits.samplerHeapSize : 0;
+    device->heaps.heterogeneous = def->features.bindlessHeterogeneous;
+    mrhiRefusedPart part = mrhi_refusedDescriptors;
+    mrhiResult status = mrhiVulkanHeapsInit(&device->heaps);
+    device->pipelines.heapLayout = device->heaps.layout;
+    if (status == mrhi_success)
+    {
+        part = mrhi_refusedProgram;
+        status = mrhiVulkanPipelinesInit(&device->pipelines);
+    }
+    device->frames.workgroupsPerDimension = def->limits.workgroupsPerDimension;
+    device->frames.multiDraw = def->features.multiDrawIndirectCount;
+    if (status == mrhi_success)
+    {
+        part = mrhi_refusedMemory;
+        status = mrhiVulkanFramesInit(&device->frames, &def->budgets,
+                                      def->limits.textureDimension2d, def->fillTransients);
+    }
+    if (status != mrhi_success)
+    {
+        mrhiRefusePart(refusalOut, part, 0, 0);
+    }
+    return status;
+}
+
 mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulkan* vulkan,
                                   VkPhysicalDevice physical, const mrhiDeviceDef* asked,
-                                  mrhiDeviceDriver* deviceOut)
+                                  mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut)
 {
     mrhiDeviceDef held;
     if (!WithRetiring(asked, &held))
@@ -825,6 +858,7 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
                                : mrhiAllocate(allocator, at.layout.size, alignof(VulkanDevice));
     if (device == nullptr)
     {
+        mrhiRefusePart(refusalOut, mrhi_refusedHostMemory, at.layout.size, 0);
         return mrhi_errorCapacity;
     }
     *device = (VulkanDevice){
@@ -845,6 +879,7 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
     if (result != VK_SUCCESS)
     {
         mrhiRelease(allocator, device, at.layout.size, alignof(VulkanDevice));
+        mrhiRefusePart(refusalOut, mrhi_refusedOpen, 0, result);
         mrhiResult status = StatusOf(result);
         return status == mrhi_errorDeviceLost ? mrhi_errorPlatform : status;
     }
@@ -862,24 +897,7 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
     mrhiVulkanLayTiming(&device->timing, (mrhiVulkanTimed*)((unsigned char*)device + at.timed),
                         timed, &device->swapchains);
     PlaceFrames(device, &at, def);
-    // A device without bindless sampling has no heap layout.
-    bool sampling = def->features.bindlessSampling;
-    device->heaps.entries = sampling ? def->limits.heapSize : 0;
-    device->heaps.samplers = sampling ? def->limits.samplerHeapSize : 0;
-    device->heaps.heterogeneous = def->features.bindlessHeterogeneous;
-    mrhiResult status = mrhiVulkanHeapsInit(&device->heaps);
-    device->pipelines.heapLayout = device->heaps.layout;
-    if (status == mrhi_success)
-    {
-        status = mrhiVulkanPipelinesInit(&device->pipelines);
-    }
-    device->frames.workgroupsPerDimension = def->limits.workgroupsPerDimension;
-    device->frames.multiDraw = def->features.multiDrawIndirectCount;
-    if (status == mrhi_success)
-    {
-        status = mrhiVulkanFramesInit(&device->frames, &def->budgets,
-                                      def->limits.textureDimension2d, def->fillTransients);
-    }
+    mrhiResult status = OpenParts(device, def, refusalOut);
     if (status != mrhi_success)
     {
         Destroy(device);
