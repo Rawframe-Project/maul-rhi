@@ -252,7 +252,7 @@ if(MAUL_RHI_D3D12_DRIVER)
                                    src/d3d12_record.c src/d3d12_barrier.c src/d3d12_copy.c
                                    src/d3d12_bind.c src/d3d12_draw.c src/d3d12_expand.c src/d3d12_heap.c
                                    src/d3d12_surface.c src/d3d12_swapchain.c src/d3d12_timing.c
-                                   src/d3d12_transient.c)
+                                   src/d3d12_transient.c src/d3d12_visible.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_D3D12_DRIVER)
     # The DirectX headers, kept as published (directx/README.md).
     target_include_directories(maul-rhi SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
@@ -321,11 +321,12 @@ if(MAUL_RHI_BUILD_TESTS)
     if(MAUL_RHI_D3D12_DRIVER)
         # A native pass on D3D12, the queues a frame's passes run on, the
         # transients a frame finds kept, the library's programs refused, the
-        # cards below the floor, and the transitions its buffers take, seen
-        # through the runtime's tables the suites wrap: under the debug layer
-        # and the Agility SDK each exe exports.
+        # cards below the floor or with few descriptors, and the transitions
+        # its buffers take, seen through the runtime's tables the suites wrap:
+        # under the debug layer, but for the descriptors, and the Agility SDK
+        # each exe exports.
         foreach(test d3d12_barriers d3d12_kernels d3d12_left_out d3d12_native d3d12_open_query
-                     d3d12_queues d3d12_transients)
+                     d3d12_queues d3d12_transients d3d12_visible)
             maul_add_test(${test})
             target_sources(test_${test} PRIVATE test/d3d12_debug.c)
             target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
@@ -648,8 +649,9 @@ if(MAUL_RHI_BUILD_TESTS)
     # check leaves them out, every other check runs them.
     foreach(test conformance conformance_worker conformance_external conformance_app
                  vulkan_external vulkan_frame vulkan_zero vulkan_cache vulkan_dispatch
-                 vulkan_refusal metal_native metal_queues metal_refusal metal_transients d3d12_kernels d3d12_left_out d3d12_native
-                 d3d12_open_query d3d12_queues d3d12_queues_held external_build)
+                 vulkan_refusal metal_native metal_queues metal_refusal metal_transients
+                 d3d12_kernels d3d12_left_out d3d12_native d3d12_open_query d3d12_queues
+                 d3d12_queues_held d3d12_visible external_build)
         if(TEST ${test})
             set_property(TEST ${test} APPEND PROPERTY LABELS integration)
         endif()

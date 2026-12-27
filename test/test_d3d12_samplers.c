@@ -27,7 +27,7 @@ static mrhiD3d12SamplerRuns Fresh(uint32_t capacity)
         .placeCount = mrhiD3d12SamplerPlaces(capacity),
         .capacity = capacity,
     };
-    mrhiD3d12BeginSamplers(&runs);
+    mrhiD3d12ForgetSamplers(&runs);
     return runs;
 }
 
@@ -52,7 +52,7 @@ static void TestNextFrame(void)
     const uint64_t numbers[] = {7, 8};
     uint32_t at = 99;
     CHECK(mrhiD3d12TakeSamplers(&runs, numbers, 2, &at) == mrhiD3d12SamplersNew, "a new table");
-    mrhiD3d12BeginSamplers(&runs);
+    mrhiD3d12ForgetSamplers(&runs);
     CHECK(mrhiD3d12TakeSamplers(&runs, numbers, 2, &at) == mrhiD3d12SamplersNew && at == 0,
           "new again in the next frame");
 }
