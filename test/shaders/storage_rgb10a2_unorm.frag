@@ -1,10 +1,13 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2019 WebGPU CTS Contributors
 //
 // The storage_rgb10a2_unorm container's fragment entry "fs": binds 2D
 // rgb10a2_unorm read-only, 2D rgb10a2_unorm write-only, 3D
 // rgb10a2_unorm read-only and 3D rgb10a2_unorm write-only storage
 // textures and writes one color.
+// Written after the WebGPU CTS's shaders, whose license is in
+// LICENSES/BSD-3-Clause-webgpu-cts.txt.
 
 #version 450
 

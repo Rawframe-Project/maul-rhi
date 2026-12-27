@@ -1,10 +1,12 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2019 WebGPU CTS Contributors (TestCtsOverrides)
 //
 // Compute pipelines on a test driver device: defs checked against the
 // shader's reflection, constants against their types, creation answered
 // in the device's queue with room reserved, and pipelines that outlive
-// their shader.
+// their shader. TestCtsOverrides is translated from the WebGPU CTS, whose
+// license is in LICENSES/BSD-3-Clause-webgpu-cts.txt; the rest is ours.
 
 #include "test_container.h"
 #include "test_device_setup.h"

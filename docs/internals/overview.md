@@ -57,3 +57,16 @@ The family asks each library to state what its domain adds to the common rules.
 ## Source layout
 
 Files are named by their part: `instance.c`, `device.c`, `frame.c`, `pass.c`, `plan.c` and the like are the core; `driver_<api>.c` is a driver's instance side and `<api>_*.c` (`.m` for Metal) the rest of it; `src/generated/` is written by the generators. The module graph in `tools/modules.txt` says which file may use which, and keeps every driver apart from the others and from the core's private tables. The headers installed for outside drivers are the SPI's: `driver.h`, `command.h`, `reflection.h`, `container.h`, `container_interface.h`.
+
+## Where the code comes from
+
+Most of the code is the library's own, written from the APIs' and WebGPU's specifications. These files are not, or not wholly. Each altered one opens with both copyright lines, both licenses, and what is theirs and what is ours.
+
+| Files | Source and license |
+|---|---|
+| `src/tlsf.c`, `src/tlsf.h` | Altered from Matt Conte's TLSF, BSD 3-Clause (`LICENSES/BSD-3-Clause-tlsf.txt`): the steps of the size classes, the search through the bitmaps, the lists, the trimming and the merging. The nodes outside the memory, the pools of many blocks and the search for an aligned range are ours. The method is from the paper [memory.md](memory.md#gpu-memory-per-driver) names. |
+| `tools/spirv_grammar.py` | A table made from `spirv.core.grammar.json` of Khronos' SPIRV-Headers, MIT (`LICENSES/MIT-spirv-headers.txt`). |
+| `test/test_cts.c`, `TestCtsOverrides` in `test/test_pipeline.c` | Translated from the WebGPU CTS, BSD 3-Clause (`LICENSES/BSD-3-Clause-webgpu-cts.txt`). The shaders `blends`, `inputs`, `inputs_past`, `linear`, `outputs` and `storage_*` in `test/shaders/` are written after the CTS's; the heads of those files say so. |
+| `khronos/`, `directx/` | Kept exactly as published; their READMEs name the version and the license. |
+
+Of these only TLSF is compiled into the library, so its text goes with every program that contains the library. `cmake --install` puts `LICENSE` and all of `LICENSES/` in `share/licenses/maul-rhi/`, and the `external_build` test checks that they are there.

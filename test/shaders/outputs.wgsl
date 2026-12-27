@@ -1,8 +1,11 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2019 WebGPU CTS Contributors
 //
 // The outputs container's WGSL: the entries of outputs.vert and its
 // fragment sources.
+// Written after the WebGPU CTS's shaders, whose license is in
+// LICENSES/BSD-3-Clause-webgpu-cts.txt.
 
 @vertex
 fn vs() -> @builtin(position) vec4f {

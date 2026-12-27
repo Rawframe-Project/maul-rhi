@@ -1,9 +1,12 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2019 WebGPU CTS Contributors
 //
 // The linear container's compute entry "wi", which reads WGSL's
 // workgroup_index: GLSL has no such builtin, and like the CTS's shader
 // the entry does nothing with it, so its native code does nothing.
+// Written after the WebGPU CTS's shaders, whose license is in
+// LICENSES/BSD-3-Clause-webgpu-cts.txt.
 
 #version 450
 

@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2019 WebGPU CTS Contributors
 //
 // The WebGPU conformance test suite's validation cases whose calls have
 // Maul RHI counterparts, on the test driver: each case names its CTS

@@ -27,6 +27,8 @@ target_link_libraries(app PRIVATE maul-rhi::maul-rhi)
 
 or through pkg-config as `maul-rhi`. The public headers are C17 and C++17, so any C or C++ program can include them.
 
+A program that ships with Maul RHI inside ships two license texts with it: the library's own, and that of Matt Conte's TLSF, which its allocator is altered from. The package has them in `share/licenses/maul-rhi/`, and the repository in `LICENSE` and `LICENSES/BSD-3-Clause-tlsf.txt`.
+
 Each build has one native driver, chosen by the target:
 
 | Target | Driver | Notes |
