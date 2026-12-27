@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" role="img" aria-label="One frame as the library planned it: its passes in order, the barriers before each, and the memory its temporary buffers share.">
+<style>text{font-family:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;font-size:15px;fill:#eceef0;letter-spacing:.04em}.s{fill:#8d949c}.b{font-weight:700}.h{font-size:17px;letter-spacing:.06em}.a{fill:#ff7a1a}.l{stroke:#3a3f45;stroke-width:1.5;fill:none}.f{fill:#15171a;stroke:#3a3f45;stroke-width:1.5}.r{fill:#565d65}.k{fill:#ff7a1a}</style>
+<rect width="1200" height="520" fill="#0b0c0e"/><path class="l" d="M40 60H1160"/>
+<text class="s" x="40" y="42">FIG. 1</text><text class="b h" x="116" y="42">A FRAME AS THE LIBRARY PLANNED IT</text><text class="s" x="1160" y="42" text-anchor="end">READ BACK ON VULKAN</text>
+<text class="s" x="40" y="129">PASS</text><text class="s" x="40" y="189">BARRIERS</text><text class="s" x="40" y="258">MEMORY</text>
+<rect class="f" x="194.0" y="100" width="113.2" height="46"/><text class="b" x="250.6" y="129" text-anchor="middle" font-size="14" style="font-size:14px">UPLOAD</text>
+<rect class="k" x="248.1" y="168" width="5" height="28"/>
+<rect class="f" x="315.2" y="100" width="113.2" height="46"/><text class="b" x="371.9" y="129" text-anchor="middle" font-size="14" style="font-size:14px">TRACE</text>
+<rect class="k" x="359.4" y="168" width="5" height="28"/>
+<rect class="k" x="369.4" y="168" width="5" height="28"/>
+<rect class="k" x="379.4" y="168" width="5" height="28"/>
+<rect class="f" x="436.5" y="100" width="113.2" height="46"/><text class="b" x="493.1" y="129" text-anchor="middle" font-size="14" style="font-size:14px">SMOOTH 1</text>
+<rect class="k" x="485.6" y="168" width="5" height="28"/>
+<rect class="k" x="495.6" y="168" width="5" height="28"/>
+<rect class="f" x="557.8" y="100" width="113.2" height="46"/><text class="b" x="614.4" y="129" text-anchor="middle" font-size="14" style="font-size:14px">SMOOTH 2</text>
+<rect class="k" x="611.9" y="168" width="5" height="28"/>
+<rect class="f" x="679.0" y="100" width="113.2" height="46"/><text class="b" x="735.6" y="129" text-anchor="middle" font-size="14" style="font-size:14px">SMOOTH 3</text>
+<rect class="k" x="728.1" y="168" width="5" height="28"/>
+<rect class="k" x="738.1" y="168" width="5" height="28"/>
+<rect class="f" x="800.2" y="100" width="113.2" height="46"/><text class="b" x="856.9" y="129" text-anchor="middle" font-size="14" style="font-size:14px">SMOOTH 4</text>
+<rect class="k" x="849.4" y="168" width="5" height="28"/>
+<rect class="k" x="859.4" y="168" width="5" height="28"/>
+<rect class="f" x="921.5" y="100" width="113.2" height="46"/><text class="b" x="978.1" y="129" text-anchor="middle" font-size="14" style="font-size:14px">DEVELOP</text>
+<rect class="k" x="970.6" y="168" width="5" height="28"/>
+<rect class="k" x="980.6" y="168" width="5" height="28"/>
+<rect class="f" x="1042.8" y="100" width="113.2" height="46"/><text class="b" x="1099.4" y="129" text-anchor="middle" font-size="14" style="font-size:14px">READ BACK</text>
+<rect class="k" x="1096.9" y="168" width="5" height="28"/>
+<rect class="f" x="194.0" y="230" width="962.0" height="230" style="fill:none"/>
+<rect class="r" x="436.5" y="234.0" width="234.5" height="108.0"/><text class="b" x="446.5" y="255.0">LIGHT 1</text>
+<text x="446.5" y="277.0">13.7 MB</text>
+<rect class="r" x="557.8" y="346.0" width="234.5" height="108.0"/><text class="b" x="567.8" y="367.0">LIGHT 2</text>
+<text x="567.8" y="389.0">13.7 MB</text>
+<rect class="r" x="679.0" y="234.0" width="234.5" height="108.0"/><text class="b" x="689.0" y="255.0">LIGHT 3</text>
+<text x="689.0" y="277.0">13.7 MB</text>
+<rect class="r" x="800.2" y="346.0" width="234.5" height="108.0"/><text class="b" x="810.2" y="367.0">LIGHT 4</text>
+<text x="810.2" y="389.0">13.7 MB</text>
+<rect class="r" x="921.5" y="234.0" width="234.5" height="26.0"/><text class="b" x="931.5" y="255.0">PICTURE</text>
+<text class="a b" x="194" y="494">14 BARRIERS, NONE WRITTEN BY THE PROGRAM</text><text class="a b" x="1156" y="494" text-anchor="end">27.4 MB HOLD 58.3 MB OF BUFFERS</text></svg>
