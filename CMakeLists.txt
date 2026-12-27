@@ -332,6 +332,8 @@ if(MAUL_RHI_BUILD_TESTS)
             target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
             target_link_libraries(test_${test} PRIVATE d3d12 dxgi)
         endforeach()
+        # hygiene: no debug layer is exit 77, and CI fails any skipped test
+        set_tests_properties(d3d12_barriers d3d12_transients PROPERTIES SKIP_RETURN_CODE 77)
         # The triangle sample's container, for a pipeline that reads the
         # vertex's number.
         target_include_directories(test_d3d12_barriers PRIVATE ${PROJECT_SOURCE_DIR}/samples)

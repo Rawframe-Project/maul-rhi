@@ -26,6 +26,7 @@ __declspec(dllexport) const UINT D3D12SDKVersion = 620;
 __declspec(dllexport) const char* D3D12SDKPath = ".\\D3D12\\";
 
 static uint32_t s_errors;
+static bool s_layer;
 
 static void __stdcall OnMessage(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity,
                                 D3D12_MESSAGE_ID id, LPCSTR description, void* context)
@@ -76,6 +77,7 @@ void mrhiTestWatchD3d12(bool synchronizedQueues)
         return;
     }
     ID3D12Debug_EnableDebugLayer(debug);
+    s_layer = true;
     ID3D12Debug1* validation = nullptr;
     if (SUCCEEDED(ID3D12Debug_QueryInterface(debug, &IID_ID3D12Debug1, (void**)&validation)))
     {
@@ -102,6 +104,11 @@ void mrhiTestWatchD3d12(bool synchronizedQueues)
         IDXGIAdapter1_Release(adapter);
     }
     IDXGIFactory4_Release(factory);
+}
+
+bool mrhiTestD3d12Layer(void)
+{
+    return s_layer;
 }
 
 uint32_t mrhiTestD3d12Errors(void)

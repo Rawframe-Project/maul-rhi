@@ -7,7 +7,9 @@
 // process, and puts it back at the end. A device takes one such heap of each
 // kind, whatever frames it runs at once, and those share its places: one
 // frame may take most of them, and one that finds them taken waits for the
-// frames before it, each dispatch still writing through its own view. Where
+// frames before it, each dispatch still writing through its own view, also
+// one of a table that did not fit before the last place, and none ever
+// written past it. Where
 // the card gives fewer than it asks for, it opens with fewer: frames that fit
 // run, one that needs more is refused by name, also inside an open query, and
 // the next runs. Where the card gives less than a
@@ -34,6 +36,7 @@
 #include "maul-rhi/resources.h"
 #include "maul-rhi/shader.h"
 #include "shaders/late_loads_container.h"
+#include "shaders/relay_container.h"
 
 #include <directx/d3d12.h>
 #include <stdio.h>
@@ -43,6 +46,15 @@
 
 typedef HRESULT(STDMETHODCALLTYPE* HeapFn)(ID3D12Device*, const D3D12_DESCRIPTOR_HEAP_DESC*, REFIID,
                                            void**);
+typedef void(STDMETHODCALLTYPE* ReadFn)(ID3D12Device*, ID3D12Resource*,
+                                        const D3D12_SHADER_RESOURCE_VIEW_DESC*,
+                                        D3D12_CPU_DESCRIPTOR_HANDLE);
+typedef void(STDMETHODCALLTYPE* WriteFn)(ID3D12Device*, ID3D12Resource*, ID3D12Resource*,
+                                         const D3D12_UNORDERED_ACCESS_VIEW_DESC*,
+                                         D3D12_CPU_DESCRIPTOR_HANDLE);
+typedef void(STDMETHODCALLTYPE* CopyFn)(ID3D12Device*, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*,
+                                        const UINT*, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*,
+                                        const UINT*, D3D12_DESCRIPTOR_HEAP_TYPE);
 
 // The kinds of heap shaders see: views and samplers.
 #define KINDS 2
@@ -52,12 +64,22 @@ typedef HRESULT(STDMETHODCALLTYPE* HeapFn)(ID3D12Device*, const D3D12_DESCRIPTOR
 
 static ID3D12DeviceVtbl* s_table;
 static HeapFn s_heap;
+static ReadFn s_read;
+static WriteFn s_write;
+static CopyFn s_copy;
 // The descriptors of a kind the card gives in all, those it gave, the heaps
 // they lie in, and those last asked for and refused.
 static uint64_t s_most[KINDS];
 static uint64_t s_given[KINDS];
 static uint32_t s_heaps[KINDS];
 static uint64_t s_refused;
+
+// The places that a heap of views has past those the driver asked for, which
+// it does not know of, where they start and end, and the views written there.
+#define PAST 8
+static SIZE_T s_pastStart;
+static SIZE_T s_pastEnd;
+static uint32_t s_past;
 
 static HRESULT STDMETHODCALLTYPE Heap(ID3D12Device* device, const D3D12_DESCRIPTOR_HEAP_DESC* desc,
                                       REFIID riid, void** out)
@@ -75,17 +97,74 @@ static HRESULT STDMETHODCALLTYPE Heap(ID3D12Device* device, const D3D12_DESCRIPT
     }
     s_given[kind] += desc->NumDescriptors;
     ++s_heaps[kind];
-    return s_heap(device, desc, riid, out);
+    if (kind == 1)
+    {
+        return s_heap(device, desc, riid, out);
+    }
+    D3D12_DESCRIPTOR_HEAP_DESC more = *desc;
+    more.NumDescriptors += PAST;
+    HRESULT result = s_heap(device, &more, riid, out);
+    if (SUCCEEDED(result))
+    {
+        D3D12_CPU_DESCRIPTOR_HANDLE start;
+        (void)ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart((ID3D12DescriptorHeap*)*out,
+                                                                      &start);
+        const SIZE_T step = ID3D12Device_GetDescriptorHandleIncrementSize(device, desc->Type);
+        s_pastStart = start.ptr + step * desc->NumDescriptors;
+        s_pastEnd = s_pastStart + step * PAST;
+    }
+    return result;
 }
 
-static void Patch(HeapFn method)
+static void CountPast(D3D12_CPU_DESCRIPTOR_HANDLE at)
+{
+    s_past += at.ptr >= s_pastStart && at.ptr < s_pastEnd ? 1 : 0;
+}
+
+static void STDMETHODCALLTYPE Read(ID3D12Device* device, ID3D12Resource* resource,
+                                   const D3D12_SHADER_RESOURCE_VIEW_DESC* desc,
+                                   D3D12_CPU_DESCRIPTOR_HANDLE at)
+{
+    CountPast(at);
+    s_read(device, resource, desc, at);
+}
+
+static void STDMETHODCALLTYPE Write(ID3D12Device* device, ID3D12Resource* resource,
+                                    ID3D12Resource* counter,
+                                    const D3D12_UNORDERED_ACCESS_VIEW_DESC* desc,
+                                    D3D12_CPU_DESCRIPTOR_HANDLE at)
+{
+    CountPast(at);
+    s_write(device, resource, counter, desc, at);
+}
+
+// The driver copies views one by one, without a list of sizes.
+static void STDMETHODCALLTYPE Copy(ID3D12Device* device, UINT toCount,
+                                   const D3D12_CPU_DESCRIPTOR_HANDLE* to, const UINT* toSizes,
+                                   UINT fromCount, const D3D12_CPU_DESCRIPTOR_HANDLE* from,
+                                   const UINT* fromSizes, D3D12_DESCRIPTOR_HEAP_TYPE type)
+{
+    for (UINT i = 0; i < toCount; ++i)
+    {
+        CountPast(to[i]);
+    }
+    s_copy(device, toCount, to, toSizes, fromCount, from, fromSizes, type);
+}
+
+static void PatchEntry(void* entry, const void* method, size_t size)
 {
     DWORD old = 0;
-    void* entry = &s_table->CreateDescriptorHeap;
-    CHECK(VirtualProtect(entry, sizeof(method), PAGE_READWRITE, &old) != 0,
-          "the table's page writable");
-    memcpy(entry, &method, sizeof(method));
-    CHECK(VirtualProtect(entry, sizeof(method), old, &old) != 0, "the table's page as before");
+    CHECK(VirtualProtect(entry, size, PAGE_READWRITE, &old) != 0, "the table's page writable");
+    memcpy(entry, method, size);
+    CHECK(VirtualProtect(entry, size, old, &old) != 0, "the table's page as before");
+}
+
+static void Patch(HeapFn heap, ReadFn read, WriteFn write, CopyFn copy)
+{
+    PatchEntry(&s_table->CreateDescriptorHeap, &heap, sizeof(heap));
+    PatchEntry(&s_table->CreateShaderResourceView, &read, sizeof(read));
+    PatchEntry(&s_table->CreateUnorderedAccessView, &write, sizeof(write));
+    PatchEntry(&s_table->CopyDescriptors, &copy, sizeof(copy));
 }
 
 // Opens a device on a card that gives that many views and samplers: nullptr
@@ -116,24 +195,42 @@ static mrhiDevice* Open(mrhiInstance* instance, mrhiAdapterId adapter, uint64_t 
     return device;
 }
 
-static mrhiComputePipelineId MakePipeline(mrhiDevice* device, mrhiShaderId* shaderOut)
+// A pipeline whose dispatches each write a word into the part of a buffer
+// that their table gives them, and the views that table holds: that part's
+// alone, or two of another buffer beside it.
+typedef struct Kernel
 {
+    mrhiShaderId shader;
+    mrhiComputePipelineId pipeline;
+    uint32_t views;
+    uint32_t word;
+} Kernel;
+
+static Kernel MakeKernel(mrhiDevice* device, bool wide)
+{
+    Kernel kernel = {.views = wide ? 3 : 1, .word = wide ? 1 : 301};
     mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
-    shaderDef.bytes = s_late_loadsContainer;
-    shaderDef.byteCount = sizeof(s_late_loadsContainer);
-    CHECK(mrhiCreateShader(device, &shaderDef, shaderOut) == mrhi_success, "a shader");
+    shaderDef.bytes = wide ? s_relayContainer : s_late_loadsContainer;
+    shaderDef.byteCount = wide ? sizeof(s_relayContainer) : sizeof(s_late_loadsContainer);
+    CHECK(mrhiCreateShader(device, &shaderDef, &kernel.shader) == mrhi_success, "a shader");
     mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
-    def.shader = *shaderOut;
-    def.entry = "cs";
-    def.entryLength = 2;
-    mrhiComputePipelineId pipeline = {0};
+    def.shader = kernel.shader;
+    def.entry = wide ? "in_place" : "cs";
+    def.entryLength = wide ? 8 : 2;
     mrhiRequestId request = {0};
     mrhiDeviceNotification record;
-    CHECK(mrhiCreateComputePipeline(device, &def, &pipeline, &request) == mrhi_success &&
+    CHECK(mrhiCreateComputePipeline(device, &def, &kernel.pipeline, &request) == mrhi_success &&
               mrhiDevice_TakeNotification(device, &record) == mrhi_success &&
               record.outcome == mrhi_success,
           "its pipeline");
-    return pipeline;
+    return kernel;
+}
+
+static void DropKernel(mrhiDevice* device, const Kernel* kernel)
+{
+    CHECK(mrhiDestroyComputePipeline(device, kernel->pipeline) == mrhi_success &&
+              mrhiDestroyShader(device, kernel->shader) == mrhi_success,
+          "destroyed");
 }
 
 // A frame of dispatches submitted: its token and the request of what they
@@ -143,6 +240,7 @@ typedef struct TableFrame
     mrhiRequestId token;
     mrhiRequestId output;
     uint32_t tables;
+    uint32_t word;
 } TableFrame;
 
 // More tables than the card that gives few has places for, and few enough
@@ -150,22 +248,32 @@ typedef struct TableFrame
 #define MANY_TABLES 1000
 #define FEW_TABLES  32
 
+// The bytes of the other buffer of a table of three views.
+#define STEPS_BYTES 16
+
 // Submits a frame of dispatches, each writing its part of a buffer through a
 // table of its own; inside a statistics query of a set, unless that is none.
-static mrhiResult SubmitTables(mrhiDevice* device, mrhiComputePipelineId pipeline, uint32_t tables,
+static mrhiResult SubmitTables(mrhiDevice* device, const Kernel* kernel, uint32_t tables,
                                mrhiQuerySetId statistics, TableFrame* frameOut)
 {
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     mrhiBufferDef def = mrhiDefaultBufferDef();
     def.size = (uint64_t)tables * RUN_APART;
+    mrhiBufferDef stepsDef = mrhiDefaultBufferDef();
+    stepsDef.size = STEPS_BYTES;
     mrhiResourceId output = {0};
+    mrhiResourceId steps = {0};
     CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
-              mrhiDeclareBuffer(device, &def, &output) == mrhi_success,
+              mrhiDeclareBuffer(device, &def, &output) == mrhi_success &&
+              (kernel->views == 1 || mrhiDeclareBuffer(device, &stepsDef, &steps) == mrhi_success),
           "a frame");
-    const mrhiAccess filled = RunAccess(output, mrhi_accessCopyDestination);
-    mrhiPassId fill = RunPass(device, &filled, 1);
-    const mrhiAccess use = RunAccess(output, mrhi_accessStorageReadWrite);
-    mrhiPassId pass = RunPass(device, &use, 1);
+    const uint32_t buffers = kernel->views > 1 ? 2 : 1;
+    const mrhiAccess filled[2] = {RunAccess(output, mrhi_accessCopyDestination),
+                                  RunAccess(steps, mrhi_accessCopyDestination)};
+    mrhiPassId fill = RunPass(device, filled, buffers);
+    const mrhiAccess uses[2] = {RunAccess(output, mrhi_accessStorageReadWrite),
+                                RunAccess(steps, mrhi_accessStorageRead)};
+    mrhiPassId pass = RunPass(device, uses, buffers);
     const mrhiAccess source = RunAccess(output, mrhi_accessCopySource);
     mrhiPassId read = RunPass(device, &source, 1);
     const bool counted = statistics.index1 != 0;
@@ -173,16 +281,25 @@ static mrhiResult SubmitTables(mrhiDevice* device, mrhiComputePipelineId pipelin
         mrhiDevice_CompileFrame(device) == mrhi_success &&
         mrhiPass_Begin(device, fill) == mrhi_success &&
         mrhiPass_ClearBuffer(device, fill, output, 0, def.size) == mrhi_success &&
+        (kernel->views == 1 ||
+         mrhiPass_ClearBuffer(device, fill, steps, 0, STEPS_BYTES) == mrhi_success) &&
         mrhiPass_End(device, fill) == mrhi_success &&
         mrhiPass_Begin(device, pass) == mrhi_success &&
-        mrhiPass_SetComputePipeline(device, pass, pipeline) == mrhi_success &&
+        mrhiPass_SetComputePipeline(device, pass, kernel->pipeline) == mrhi_success &&
         (!counted || mrhiPass_BeginStatisticsQuery(device, pass, statistics, 0) == mrhi_success);
     for (uint32_t i = 0; i < tables; ++i)
     {
-        const mrhiBinding binding = {
-            .resource = output, .offset = (uint64_t)i * RUN_APART, .size = 32};
+        const mrhiBinding part = {.slot = kernel->views > 1 ? 1 : 0,
+                                  .resource = output,
+                                  .offset = (uint64_t)i * RUN_APART,
+                                  .size = kernel->views > 1 ? RUN_APART : 32};
+        const mrhiBinding table[3] = {
+            part,
+            {.slot = 0, .resource = steps, .size = STEPS_BYTES},
+            {.slot = 2, .resource = steps, .size = STEPS_BYTES},
+        };
         dispatched = dispatched &&
-                     mrhiPass_SetBindings(device, pass, 0, &binding, 1) == mrhi_success &&
+                     mrhiPass_SetBindings(device, pass, 0, table, kernel->views) == mrhi_success &&
                      mrhiPass_Dispatch(device, pass, 1, 1, 1) == mrhi_success;
     }
     CHECK(dispatched && (!counted || mrhiPass_EndStatisticsQuery(device, pass) == mrhi_success) &&
@@ -193,6 +310,7 @@ static mrhiResult SubmitTables(mrhiDevice* device, mrhiComputePipelineId pipelin
               mrhiPass_End(device, read) == mrhi_success,
           "a table for each dispatch");
     frameOut->tables = tables;
+    frameOut->word = kernel->word;
     return mrhiDevice_SubmitFrame(device, &frameOut->token);
 }
 
@@ -215,16 +333,16 @@ static void FinishTables(mrhiDevice* device, const TableFrame* frame)
     uint32_t wrong = 0;
     for (uint32_t i = 0; i < frame->tables; ++i)
     {
-        wrong += got[i][0] != 301 ? 1 : 0;
+        wrong += got[i][0] != frame->word ? 1 : 0;
     }
     CHECK(wrong == 0, "each its own part");
 }
 
-static mrhiResult RunTables(mrhiDevice* device, mrhiComputePipelineId pipeline, uint32_t tables,
+static mrhiResult RunTables(mrhiDevice* device, const Kernel* kernel, uint32_t tables,
                             mrhiQuerySetId statistics)
 {
     TableFrame frame = {0};
-    mrhiResult status = SubmitTables(device, pipeline, tables, statistics, &frame);
+    mrhiResult status = SubmitTables(device, kernel, tables, statistics, &frame);
     if (status == mrhi_success)
     {
         FinishTables(device, &frame);
@@ -233,8 +351,10 @@ static mrhiResult RunTables(mrhiDevice* device, mrhiComputePipelineId pipeline, 
 }
 
 // Many frames, always as many at once as may run, of different sizes, whose
-// tables go around the ring of places again and again.
-static void CheckAround(mrhiDevice* device, mrhiComputePipelineId pipeline, uint32_t places)
+// tables go around the ring of places again and again. Every other frame's
+// hold three views, so that some do not fit before the ring's end.
+static void CheckAround(mrhiDevice* device, const Kernel* kernel, const Kernel* wide,
+                        uint32_t places)
 {
     enum
     {
@@ -252,11 +372,12 @@ static void CheckAround(mrhiDevice* device, mrhiComputePipelineId pipeline, uint
         {
             // One in four takes nearly all there are.
             uint32_t tables = f % 4 == 3 ? places : 20 + 37 * f % 150;
-            CHECK(SubmitTables(device, pipeline, tables, (mrhiQuerySetId){0}, frame) ==
-                      mrhi_success,
+            CHECK(SubmitTables(device, f % 2 == 0 ? wide : kernel, tables, (mrhiQuerySetId){0},
+                               frame) == mrhi_success,
                   "a frame whose tables fit");
         }
     }
+    CHECK(s_past == 0, "no view past the last place");
 }
 
 // The fence that holds the queue, and whether it has let it go.
@@ -278,7 +399,7 @@ static void OpenGate(void* given)
 
 // Two frames that together need more places than there are, the first held:
 // the second is submitted only once the first has given its own back.
-static void CheckWaits(mrhiDevice* device, mrhiComputePipelineId pipeline, uint32_t places)
+static void CheckWaits(mrhiDevice* device, const Kernel* kernel, uint32_t places)
 {
     void* native = nullptr;
     void* queue = nullptr;
@@ -295,13 +416,13 @@ static void CheckWaits(mrhiDevice* device, mrhiComputePipelineId pipeline, uint3
     TableFrame frames[2] = {0};
     TestThread thread;
     TestWork work = {OpenGate, &gate};
-    CHECK(SubmitTables(device, pipeline, places * 2 / 3, (mrhiQuerySetId){0}, &frames[0]) ==
+    CHECK(SubmitTables(device, kernel, places * 2 / 3, (mrhiQuerySetId){0}, &frames[0]) ==
               mrhi_success,
           "a frame held");
     CHECK(InterlockedCompareExchange(&gate.open, 0, 0) == 0, "which waited for nothing");
     if (TestThreadStart(&thread, &work))
     {
-        CHECK(SubmitTables(device, pipeline, places * 2 / 3, (mrhiQuerySetId){0}, &frames[1]) ==
+        CHECK(SubmitTables(device, kernel, places * 2 / 3, (mrhiQuerySetId){0}, &frames[1]) ==
                   mrhi_success,
               "and one after it");
         CHECK(InterlockedCompareExchange(&gate.open, 0, 0) == 1, "which waited for the first");
@@ -318,8 +439,8 @@ static void Nothing(void)
 
 static void CheckFrames(mrhiDevice* device, bool bounded, bool statistics)
 {
-    mrhiShaderId shader = {0};
-    mrhiComputePipelineId pipeline = MakePipeline(device, &shader);
+    const Kernel kernel = MakeKernel(device, false);
+    const Kernel wide = MakeKernel(device, true);
     // The clear before the tables takes a place of its own.
     const uint32_t places = bounded ? (uint32_t)s_given[0] - 1 : MANY_TABLES;
     mrhiQuerySetId counted = {0};
@@ -330,29 +451,27 @@ static void CheckFrames(mrhiDevice* device, bool bounded, bool statistics)
         def.count = 1;
         CHECK(mrhiCreateQuerySet(device, &def, &counted) == mrhi_success, "a query set");
     }
-    CHECK(RunTables(device, pipeline, FEW_TABLES, counted) == mrhi_success, "a small frame");
-    CHECK(RunTables(device, pipeline, places, counted) == mrhi_success, "one that takes them all");
-    CheckAround(device, pipeline, places);
+    CHECK(RunTables(device, &kernel, FEW_TABLES, counted) == mrhi_success, "a small frame");
+    CHECK(RunTables(device, &kernel, places, counted) == mrhi_success, "one that takes them all");
+    CheckAround(device, &kernel, &wide, places);
     // Refused outside a query and inside one, which its list then ends with.
     for (int inside = 0; bounded && inside < (statistics ? 2 : 1); ++inside)
     {
         const mrhiQuerySetId set = inside != 0 ? counted : (mrhiQuerySetId){0};
         mrhiDiagnostic said = {0};
-        CHECK(RunTables(device, pipeline, places + 1, set) == mrhi_errorCapacity, "one too large");
+        CHECK(RunTables(device, &kernel, places + 1, set) == mrhi_errorCapacity, "one too large");
         CHECK(mrhiDevice_TakeDiagnostic(device, &said) == mrhi_success &&
                   said.code == mrhi_diagnosticSubmitDescriptors,
               "refused by name");
-        CHECK(RunTables(device, pipeline, FEW_TABLES, set) == mrhi_success,
-              "and a small one again");
+        CHECK(RunTables(device, &kernel, FEW_TABLES, set) == mrhi_success, "and a small one again");
     }
     if (bounded)
     {
-        CheckWaits(device, pipeline, places);
+        CheckWaits(device, &kernel, places);
     }
     CHECK(!statistics || mrhiDestroyQuerySet(device, counted) == mrhi_success, "destroyed");
-    CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
-              mrhiDestroyShader(device, shader) == mrhi_success,
-          "destroyed");
+    DropKernel(device, &wide);
+    DropKernel(device, &kernel);
     CheckGuardedRun(device, Nothing);
 }
 
@@ -435,9 +554,12 @@ int main(void)
     if (s_table != nullptr)
     {
         s_heap = s_table->CreateDescriptorHeap;
-        Patch(Heap);
+        s_read = s_table->CreateShaderResourceView;
+        s_write = s_table->CreateUnorderedAccessView;
+        s_copy = s_table->CopyDescriptors;
+        Patch(Heap, Read, Write, Copy);
         Run(instance, adapter);
-        Patch(s_heap);
+        Patch(s_heap, s_read, s_write, s_copy);
     }
     else
     {
