@@ -3987,7 +3987,8 @@ static void CheckNullTargets(Scene* scene)
 }
 
 // A frame that writes none of a set's queries resolves them all to 0,
-// whatever an earlier frame wrote.
+// whatever an earlier frame wrote: into a buffer it writes first, and into one
+// it only resolves to and reads.
 static void CheckUnwritten(Scene* scene, mrhiQuerySetId occlusion, mrhiBufferId results)
 {
     mrhiDevice* device = scene->device;
@@ -3996,27 +3997,38 @@ static void CheckUnwritten(Scene* scene, mrhiQuerySetId occlusion, mrhiBufferId 
     CHECK(mrhiImportBuffer(device, results, &r) == mrhi_success, "imported");
     mrhiAccess fill = Whole(r, mrhi_accessCopyDestination);
     mrhiPassId filled = CopyPass(device, &fill, 1);
-    mrhiAccess resolves = Whole(r, mrhi_accessQueryResolve);
-    mrhiPassId resolve = CopyPass(device, &resolves, 1);
-    mrhiAccess reads = Whole(r, mrhi_accessCopySource);
-    mrhiPassId read = CopyPass(device, &reads, 1);
+    mrhiBufferDef onlyDef = mrhiDefaultBufferDef();
+    onlyDef.size = 24;
+    mrhiResourceId only = {0};
+    CHECK(mrhiDeclareBuffer(device, &onlyDef, &only) == mrhi_success, "one only resolved to");
+    const mrhiAccess resolves[2] = {Whole(r, mrhi_accessQueryResolve),
+                                    Whole(only, mrhi_accessQueryResolve)};
+    mrhiPassId resolve = CopyPass(device, resolves, 2);
+    const mrhiAccess reads[2] = {Whole(r, mrhi_accessCopySource),
+                                 Whole(only, mrhi_accessCopySource)};
+    mrhiPassId read = CopyPass(device, reads, 2);
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
     uint8_t ones[24];
     memset(ones, 0xFF, sizeof(ones));
-    mrhiRequestId request = {0};
+    mrhiRequestId requests[2] = {{0}};
     CHECK(mrhiPass_Begin(device, filled) == mrhi_success &&
               mrhiPass_WriteBuffer(device, filled, r, 0, ones, sizeof(ones)) == mrhi_success &&
               mrhiPass_End(device, filled) == mrhi_success &&
               mrhiPass_Begin(device, resolve) == mrhi_success &&
               mrhiPass_ResolveQueries(device, resolve, occlusion, 0, 3, r, 0) == mrhi_success &&
+              mrhiPass_ResolveQueries(device, resolve, occlusion, 0, 3, only, 0) == mrhi_success &&
               mrhiPass_End(device, resolve) == mrhi_success &&
               mrhiPass_Begin(device, read) == mrhi_success &&
-              mrhiPass_ReadBuffer(device, read, r, 0, sizeof(ones), &request) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, r, 0, sizeof(ones), &requests[0]) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, only, 0, sizeof(ones), &requests[1]) ==
+                  mrhi_success &&
               mrhiPass_End(device, read) == mrhi_success,
           "resolved");
-    Finish(device, 1);
+    Finish(device, 2);
     const uint8_t zeros[24] = {0};
-    CHECK(Taken(device, request, zeros, sizeof(zeros)), "every query 0");
+    CHECK(Taken(device, requests[0], zeros, sizeof(zeros)) &&
+              Taken(device, requests[1], zeros, sizeof(zeros)),
+          "every query 0");
 }
 
 // Occlusion queries around a draw that covers pixels and one culled
