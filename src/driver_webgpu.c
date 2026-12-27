@@ -382,7 +382,7 @@ static void GetSurfaceCaps(const void* self, uint64_t surface, uint64_t adapter,
 
 // Makes the device at once and answers its opening when the browser has.
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
-                               mrhiDeviceDriver* deviceOut)
+                               mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut)
 {
     WebGpuDriver* driver = self;
     MRHI_ASSERT(adapter == ADAPTER_HANDLE);
@@ -392,7 +392,7 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
         return mrhi_errorCapacity;
     }
     mrhiResult status =
-        mrhiCreateWebGpuDevice(&def->allocator, driver->state, slot, def, deviceOut);
+        mrhiCreateWebGpuDevice(&def->allocator, driver->state, slot, def, deviceOut, refusalOut);
     if (status != mrhi_success)
     {
         driver->tags[slot] = 0;

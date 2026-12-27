@@ -23,7 +23,7 @@
 #define MRHI_SPI_VERSION 34
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: f95ccd4c186c8b0715edc40e25e83803898b05bd523a2f4f1a8114ee785ea4c2
+// SPI digest: 603354d0bf98f979fdca04385721a4345805d1ae37e43e77b80142bc45afe2e1
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -485,6 +485,19 @@ typedef struct mrhiDeviceDriver
     void* self;
 } mrhiDeviceDriver;
 
+// Keeps the first part of a device that was refused, with how much of it was
+// asked for and the system's answer.
+static inline void mrhiRefusePart(mrhiDeviceRefusal* refusal, mrhiRefusedPart part, uint64_t size,
+                                  int32_t nativeResult)
+{
+    if (refusal->part == mrhi_refusedNone)
+    {
+        refusal->part = part;
+        refusal->size = size;
+        refusal->nativeResult = nativeResult;
+    }
+}
+
 typedef struct mrhiInstanceDriverVtable
 {
     uint32_t spiVersion;
@@ -523,9 +536,11 @@ typedef struct mrhiInstanceDriverVtable
     // Makes a device on an adapter from a def the core has checked (its
     // features and limits are the grant, its label read only during the
     // call), opening it in the background: the open is answered by an
-    // event with the tag. An immediate failure is returned instead.
+    // event with the tag. An immediate failure is returned instead, with what
+    // was refused in refusalOut (mrhiRefusePart), which comes as zeros and whose
+    // result the core fills.
     mrhiResult (*createDevice)(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
-                               mrhiDeviceDriver* deviceOut);
+                               mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut);
     void (*destroy)(void* self);
 } mrhiInstanceDriverVtable;
 

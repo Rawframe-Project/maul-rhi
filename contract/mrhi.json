@@ -7138,6 +7138,77 @@
           "library": "fills a def with the library's defaults"
         },
         {
+          "kind": "enum",
+          "name": "refused_part",
+          "doc": "What of a device was refused as it was made.",
+          "values": [
+            {
+              "name": "refused_none",
+              "value": 0,
+              "doc": "Nothing, or the driver does not say."
+            },
+            {
+              "name": "refused_open",
+              "value": 1,
+              "doc": "The device itself: the system did not open it."
+            },
+            {
+              "name": "refused_queue",
+              "value": 2,
+              "doc": "A queue, or a list, an allocator or a fence of one."
+            },
+            {
+              "name": "refused_descriptors",
+              "value": 3,
+              "doc": "Room for descriptors; size counts them. The budgets of views, samplers, heaps and frame commands decide it."
+            },
+            {
+              "name": "refused_memory",
+              "value": 4,
+              "doc": "Memory the graphics card reads or writes, such as the upload and readback buffers; size counts bytes. The budgets of frame commands, upload and readback bytes decide it."
+            },
+            {
+              "name": "refused_program",
+              "value": 5,
+              "doc": "A program of the library's own, or another object it needs, such as a layout, a state or a cache. No budget changes it; a newer driver may."
+            },
+            {
+              "name": "refused_host_memory",
+              "value": 6,
+              "doc": "Memory of the def's allocator; size counts bytes where the driver asked for them."
+            }
+          ],
+          "library": "names the parts of the library's own device"
+        },
+        {
+          "kind": "struct",
+          "name": "device_refusal",
+          "doc": "How the last mrhiCreateDevice of an instance ended.",
+          "members": [
+            {
+              "name": "result",
+              "type": "result",
+              "doc": "What the call answered, or the outcome of the opening where that failed later; mrhi_success before the first call, while the last one stands, and for one that the program destroyed as it opened."
+            },
+            {
+              "name": "part",
+              "type": "enum.refused_part",
+              "doc": "The first part that was refused."
+            },
+            {
+              "name": "size",
+              "type": "uint64",
+              "doc": "How much of it was asked for, in the part's own measure; 0 where it has none."
+            },
+            {
+              "name": "native_result",
+              "type": "int32",
+              "doc": "The system's own answer, for logs: Direct3D 12's HRESULT, Vulkan's VkResult; 0 where the driver has none."
+            }
+          ],
+          "library": "tells how the library's own device ended"
+        },
+        {
           "kind": "function",
           "name": "create_device",
           "doc": "Makes a device on an adapter. It returns at once with the device opening, and the instance's queue answers the request with mrhi_instanceDeviceReady.",
@@ -7193,6 +7264,35 @@
               "note": "adapter.requestDevice, answered when its promise settles"
             }
           }
+        },
+        {
+          "kind": "function",
+          "name": "instance_get_device_refusal",
+          "object": "instance",
+          "doc": "Tells how the instance's last mrhiCreateDevice ended: which part of the device was refused, how much was asked for, and what the system answered. Write it into the log of a program whose device did not open. Smaller budgets may help where descriptors or memory were refused, and nowhere else. A call refused for its def alone changes nothing here.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument."
+          },
+          "args": [
+            {
+              "name": "instance",
+              "type": "opaque.instance",
+              "pointer": "mutable",
+              "doc": "The instance."
+            },
+            {
+              "name": "refusal_out",
+              "type": "struct.device_refusal",
+              "pointer": "mutable",
+              "doc": "Receives it; zeros on any failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the instance"
+          },
+          "library": "reads what the library kept"
         },
         {
           "kind": "function",
@@ -24031,9 +24131,19 @@
               "doc": "Set to refuse every object its devices make with mrhi_errorCapacity, as a driver out of memory does, read at each; NULL for never."
             },
             {
-              "name": "refuse_indirect",
+              "name": "device_refusal",
+              "type": "struct.device_refusal",
+              "doc": "Has the driver refuse every device at once with this result, telling of the rest; result mrhi_success for none."
+            },
+            {
+              "name": "refuse_dispatches",
               "type": "bool",
-              "doc": "Has its devices lack what the library needs for indirect work, as mrhiDevice_PrepareIndirect tells; set submitBudget to mrhi_diagnosticSubmitKernel to have frames refused too."
+              "doc": "Has its devices lack what the library needs for indirect dispatches, as mrhiDevice_PrepareIndirect tells; set submitBudget to mrhi_diagnosticSubmitKernel to have frames refused too."
+            },
+            {
+              "name": "refuse_draws",
+              "type": "bool",
+              "doc": "The same for indirect draws whose vertex shader reads the vertex or instance number."
             },
             {
               "name": "loss_reason",

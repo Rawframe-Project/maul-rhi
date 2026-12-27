@@ -378,7 +378,7 @@ static void GetSurfaceCaps(const void* self, uint64_t surface, uint64_t adapter,
 
 // Opens the device at once and answers the opening at the next poll.
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
-                               mrhiDeviceDriver* deviceOut)
+                               mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut)
 {
     MetalDriver* driver = self;
     if (driver->pendingCount == driver->pendingLimit)
@@ -392,7 +392,11 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
         id<MTLDevice> device = DeviceOf(devices, adapter);
         if (device != nil)
         {
-            status = mrhiCreateMetalDevice(&def->allocator, device, def, deviceOut);
+            status = mrhiCreateMetalDevice(&def->allocator, device, def, deviceOut, refusalOut);
+        }
+        else
+        {
+            mrhiRefusePart(refusalOut, mrhi_refusedOpen, 0, 0);
         }
         [devices release];
     }

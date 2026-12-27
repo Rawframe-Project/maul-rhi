@@ -751,7 +751,8 @@ static const mrhiDeviceDriverVtable s_vtable = {
 };
 
 mrhiResult mrhiCreateWebGpuDevice(const mrhiAllocator* allocator, int instanceState, uint32_t slot,
-                                  const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut)
+                                  const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut,
+                                  mrhiDeviceRefusal* refusalOut)
 {
     uint32_t pipelines = def->budgets.pipelines;
     mrhiLayout layout = {.size = sizeof(WebGpuDevice)};
@@ -762,6 +763,7 @@ mrhiResult mrhiCreateWebGpuDevice(const mrhiAllocator* allocator, int instanceSt
         layout.overflow ? nullptr : mrhiAllocate(allocator, layout.size, alignof(WebGpuDevice));
     if (device == nullptr)
     {
+        mrhiRefusePart(refusalOut, mrhi_refusedHostMemory, layout.size, 0);
         return mrhi_errorCapacity;
     }
     *device = (WebGpuDevice){

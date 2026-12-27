@@ -198,7 +198,7 @@ static void GetSurfaceCaps(const void* self, uint64_t surface, uint64_t adapter,
 static const mrhiDeviceDriverVtable s_deviceVtable;
 
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
-                               mrhiDeviceDriver* deviceOut)
+                               mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut)
 {
     Layer* layer = self;
     // The layer's part first: once the driver has a device, its answer to
@@ -207,10 +207,11 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
         mrhiAllocate(&layer->allocator, sizeof(DeviceLayer), alignof(DeviceLayer));
     if (device == nullptr)
     {
+        mrhiRefusePart(refusalOut, mrhi_refusedHostMemory, sizeof(DeviceLayer), 0);
         return mrhi_errorCapacity;
     }
-    mrhiResult status =
-        layer->inner.vtable->createDevice(layer->inner.self, adapter, def, tag, deviceOut);
+    mrhiResult status = layer->inner.vtable->createDevice(layer->inner.self, adapter, def, tag,
+                                                          deviceOut, refusalOut);
     // A device that fails the handshake goes to the core unwrapped, which
     // refuses it.
     bool handshake =

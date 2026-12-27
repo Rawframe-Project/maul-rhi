@@ -142,10 +142,16 @@ extern "C"
         // Set to refuse every object its devices make with mrhi_errorCapacity,
         // as a driver out of memory does, read at each; NULL for never.
         const bool* refuseObjects;
-        // Has its devices lack what the library needs for indirect work, as
-        // mrhiDevice_PrepareIndirect tells; set submitBudget to
+        // Has the driver refuse every device at once with this result, telling
+        // of the rest; result mrhi_success for none.
+        mrhiDeviceRefusal deviceRefusal;
+        // Has its devices lack what the library needs for indirect dispatches,
+        // as mrhiDevice_PrepareIndirect tells; set submitBudget to
         // mrhi_diagnosticSubmitKernel to have frames refused too.
-        bool refuseIndirect;
+        bool refuseDispatches;
+        // The same for indirect draws whose vertex shader reads the vertex or
+        // instance number.
+        bool refuseDraws;
         // The reason a lost device's report gives.
         mrhiDeviceLossReason lossReason;
     } mrhiTestAdapter;

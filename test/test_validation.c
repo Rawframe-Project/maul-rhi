@@ -269,9 +269,10 @@ static void ReportGiven(void* self, mrhiDeviceLossReport* reportOut)
 }
 
 static mrhiResult CreateGivenDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def,
-                                    uint64_t tag, mrhiDeviceDriver* deviceOut)
+                                    uint64_t tag, mrhiDeviceDriver* deviceOut,
+                                    mrhiDeviceRefusal* refusalOut)
 {
-    mrhiResult status = s_made.vtable->createDevice(self, adapter, def, tag, deviceOut);
+    mrhiResult status = s_made.vtable->createDevice(self, adapter, def, tag, deviceOut, refusalOut);
     if (status == mrhi_success)
     {
         s_deviceInner = deviceOut->vtable;
@@ -602,9 +603,10 @@ static mrhiResult TakeAnything(void* self, const mrhiDriverFrame* frame, uint64_
 }
 
 static mrhiResult CreateBreakingDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def,
-                                       uint64_t tag, mrhiDeviceDriver* deviceOut)
+                                       uint64_t tag, mrhiDeviceDriver* deviceOut,
+                                       mrhiDeviceRefusal* refusalOut)
 {
-    mrhiResult status = s_made.vtable->createDevice(self, adapter, def, tag, deviceOut);
+    mrhiResult status = s_made.vtable->createDevice(self, adapter, def, tag, deviceOut, refusalOut);
     if (status == mrhi_success)
     {
         s_deviceInner = deviceOut->vtable;
