@@ -9,6 +9,7 @@ api.pipelines
 api.built_pipelines
 api.cache_import
 api.queries
+api.queries_dropped
 api.pass_timestamps
 api.resolve_read
 api.statistics

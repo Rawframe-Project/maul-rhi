@@ -206,13 +206,13 @@ static mrhiD3d12QuerySet* SetOf(const mrhiD3d12Recorder* recorder, uint64_t hand
     return &recorder->objects->querySets[handle - 1];
 }
 
-// Marks a query written by the frame, forgetting what earlier frames
+// Marks a query written by the frame, forgetting what earlier recordings
 // wrote.
 static void Mark(const mrhiD3d12Recorder* recorder, mrhiD3d12QuerySet* set, uint32_t query)
 {
-    if (set->serial != recorder->serial)
+    if (set->recording != recorder->recording)
     {
-        set->serial = recorder->serial;
+        set->recording = recorder->recording;
         memset(set->written, 0, sizeof(set->written));
     }
     set->written[query / 64] |= UINT64_C(1) << (query % 64);
@@ -221,7 +221,8 @@ static void Mark(const mrhiD3d12Recorder* recorder, mrhiD3d12QuerySet* set, uint
 MRHI_NODISCARD static bool IsWritten(const mrhiD3d12Recorder* recorder,
                                      const mrhiD3d12QuerySet* set, uint32_t query)
 {
-    return set->serial == recorder->serial && (set->written[query / 64] >> (query % 64) & 1u) != 0;
+    return set->recording == recorder->recording &&
+           (set->written[query / 64] >> (query % 64) & 1u) != 0;
 }
 
 // Zeros the geometry and tessellation counters of a run of resolved
