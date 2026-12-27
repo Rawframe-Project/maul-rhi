@@ -271,7 +271,8 @@ static void PrintName(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiAdapterInfo info;
     CHECK(mrhiAdapter_GetInfo(instance, adapter, &info) == mrhi_success, "its name");
-    printf("adapter: %.*s\n", (int)info.nameLength, info.name);
+    printf("adapter: %.*s, driver %.*s\n", (int)info.nameLength, info.name,
+           (int)info.driverVersionLength, info.driverVersion);
 }
 
 // Searches for adapters, software ones included, and lists those the

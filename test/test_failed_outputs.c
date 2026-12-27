@@ -69,6 +69,12 @@ static void TestAdapter(void)
     CHECK(mrhiAdapter_GetInfo(nullptr, kStaleAdapter, &info) == mrhi_errorInvalid &&
               Zeros(&info, sizeof(info)),
           "an adapter's info, no instance");
+    mrhiLeftOutAdapter leftOut[2];
+    size_t count = 9;
+    Fill(leftOut, sizeof(leftOut));
+    CHECK(mrhiInstance_GetLeftOutAdapters(nullptr, leftOut, 2, &count) == mrhi_errorInvalid &&
+              count == 0 && Zeros(leftOut, sizeof(leftOut)),
+          "the adapters left out, no instance");
     mrhiFeatures features;
     Fill(&features, sizeof(features));
     CHECK(mrhiAdapter_GetFeatures(s_instance, kStaleAdapter, &features) == mrhi_errorStale &&

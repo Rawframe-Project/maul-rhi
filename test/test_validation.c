@@ -120,14 +120,25 @@ static mrhiResult AnswerElsewhere(void* self, const mrhiDriverSearch* search, ui
 }
 
 static size_t ListTwice(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
-                        size_t capacity)
+                        size_t capacity, mrhiDriverLeftOut* leftOut)
 {
-    size_t total = s_made.vtable->getAdapters(self, search, adapters, capacity);
+    size_t total = s_made.vtable->getAdapters(self, search, adapters, capacity, leftOut);
     if (total == 1 && capacity >= 2)
     {
         adapters[1] = adapters[0];
         return 2;
     }
+    return total;
+}
+
+// Tells of an adapter left out without a reason.
+static size_t LeaveOutUnsaid(void* self, const mrhiDriverSearch* search,
+                             mrhiDriverAdapter* adapters, size_t capacity,
+                             mrhiDriverLeftOut* leftOut)
+{
+    size_t total = s_made.vtable->getAdapters(self, search, adapters, capacity, leftOut);
+    const mrhiAdapterInfo info = {.driver = mrhi_driverTest};
+    mrhiLeaveOut(leftOut, &info, 0, 0);
     return total;
 }
 
@@ -171,6 +182,14 @@ static void TestInstanceAnswers(void)
     CHECK(mrhiInstance_GetDriverFaultCount(instance) == 1 &&
               Recorded(instance) == mrhi_diagnosticDriverAdapter,
           "an adapter listed twice");
+    mrhiDestroyInstance(instance);
+    Open();
+    s_vtable.getAdapters = LeaveOutUnsaid;
+    instance = Start();
+    Search(instance, &adapter);
+    CHECK(mrhiInstance_GetDriverFaultCount(instance) == 1 &&
+              Recorded(instance) == mrhi_diagnosticDriverAdapter,
+          "an adapter left out without a reason");
     mrhiDestroyInstance(instance);
     Open();
     s_vtable.poll = OverReport;

@@ -97,6 +97,11 @@ extern "C"
         // none.
         mrhiFormat limitedFormat;
         mrhiFormatCaps limitedCaps;
+        // Has the driver leave the adapter out for this reason, to test a
+        // graphics card that is too old; 0 for none.
+        mrhiLeftOutReason leftOut;
+        // The system's answer it then tells of.
+        int32_t leftOutResult;
         // Objects a device on the adapter makes before every further one fails
         // with mrhi_errorPlatform; 0 for no failure.
         uint32_t objectsBeforeFailure;

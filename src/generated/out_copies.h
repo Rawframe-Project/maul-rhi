@@ -57,6 +57,21 @@ static inline void mrhiOutAdapterInfo(
         out->name[i] = value.name[i];
     }
     out->nameLength = value.nameLength;
+    for (size_t i = 0; i < MRHI_ADAPTER_DRIVER_VERSION_BYTES; ++i)
+    {
+        out->driverVersion[i] = value.driverVersion[i];
+    }
+    out->driverVersionLength = value.driverVersionLength;
+}
+
+static inline void mrhiOutLeftOutAdapter(
+    mrhiLeftOutAdapter* out, const mrhiLeftOutAdapter* from)
+{
+    const mrhiLeftOutAdapter value = *from;
+    memset(out, 0, sizeof(*out));
+    mrhiOutAdapterInfo(&out->info, &value.info);
+    out->reason = value.reason;
+    out->nativeResult = value.nativeResult;
 }
 
 static inline void mrhiOutFeatures(

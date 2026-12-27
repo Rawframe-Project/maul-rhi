@@ -279,10 +279,12 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
 
 // Lists every device; the core leaves out those below the floor.
 static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
-                          size_t capacity)
+                          size_t capacity, mrhiDriverLeftOut* leftOut)
 {
     (void)self;
     (void)search;
+    // Every device of the systems the driver runs on meets its floor.
+    (void)leftOut;
     size_t found = 0;
     @autoreleasepool
     {
