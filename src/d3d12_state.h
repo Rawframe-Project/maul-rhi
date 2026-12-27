@@ -187,8 +187,9 @@ typedef struct mrhiD3d12Recorder
     const mrhiD3d12Pipelines* pipelines;
     const mrhiDriverFrame* frame;
     const mrhiDriverPass* pass;
-    // The frame's serial, whose queries' written bits the sets keep.
-    uint64_t serial;
+    // The number of this recording, by which the sets keep the queries it
+    // wrote: a frame that is refused leaves none to the next.
+    uint64_t recording;
     // The frame's objects by slot less one; a null resource for one no
     // pass uses.
     mrhiD3d12Object* table;

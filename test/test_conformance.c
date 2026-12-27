@@ -680,6 +680,7 @@ static Case s_cases[] = {
     {"api.built_pipelines", 0, 0},
     {"api.cache_import", 0, 0},
     {"api.queries", 0, 0},
+    {"api.queries_dropped", 0, 0},
     {"api.pass_timestamps", 0, 0},
     {"api.resolve_read", 0, 0},
     {"api.statistics", 0, 0},
@@ -2906,15 +2907,51 @@ static mrhiSamplerId MakeAddressing(mrhiDevice* device, bool clamps, float lodMa
     return sampler;
 }
 
-// A frame of count dispatches of the samplers container, the table of each
-// by its picks among the samplers, and what each saw: how many saw other
-// texels than their samplers give, a bit for each that clamps. The status
-// of the submission, which closes the frame whatever it is.
-static mrhiResult Sample(mrhiDevice* device, mrhiComputePipelineId pipeline,
-                         const mrhiSamplerId* samplers, uint32_t clamping,
-                         const uint8_t picks[][SAMPLERS], uint32_t count, uint32_t* wrongOut)
+// The buffer by which a frame resolves two timestamps at its start, and the
+// pass that does.
+typedef struct Stamps
 {
-    static uint32_t seen[SAMPLED];
+    mrhiResourceId buffer;
+    mrhiPassId resolve;
+} Stamps;
+
+static Stamps DeclareStamps(mrhiDevice* device)
+{
+    Stamps stamps = {0};
+    mrhiBufferDef def = mrhiDefaultBufferDef();
+    def.size = 2 * sizeof(uint64_t);
+    CHECK(mrhiDeclareBuffer(device, &def, &stamps.buffer) == mrhi_success, "for timestamps");
+    const mrhiAccess resolved = Whole(stamps.buffer, mrhi_accessQueryResolve);
+    stamps.resolve = CopyPass(device, &resolved, 1);
+    return stamps;
+}
+
+static void ResolveStamps(mrhiDevice* device, const Stamps* stamps, mrhiQuerySetId times)
+{
+    CHECK(mrhiPass_Begin(device, stamps->resolve) == mrhi_success &&
+              mrhiPass_ResolveQueries(device, stamps->resolve, times, 0, 2, stamps->buffer, 0) ==
+                  mrhi_success &&
+              mrhiPass_End(device, stamps->resolve) == mrhi_success,
+          "resolved before they are written");
+}
+
+// A frame of table dispatches submitted: its token, and the requests of what
+// each of its dispatches saw and of the timestamps it resolved.
+typedef struct SampledFrame
+{
+    mrhiRequestId token;
+    mrhiRequestId seen;
+    mrhiRequestId stamps;
+} SampledFrame;
+
+// Submits a frame of count dispatches of the samplers container, the table
+// of each by its picks among the samplers. With a set of two timestamps, its
+// first pass resolves both and its second writes them. The status of the
+// submission, which closes the frame whatever it is.
+static mrhiResult SubmitSampled(mrhiDevice* device, mrhiComputePipelineId pipeline,
+                                const mrhiSamplerId* samplers, const uint8_t picks[][SAMPLERS],
+                                uint32_t count, mrhiQuerySetId times, SampledFrame* frameOut)
+{
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
     bufferDef.size = count * sizeof(uint32_t);
@@ -2928,28 +2965,44 @@ static mrhiResult Sample(mrhiDevice* device, mrhiComputePipelineId pipeline,
               mrhiDeclareBuffer(device, &bufferDef, &output) == mrhi_success &&
               mrhiDeclareTexture(device, &textureDef, &texture) == mrhi_success,
           "a frame of tables");
+    const bool timed = times.index1 != 0;
+    Stamps stamps = timed ? DeclareStamps(device) : (Stamps){0};
     const mrhiAccess filled = Whole(texture, mrhi_accessCopyDestination);
-    mrhiPassId fill = CopyPass(device, &filled, 1);
+    mrhiPassDef fillDef = mrhiDefaultPassDef();
+    fillDef.accesses = &filled;
+    fillDef.accessCount = 1;
+    fillDef.neverCull = true;
+    fillDef.timestampQuerySet = times;
+    fillDef.timestampBegin = timed ? 0 : MRHI_NO_QUERY;
+    fillDef.timestampEnd = timed ? 1 : MRHI_NO_QUERY;
+    mrhiPassId fill = {0};
+    CHECK(mrhiAddPass(device, &fillDef, &fill) == mrhi_success, "a pass that fills");
     const mrhiAccess uses[2] = {Whole(output, mrhi_accessStorageWrite),
                                 Whole(texture, mrhi_accessSampled)};
     mrhiPassId dispatch = CopyPass(device, uses, 2);
-    const mrhiAccess copied = Whole(output, mrhi_accessCopySource);
-    mrhiPassId read = CopyPass(device, &copied, 1);
+    // The timestamps live to the end, so that the output takes memory of its
+    // own.
+    const mrhiAccess copied[2] = {Whole(output, mrhi_accessCopySource),
+                                  Whole(stamps.buffer, mrhi_accessCopySource)};
+    mrhiPassId read = CopyPass(device, copied, timed ? 2 : 1);
     static const uint8_t texels[8] = {0, 0, 0, 255, 255, 0, 0, 255};
     const mrhiBinding resources[2] = {
         {.slot = 0, .resource = output, .size = MRHI_WHOLE_SIZE},
         {.slot = 1, .resource = texture, .range = {.mipCount = 1, .layerCount = 1}},
     };
-    bool dispatched =
-        mrhiDevice_CompileFrame(device) == mrhi_success &&
-        mrhiPass_Begin(device, fill) == mrhi_success &&
-        mrhiPass_WriteTexture(device, fill, &(mrhiTextureCopy){.resource = texture}, texels,
-                              sizeof(texels), &(mrhiTexelLayout){.bytesPerRow = 8},
-                              &(mrhiExtent3d){2, 1, 1}) == mrhi_success &&
-        mrhiPass_End(device, fill) == mrhi_success &&
-        mrhiPass_Begin(device, dispatch) == mrhi_success &&
-        mrhiPass_SetComputePipeline(device, dispatch, pipeline) == mrhi_success &&
-        mrhiPass_SetBindings(device, dispatch, 0, resources, 2) == mrhi_success;
+    bool dispatched = mrhiDevice_CompileFrame(device) == mrhi_success;
+    if (timed)
+    {
+        ResolveStamps(device, &stamps, times);
+    }
+    dispatched = dispatched && mrhiPass_Begin(device, fill) == mrhi_success &&
+                 mrhiPass_WriteTexture(device, fill, &(mrhiTextureCopy){.resource = texture},
+                                       texels, sizeof(texels), &(mrhiTexelLayout){.bytesPerRow = 8},
+                                       &(mrhiExtent3d){2, 1, 1}) == mrhi_success &&
+                 mrhiPass_End(device, fill) == mrhi_success &&
+                 mrhiPass_Begin(device, dispatch) == mrhi_success &&
+                 mrhiPass_SetComputePipeline(device, dispatch, pipeline) == mrhi_success &&
+                 mrhiPass_SetBindings(device, dispatch, 0, resources, 2) == mrhi_success;
     for (uint32_t i = 0; i < count && dispatched; ++i)
     {
         mrhiBinding table[SAMPLERS];
@@ -2961,25 +3014,29 @@ static mrhiResult Sample(mrhiDevice* device, mrhiComputePipelineId pipeline,
                      mrhiPass_SetRootBlock(device, dispatch, 0, &i, sizeof(i)) == mrhi_success &&
                      mrhiPass_Dispatch(device, dispatch, 1, 1, 1) == mrhi_success;
     }
-    mrhiRequestId result = {0};
     CHECK(dispatched && mrhiPass_End(device, dispatch) == mrhi_success &&
               mrhiPass_Begin(device, read) == mrhi_success &&
-              mrhiPass_ReadBuffer(device, read, output, 0, bufferDef.size, &result) ==
+              mrhiPass_ReadBuffer(device, read, output, 0, bufferDef.size, &frameOut->seen) ==
                   mrhi_success &&
+              (!timed || mrhiPass_ReadBuffer(device, read, stamps.buffer, 0, 2 * sizeof(uint64_t),
+                                             &frameOut->stamps) == mrhi_success) &&
               mrhiPass_End(device, read) == mrhi_success,
           "a table of samplers for each dispatch");
-    *wrongOut = 0;
-    mrhiRequestId token = {0};
-    mrhiResult status = mrhiDevice_SubmitFrame(device, &token);
-    if (status != mrhi_success)
-    {
-        return status;
-    }
-    Settle(device, token, 1);
+    return mrhiDevice_SubmitFrame(device, &frameOut->token);
+}
+
+// How many dispatches of a finished frame saw other texels than their
+// samplers give, a bit for each that clamps.
+static uint32_t CountWrong(mrhiDevice* device, const SampledFrame* frame, uint32_t clamping,
+                           const uint8_t picks[][SAMPLERS], uint32_t count)
+{
+    static uint32_t seen[SAMPLED];
     size_t taken = 0;
-    CHECK(mrhiRequest_TakeReadback(device, result, seen, sizeof(seen), &taken) == mrhi_success &&
-              taken == bufferDef.size,
+    CHECK(mrhiRequest_TakeReadback(device, frame->seen, seen, sizeof(seen), &taken) ==
+                  mrhi_success &&
+              taken == count * sizeof(uint32_t),
           "what each saw");
+    uint32_t wrong = 0;
     for (uint32_t i = 0; i < count && s_runs; ++i)
     {
         uint32_t wanted = 0;
@@ -2987,7 +3044,24 @@ static mrhiResult Sample(mrhiDevice* device, mrhiComputePipelineId pipeline,
         {
             wanted |= (clamping >> picks[i][s] & 1) << s;
         }
-        *wrongOut += seen[i] != wanted ? 1 : 0;
+        wrong += seen[i] != wanted ? 1 : 0;
+    }
+    return wrong;
+}
+
+// Submits such a frame, waits for it and counts what went wrong.
+static mrhiResult Sample(mrhiDevice* device, mrhiComputePipelineId pipeline,
+                         const mrhiSamplerId* samplers, uint32_t clamping,
+                         const uint8_t picks[][SAMPLERS], uint32_t count, uint32_t* wrongOut)
+{
+    SampledFrame frame = {0};
+    mrhiResult status =
+        SubmitSampled(device, pipeline, samplers, picks, count, (mrhiQuerySetId){0}, &frame);
+    *wrongOut = 0;
+    if (status == mrhi_success)
+    {
+        Settle(device, frame.token, 1);
+        *wrongOut = CountWrong(device, &frame, clamping, picks, count);
     }
     return status;
 }
@@ -3091,6 +3165,73 @@ static void CheckSamplerTablesFull(mrhiDevice* device)
         CHECK(mrhiDestroySampler(device, samplers[i]) == mrhi_success, "destroyed");
     }
     CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
+              mrhiDestroyShader(device, shader) == mrhi_success,
+          "destroyed");
+}
+
+// Whether the timestamps a finished frame resolved before it wrote them read
+// zeros, as the contract has it.
+static void CheckStampsUnwritten(mrhiDevice* device, const SampledFrame* frame)
+{
+    uint64_t stamps[2] = {1, 1};
+    size_t taken = 0;
+    CHECK(mrhiRequest_TakeReadback(device, frame->stamps, stamps, sizeof(stamps), &taken) ==
+                  mrhi_success &&
+              taken == sizeof(stamps),
+          "the timestamps read");
+    CHECK(!s_runs || (stamps[0] == 0 && stamps[1] == 0), "zeros for queries not written yet");
+}
+
+// Queries resolved before the frame writes them: zeros, whatever an earlier
+// frame wrote, and also after a frame that wrote them and was then refused,
+// as Direct3D 12 refuses one of more tables of samplers than it has places
+// for.
+static void CheckQueriesDropped(mrhiDevice* device)
+{
+    enum
+    {
+        KINDS = 8,
+        MANY = 600,
+        FEW = 16,
+    };
+    static uint8_t picks[MANY][SAMPLERS];
+    mrhiShaderId shader = {0};
+    mrhiComputePipelineId pipeline =
+        MakeTables(device, s_samplersContainer, sizeof(s_samplersContainer), &shader);
+    mrhiQuerySetId times = MakeQuerySet(device, mrhi_queryTimestamp, 2);
+    mrhiSamplerId samplers[KINDS];
+    for (uint32_t i = 0; i < KINDS; ++i)
+    {
+        samplers[i] = MakeAddressing(device, i % 2 == 1, (float)(1 + i));
+    }
+    for (uint32_t i = 0; i < MANY; ++i)
+    {
+        for (uint32_t s = 0; s < SAMPLERS; ++s)
+        {
+            picks[i][s] = (uint8_t)(i >> (3 * s) & (KINDS - 1));
+        }
+    }
+    const uint32_t counts[4] = {FEW, FEW, MANY, FEW};
+    for (int f = 0; f < 4; ++f)
+    {
+        SampledFrame frame = {0};
+        mrhiResult status =
+            SubmitSampled(device, pipeline, samplers, (const uint8_t (*)[SAMPLERS])picks, counts[f],
+                          times, &frame);
+        CHECK(status == mrhi_success || (counts[f] == MANY && status == mrhi_errorCapacity),
+              "a small frame runs");
+        if (status == mrhi_success)
+        {
+            Settle(device, frame.token, 2);
+            CheckStampsUnwritten(device, &frame);
+        }
+    }
+    for (uint32_t i = 0; i < KINDS; ++i)
+    {
+        CHECK(mrhiDestroySampler(device, samplers[i]) == mrhi_success, "destroyed");
+    }
+    CHECK(mrhiDestroyQuerySet(device, times) == mrhi_success &&
+              mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
               mrhiDestroyShader(device, shader) == mrhi_success,
           "destroyed");
 }
@@ -7282,6 +7423,14 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     });
     RUN("binding.sampler_tables", CheckSamplerTables(device));
     RUN("binding.sampler_tables_full", CheckSamplerTablesFull(device));
+    if (features.timestampQuery)
+    {
+        RUN("api.queries_dropped", CheckQueriesDropped(device));
+    }
+    else
+    {
+        Skip("api.queries_dropped", "without timestampQuery");
+    }
     RUN("hazards.pass_classes", CheckPassClasses(&scene));
     RUN("hazards.frames", CheckFrames(&scene, timestamps));
     if (features.pipelineStatisticsQuery)

@@ -697,7 +697,7 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
         .objects = frames->objects,
         .pipelines = frames->pipelines,
         .frame = frame,
-        .serial = frames->submitted + 1,
+        .recording = ++frames->recordings,
         .table = frames->table,
         .staging = slot->staging,
         .readback = frames->readback,
