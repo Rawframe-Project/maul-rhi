@@ -5,6 +5,13 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.50.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.50.0...v0.50.1) (2026-12-27)
+
+
+### Fixed
+
+* **d3d12:** open a device whose driver refuses the library's kernels ([#861](https://github.com/Rawframe-Project/maul-rhi/issues/861)) ([d71674e](https://github.com/Rawframe-Project/maul-rhi/commit/d71674e3bf26bc028c8118bbdd8e35dd6063a8c4)), refs [#860](https://github.com/Rawframe-Project/maul-rhi/issues/860)
+
 ## [0.50.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.49.1...v0.50.0) (2026-12-26)
 
 On a Mac, shaders that only draw can take a third to a half less of a picture's time: a
