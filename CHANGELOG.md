@@ -5,6 +5,37 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.51.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.0...v0.51.1) (2026-12-27)
+
+Four mends for frames that are refused, for waits, and for queries. Every release so far
+has these faults. Nothing in the interface changes, so a program only needs to link this
+release.
+
+### Fixed
+
+* **Direct3D 12: a wait could end before the frame had.** After a
+  `mrhiRequest_WaitFrame` or `mrhiDevice_WaitNotification` that ran out of time, the end of
+  a device, or a surface configured again or unconfigured, could release what the graphics
+  card still used: a lost device or a crash, now and then.
+* **Direct3D 12: a frame too large for the driver inside a query lost the device.** A frame
+  that ran out of something, such as one with more than 2,048 samplers, while an occlusion
+  or pipeline statistics query was open got `mrhi_errorDeviceLost`, and no later frame ran.
+  It now gets `mrhi_errorCapacity` with a diagnostic that names what ran out, and the next
+  frame runs.
+* **Direct3D 12: queries of a refused frame counted as written in the next.** That frame,
+  resolving such a query before it writes it, got a result from another frame. It reads
+  zeros now, as the contract says.
+* **Web: a frame that resolved queries it had not written did not run,** when the buffer
+  was declared in the frame and nothing copied to it. The browser logged "usage doesn't
+  include BufferUsage::CopyDst".
+
+### For drivers built outside the tree
+
+* The conformance suite has one case more to pass, `api.queries_dropped`: a frame that
+  resolves two timestamps before it writes them reads zeros, also right after a refused
+  frame. `api.queries` now resolves into a declared buffer too. The driver interface stays
+  at version 34.
+
 ## [0.51.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.50.1...v0.51.0) (2026-12-27)
 
 A program can now tell its player why the graphics card is not used: which cards a search
