@@ -14,6 +14,16 @@ What a search holds goes when the instance opens a device, searches again or end
 
 A request may name a surface (`compatibleSurface`): only adapters that present to it are listed, and the search answers `mrhi_errorStale` if the surface ends first. An adapter found again by a later search keeps its id. A search answers `mrhi_errorCapacity` when the driver knows more adapters than the instance keeps (`limits.adapters`, 16 by default) and one of those left out may belong in the list; what it lists then may lack the best.
 
+### When the graphics card is not there
+
+A graphics card that lacks what every device of the library has is not in the list, and the best adapter may then be a software one, which runs a game at a picture or two a second. `mrhiInstance_GetLeftOutAdapters` tells of such cards after the search: each with its info, why it was left out (`mrhiLeftOutReason`), and the system's own answer where a call was refused. So a program that finds only a software adapter can say what is wrong. Pass over entries whose `info.kind` is `mrhi_adapterSoftware`: they are rasterizers, such as an old one beside the card, and not what the player calls a graphics card. For the others:
+
+- **`mrhi_leftOutVersion`, `mrhi_leftOutShaderModel`, `mrhi_leftOutFeature`, `mrhi_leftOutFormat`, `mrhi_leftOutLimit`:** the card or its driver is too old. A newer driver often helps; name the card and `driverVersion` to the player.
+- **On the web** `mrhi_leftOutFeature` is the browser's doing, which gave an adapter without WebGPU's core features: a newer browser may help, not a newer driver.
+- **`mrhi_leftOutOpen`:** the system did not open the card. Write `nativeResult` into the log.
+
+What the request itself excludes is not told of, such as an adapter without a feature it asks for. `driverVersion` is there for every adapter, listed or left out, and belongs into a program's log beside the name.
+
 ## Features, limits and formats
 
 Every listed adapter meets a floor, which a program can rely on without asking: compute with storage buffers, storage textures and atomics, indirect draws and dispatches, instancing, 2D, 2D array, cube, cube array and 3D textures, independent blending, occlusion queries, and the limits `mrhiDefaultLimits` returns, which are WebGPU's defaults. An adapter below the floor is not listed.

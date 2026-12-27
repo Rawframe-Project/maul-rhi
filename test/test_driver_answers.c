@@ -172,10 +172,17 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
 }
 
 // The test driver lists its adapter under the handle a test names.
+// What the driver tells of adapters it left out, where its count is not 0.
+static mrhiDriverLeftOut s_leftOut;
+
 static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
-                          size_t capacity)
+                          size_t capacity, mrhiDriverLeftOut* leftOut)
 {
-    size_t total = s_made.vtable->getAdapters(self, search, adapters, capacity);
+    size_t total = s_made.vtable->getAdapters(self, search, adapters, capacity, leftOut);
+    if (s_leftOut.count != 0)
+    {
+        *leftOut = s_leftOut;
+    }
     if (s_handle != 0 && total > 0 && capacity > 0)
     {
         adapters[0].handle = s_handle;
@@ -471,6 +478,43 @@ static void TestAdapterInfo(void)
     s_info = (mrhiAdapterInfo){.driver = mrhi_driverTest, .kind = mrhi_adapterDiscrete};
 }
 
+// A driver that tells of adapters left out beyond the contract: more than
+// there is room for, for reasons the contract does not list, of an unknown
+// kind, with a version longer than its room. The program reads as many as
+// there is room for, each with a reason and texts that hold.
+static void TestLeftOutAnswers(void)
+{
+    s_leftOut.count = UINT32_MAX;
+    for (uint32_t i = 0; i < MRHI_MAX_LEFT_OUT_ADAPTERS; ++i)
+    {
+        mrhiLeftOutAdapter* adapter = &s_leftOut.adapters[i];
+        *adapter = (mrhiLeftOutAdapter){
+            .info = {.kind = -1, .nameLength = 3, .driverVersionLength = SIZE_MAX},
+            .reason = i % 2 == 0 ? 0 : INT32_MAX,
+            .nativeResult = -5,
+        };
+        memcpy(adapter->info.name, "a\xFFz", 3);
+        memset(adapter->info.driverVersion, '1', MRHI_ADAPTER_DRIVER_VERSION_BYTES);
+    }
+    mrhiInstance* instance = Start();
+    (void)FindAdapter(instance);
+    mrhiLeftOutAdapter told[MRHI_MAX_LEFT_OUT_ADAPTERS];
+    size_t count = 0;
+    CHECK(mrhiInstance_GetLeftOutAdapters(instance, told, MRHI_MAX_LEFT_OUT_ADAPTERS, &count) ==
+                  mrhi_success &&
+              count == MRHI_MAX_LEFT_OUT_ADAPTERS,
+          "as many as there is room for");
+    for (size_t i = 0; i < MRHI_MAX_LEFT_OUT_ADAPTERS && i < count; ++i)
+    {
+        CHECK(told[i].reason == mrhi_leftOutOpen && told[i].nativeResult == -5 &&
+                  told[i].info.kind == mrhi_adapterUnknown && told[i].info.nameLength == 1 &&
+                  told[i].info.driverVersionLength == MRHI_ADAPTER_DRIVER_VERSION_BYTES,
+              "each held to the contract");
+    }
+    mrhiDestroyInstance(instance);
+    s_leftOut.count = 0;
+}
+
 // A compute pipeline left compiling, and its request.
 static mrhiRequestId StartPipeline(mrhiDevice* device, mrhiComputePipelineId* pipelineOut)
 {
@@ -653,6 +697,7 @@ int main(void)
     TestAlignments();
     TestSubmitBudget();
     TestAdapterInfo();
+    TestLeftOutAnswers();
     TestAnotherAdapter();
     TestPipelineAnswers();
     TestSurfaceFloors();

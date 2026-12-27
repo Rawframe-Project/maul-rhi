@@ -446,6 +446,92 @@ static void TestInvalidRequests(void)
     mrhiDestroyInstance(instance);
 }
 
+// The adapters the last answer left out, checked against their names' first
+// letters and their reasons.
+static void CheckLeftOut(mrhiInstance* instance, const char* letters,
+                         const mrhiLeftOutReason* reasons, const char* what)
+{
+    mrhiLeftOutAdapter told[MRHI_MAX_LEFT_OUT_ADAPTERS];
+    size_t count = 0;
+    CHECK(mrhiInstance_GetLeftOutAdapters(instance, told, MRHI_MAX_LEFT_OUT_ADAPTERS, &count) ==
+              mrhi_success,
+          "those left out");
+    bool same = count == strlen(letters);
+    for (size_t i = 0; same && i < count; ++i)
+    {
+        same = told[i].info.name[0] == letters[i] && told[i].reason == reasons[i];
+    }
+    CHECK(same, what);
+}
+
+// Adapters below the floor are told of, with why: one the driver leaves out,
+// with its driver's version and the system's answer, one whose limits and one
+// whose formats are too low. What the request excludes is not told of: a
+// software adapter, a feature, a limit. A search that ends early tells of
+// those it saw, and each answer replaces the one before.
+static void TestLeftOut(void)
+{
+    mrhiInstance* instance = Create(64, 16, false);
+    CheckLeftOut(instance, "", nullptr, "none before a search");
+    mrhiDestroyInstance(instance);
+    mrhiTestAdapter adapters[6] = {
+        Adapter(mrhi_adapterDiscrete, "old"),    Adapter(mrhi_adapterDiscrete, "small"),
+        Adapter(mrhi_adapterDiscrete, "format"), Adapter(mrhi_adapterIntegrated, "good"),
+        Adapter(mrhi_adapterSoftware, "raster"), Adapter(mrhi_adapterSoftware, "lava"),
+    };
+    adapters[0].leftOut = mrhi_leftOutVersion;
+    adapters[0].leftOutResult = -7;
+    memcpy(adapters[0].info.driverVersion, "9.18", 4);
+    adapters[0].info.driverVersionLength = 4;
+    adapters[1].limits.textureDimension2d = 1;
+    adapters[2].limitedFormat = mrhi_formatRgba8Unorm;
+    adapters[4].limits.textureDimension2d = 1;
+    adapters[5].leftOut = mrhi_leftOutVersion;
+    s_driver = (mrhiTestDriverDef){
+        .chain = {.next = nullptr, .type = mrhi_structTestDriver},
+        .adapters = adapters,
+        .adapterCount = 6,
+    };
+    mrhiInstanceDef def = mrhiDefaultInstanceDef();
+    def.next = &s_driver.chain;
+    CHECK(mrhiCreateInstance(&def, &instance) == mrhi_success, "the instance");
+    char letters[5] = {0};
+    CHECK(Find(instance, mrhi_powerDefault, true) == mrhi_success, "answered");
+    Listing(instance, letters);
+    CHECK(strcmp(letters, "g") == 0, "the one that holds");
+    // Those the driver leaves out come before those the core does.
+    const mrhiLeftOutReason reasons[5] = {mrhi_leftOutVersion, mrhi_leftOutVersion,
+                                          mrhi_leftOutLimit, mrhi_leftOutFormat, mrhi_leftOutLimit};
+    CheckLeftOut(instance, "olsfr", reasons, "each of the others, with why");
+    mrhiLeftOutAdapter first[1];
+    size_t count = 0;
+    CHECK(mrhiInstance_GetLeftOutAdapters(instance, first, 1, &count) == mrhi_success &&
+              count == 5 && first[0].nativeResult == -7 && first[0].info.vendorId == 0x1234 &&
+              first[0].info.driverVersionLength == 4 &&
+              memcmp(first[0].info.driverVersion, "9.18", 4) == 0,
+          "the system's answer and the driver's version, in less room than there are");
+    CHECK(mrhiInstance_GetLeftOutAdapters(instance, nullptr, 0, &count) == mrhi_success &&
+              count == 5,
+          "the count alone");
+    CHECK(mrhiInstance_GetLeftOutAdapters(instance, nullptr, 1, &count) == mrhi_errorInvalid &&
+              mrhiInstance_GetLeftOutAdapters(instance, first, 1, nullptr) == mrhi_errorInvalid &&
+              mrhiInstance_GetMisuse(instance) == 2,
+          "no array, no count");
+    CHECK(Find(instance, mrhi_powerDefault, false) == mrhi_success, "answered");
+    const mrhiLeftOutReason cards[3] = {mrhi_leftOutVersion, mrhi_leftOutLimit, mrhi_leftOutFormat};
+    CheckLeftOut(instance, "osf", cards, "no software one where none is allowed");
+    mrhiAdapterRequestDef request = mrhiDefaultAdapterRequestDef();
+    request.features.shaderF16 = true;
+    CHECK(FindBy(instance, &request) == mrhi_success, "answered");
+    CheckLeftOut(instance, "olsfr", reasons, "one without a feature asked for is not told of");
+    request = mrhiDefaultAdapterRequestDef();
+    request.preference = mrhi_powerDefault;
+    request.maxAdapters = 1;
+    CHECK(FindBy(instance, &request) == mrhi_success, "answered");
+    CheckLeftOut(instance, "osf", cards, "those before the one that was enough");
+    mrhiDestroyInstance(instance);
+}
+
 // An instance whose driver lists an adapter of a kind, then a discrete
 // one, so that ranking them compares the kind.
 static mrhiInstance* CreateListing(mrhiAdapterKind kind)
@@ -522,6 +608,7 @@ int main(void)
     TestDefaultLimits();
     TestWithoutTheTestDriver();
     TestInvalidRequests();
+    TestLeftOut();
     TestNegativeKinds();
     TestTestDriverDef();
     return s_failures == 0 ? 0 : 1;

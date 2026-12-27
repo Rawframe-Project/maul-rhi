@@ -20,10 +20,10 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 33
+#define MRHI_SPI_VERSION 34
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: 63927c9a5e29a6fe0b18d1294973307e23872231ff67a07a2ea8059cb1003378
+// SPI digest: cebf4090123e9242a1eb33b6572a8a4247429c9fc505978e84b68dd96db0c35b
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -48,6 +48,25 @@ typedef struct mrhiDriverAdapter
     mrhiFeatures features;
     mrhiLimits limits;
 } mrhiDriverAdapter;
+
+// The adapters a search saw and left out, as a driver and then the core
+// tell of them: each with its reason, one of mrhiLeftOutReason.
+typedef struct mrhiDriverLeftOut
+{
+    uint32_t count;
+    mrhiLeftOutAdapter adapters[MRHI_MAX_LEFT_OUT_ADAPTERS];
+} mrhiDriverLeftOut;
+
+// Tells of an adapter left out, while there is room for it.
+static inline void mrhiLeaveOut(mrhiDriverLeftOut* leftOut, const mrhiAdapterInfo* info,
+                                mrhiLeftOutReason reason, int32_t nativeResult)
+{
+    if (leftOut->count < MRHI_MAX_LEFT_OUT_ADAPTERS)
+    {
+        leftOut->adapters[leftOut->count++] =
+            (mrhiLeftOutAdapter){.info = *info, .reason = reason, .nativeResult = nativeResult};
+    }
+}
 
 // What a search asks of a driver: the order of its adapters, whether
 // software ones may answer, and how many the core needs at most, 0 for
@@ -475,9 +494,12 @@ typedef struct mrhiInstanceDriverVtable
     // of them and hold what it opened for createDevice until the next
     // search, the next opening or its end. When some of those do not suit
     // the core, it asks again for more. Any other driver lists all, and the
-    // core orders and cuts them.
+    // core orders and cuts them. An adapter that lacks what the driver needs
+    // of every device is not among them but told of in leftOut
+    // (mrhiLeaveOut), which is empty at the call. One the search excludes is
+    // in neither; the core drops a software one told of all the same.
     size_t (*getAdapters)(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
-                          size_t capacity);
+                          size_t capacity, mrhiDriverLeftOut* leftOut);
     // Fills what a format can do on an adapter.
     void (*getFormatCaps)(const void* self, uint64_t adapter, mrhiFormat format,
                           mrhiFormatCaps* capsOut);

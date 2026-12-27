@@ -79,24 +79,12 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
     return moved;
 }
 
-// Stops at the number asked for where its own order is wanted.
 static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
-                          size_t capacity)
+                          size_t capacity, mrhiDriverLeftOut* leftOut)
 {
     const TestDriver* driver = self;
-    bool stops = search->preference == mrhi_powerDefault && search->most > 0;
-    size_t total =
-        stops && search->most < driver->adapterCount ? search->most : driver->adapterCount;
-    for (size_t i = 0; i < total && i < capacity; ++i)
-    {
-        adapters[i] = (mrhiDriverAdapter){
-            .handle = i + 1,
-            .info = driver->adapters[i].info,
-            .features = driver->adapters[i].features,
-            .limits = driver->adapters[i].limits,
-        };
-    }
-    return total;
+    const TestAdapters listed = {driver->adapters, driver->adapterCount};
+    return mrhiTestListAdapters(&listed, search, adapters, capacity, leftOut);
 }
 
 // The views a test device holds at once; making more fails as the

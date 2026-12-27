@@ -111,11 +111,23 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
     return moved;
 }
 
+// Whether what a driver says an adapter is holds: texts within their room and
+// well-formed, the version's perhaps empty, and a kind the contract lists.
+MRHI_NODISCARD static bool IsInfoValid(const mrhiAdapterInfo* info)
+{
+    return info->nameLength <= MRHI_ADAPTER_NAME_BYTES &&
+           mrhiIsTextValid(info->name, info->nameLength) &&
+           info->driverVersionLength <= MRHI_ADAPTER_DRIVER_VERSION_BYTES &&
+           mrhiIsTextValid(info->driverVersion, info->driverVersionLength) &&
+           (uint32_t)info->kind <= mrhi_adapterSoftware;
+}
+
 static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
-                          size_t capacity)
+                          size_t capacity, mrhiDriverLeftOut* leftOut)
 {
     Layer* layer = self;
-    size_t total = layer->inner.vtable->getAdapters(layer->inner.self, search, adapters, capacity);
+    size_t total =
+        layer->inner.vtable->getAdapters(layer->inner.self, search, adapters, capacity, leftOut);
     size_t listed = total <= capacity ? total : capacity;
     for (size_t i = 0; i < listed; ++i)
     {
@@ -125,10 +137,17 @@ static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriver
         {
             distinct = distinct && adapters[j].handle != adapter->handle;
         }
+        Expect(&layer->watch, distinct && IsInfoValid(&adapter->info),
+               mrhi_diagnosticDriverAdapter);
+    }
+    Expect(&layer->watch, leftOut->count <= MRHI_MAX_LEFT_OUT_ADAPTERS,
+           mrhi_diagnosticDriverAdapter);
+    for (uint32_t i = 0; i < leftOut->count && i < MRHI_MAX_LEFT_OUT_ADAPTERS; ++i)
+    {
+        const mrhiLeftOutAdapter* adapter = &leftOut->adapters[i];
         Expect(&layer->watch,
-               distinct && adapter->info.nameLength <= MRHI_ADAPTER_NAME_BYTES &&
-                   mrhiIsTextValid(adapter->info.name, adapter->info.nameLength) &&
-                   (uint32_t)adapter->info.kind <= mrhi_adapterSoftware,
+               IsInfoValid(&adapter->info) && adapter->reason >= mrhi_leftOutOpen &&
+                   adapter->reason <= mrhi_leftOutLimit,
                mrhi_diagnosticDriverAdapter);
     }
     return total;
