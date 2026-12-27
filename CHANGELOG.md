@@ -5,6 +5,14 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.51.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.1...v0.51.2) (2026-12-27)
+
+
+### Fixed
+
+* **d3d12:** take one shader-visible heap of each kind for a device ([#868](https://github.com/Rawframe-Project/maul-rhi/issues/868)) ([87a832a](https://github.com/Rawframe-Project/maul-rhi/commit/87a832a2a3fa1a6552d5dd630c34566e954b22f3)), refs [#870](https://github.com/Rawframe-Project/maul-rhi/issues/870)
+* **resources:** credit Matt Conte's TLSF and carry outside licenses ([#882](https://github.com/Rawframe-Project/maul-rhi/issues/882)) ([72f47e9](https://github.com/Rawframe-Project/maul-rhi/commit/72f47e9615da9ef7cde33187b83c46aa2357a536))
+
 ## [0.51.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.0...v0.51.1) (2026-12-27)
 
 Four mends for frames that are refused, for waits, and for queries. Every release so far
