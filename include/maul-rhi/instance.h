@@ -128,7 +128,8 @@ extern "C"
         mrhi_leftOutVersion = 2,
         // Its shader model is too old: Direct3D 12 below 6.0.
         mrhi_leftOutShaderModel = 3,
-        // It lacks a feature or a queue that every device has.
+        // It lacks a feature or a queue that every device has; on the web, the
+        // browser gave an adapter without WebGPU's core features.
         mrhi_leftOutFeature = 4,
         // It lacks what every device can do with a format.
         mrhi_leftOutFormat = 5,
@@ -140,8 +141,9 @@ extern "C"
     // library has.
     typedef struct mrhiLeftOutAdapter
     {
-        // What it is. Its kind may be unknown, since some systems tell it only
-        // of an adapter they open.
+        // What it is. Its kind is mrhi_adapterSoftware for a software one, and
+        // may be unknown for a graphics card, since some systems tell it only
+        // of one they open.
         mrhiAdapterInfo info;
         // The first thing it lacks.
         mrhiLeftOutReason reason;

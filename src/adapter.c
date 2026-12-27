@@ -196,21 +196,29 @@ static mrhiDriverSearch AskedOf(const mrhiInstance* instance, const mrhiPending*
 }
 
 // Holds what a driver told of the adapters it left out to the contract: no
-// more than there is room for, each with a reason it lists.
-static void TrustLeftOut(mrhiInstance* instance)
+// more than there is room for, no software one the search excludes, each with
+// a reason it lists.
+static void TrustLeftOut(mrhiInstance* instance, bool allowSoftware)
 {
     mrhiDriverLeftOut* leftOut = &instance->leftOut;
     leftOut->count =
         leftOut->count <= MRHI_MAX_LEFT_OUT_ADAPTERS ? leftOut->count : MRHI_MAX_LEFT_OUT_ADAPTERS;
+    uint32_t kept = 0;
     for (uint32_t i = 0; i < leftOut->count; ++i)
     {
         mrhiLeftOutAdapter* adapter = &leftOut->adapters[i];
         Mend(instance, &adapter->info);
+        if (!allowSoftware && adapter->info.kind == mrhi_adapterSoftware)
+        {
+            continue;
+        }
         if (adapter->reason < mrhi_leftOutOpen || adapter->reason > mrhi_leftOutLimit)
         {
             adapter->reason = mrhi_leftOutOpen;
         }
+        leftOut->adapters[kept++] = *adapter;
     }
+    leftOut->count = kept;
 }
 
 // Fills the instance's found adapters with those that suit the search,
@@ -231,7 +239,7 @@ static size_t Gather(mrhiInstance* instance, const mrhiPending* search, bool* fu
         instance->leftOut.count = 0;
         size_t total = instance->driver.vtable->getAdapters(
             instance->driver.self, &asked, instance->found, room, &instance->leftOut);
-        TrustLeftOut(instance);
+        TrustLeftOut(instance, search->allowSoftware);
         size_t count = total < room ? total : room;
         size_t kept = 0;
         for (size_t i = 0; i < count; ++i)

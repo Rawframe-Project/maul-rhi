@@ -86,7 +86,7 @@ static uint64_t HandleOf(const DXGI_ADAPTER_DESC1* desc, UINT index)
 // read-only ones too. Feature level 12_0 promises stores and the 32-bit
 // single-channel formats' loads; D3D12 grants the loads of rgba8unorm,
 // rgba16float and rgba32float together, and of rg32float on its own.
-MRHI_NODISCARD static bool HasStorageFormats(ID3D12Device* device)
+MRHI_NODISCARD static bool HasStorageFormats(ID3D12Device* device, HRESULT* resultOut)
 {
     static const DXGI_FORMAT formats[] = {
         DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT,
@@ -97,8 +97,9 @@ MRHI_NODISCARD static bool HasStorageFormats(ID3D12Device* device)
     for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); ++i)
     {
         D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {.Format = formats[i]};
-        if (FAILED(ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_FORMAT_SUPPORT, &support,
-                                                    sizeof(support))) ||
+        *resultOut = ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_FORMAT_SUPPORT,
+                                                      &support, sizeof(support));
+        if (FAILED(*resultOut) ||
             (support.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) == 0 ||
             (support.Support2 & typed) != typed)
         {
@@ -138,9 +139,9 @@ static ID3D12Device* OpenDevice(const D3d12Driver* driver, IDXGIAdapter1* adapte
     {
         *lackOut = (Lack){mrhi_leftOutShaderModel, FAILED(result) ? result : S_OK};
     }
-    else if (!HasStorageFormats(device))
+    else if (!HasStorageFormats(device, &result))
     {
-        *lackOut = (Lack){mrhi_leftOutFormat, S_OK};
+        *lackOut = (Lack){mrhi_leftOutFormat, FAILED(result) ? result : S_OK};
     }
     if (lackOut->reason != 0)
     {

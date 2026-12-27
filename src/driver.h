@@ -496,8 +496,8 @@ typedef struct mrhiInstanceDriverVtable
     // the core, it asks again for more. Any other driver lists all, and the
     // core orders and cuts them. An adapter that lacks what the driver needs
     // of every device is not among them but told of in leftOut
-    // (mrhiLeaveOut), which is empty at the call; one the search excludes is
-    // in neither.
+    // (mrhiLeaveOut), which is empty at the call. One the search excludes is
+    // in neither; the core drops a software one told of all the same.
     size_t (*getAdapters)(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
                           size_t capacity, mrhiDriverLeftOut* leftOut);
     // Fills what a format can do on an adapter.

@@ -14,8 +14,9 @@
 
 #include <string.h>
 
-// NVIDIA by its PCI vendor id.
+// NVIDIA and Intel by their PCI vendor ids.
 #define NVIDIA_VENDOR_ID 0x10DE
+#define INTEL_VENDOR_ID  0x8086
 
 // Each contract format's Vulkan format, as its mapping row names it;
 // the depth and stencil format's first choice. The formats run from 1
@@ -209,8 +210,9 @@ static mrhiAdapterInfo InfoOf(const VkPhysicalDeviceProperties* properties)
 }
 
 // Puts the version of the driver into an adapter's info: its own words where
-// Vulkan has them, from 1.2 on, or the number it gives, in which NVIDIA
-// packs its versions in a way of its own.
+// Vulkan has them, from 1.2 on, cut at a character's boundary, or the number
+// it gives, in which NVIDIA, and Intel on Windows, pack their versions in ways
+// of their own.
 static void ReadVersion(const mrhiVulkan* vulkan, VkPhysicalDevice device,
                         const VkPhysicalDeviceProperties* properties, mrhiAdapterInfo* info)
 {
@@ -229,8 +231,14 @@ static void ReadVersion(const mrhiVulkan* vulkan, VkPhysicalDevice device,
     size_t length = end != nullptr ? (size_t)(end - driver.driverInfo) : VK_MAX_DRIVER_INFO_SIZE;
     if (length > 0)
     {
-        length =
-            length < MRHI_ADAPTER_DRIVER_VERSION_BYTES ? length : MRHI_ADAPTER_DRIVER_VERSION_BYTES;
+        if (length > MRHI_ADAPTER_DRIVER_VERSION_BYTES)
+        {
+            length = MRHI_ADAPTER_DRIVER_VERSION_BYTES;
+            while (length > 0 && ((unsigned char)driver.driverInfo[length] & 0xC0) == 0x80)
+            {
+                --length;
+            }
+        }
         memcpy(info->driverVersion, driver.driverInfo, length);
         info->driverVersionLength = length;
         return;
@@ -242,6 +250,14 @@ static void ReadVersion(const mrhiVulkan* vulkan, VkPhysicalDevice device,
         mrhiWriteDriverVersion(info, numbers, 2, 2);
         return;
     }
+#ifdef _WIN32
+    if (properties->vendorID == INTEL_VENDOR_ID)
+    {
+        const uint32_t numbers[2] = {number >> 14, number & 0x3FFF};
+        mrhiWriteDriverVersion(info, numbers, 2, 1);
+        return;
+    }
+#endif
     const uint32_t numbers[3] = {VK_API_VERSION_MAJOR(number), VK_API_VERSION_MINOR(number),
                                  VK_API_VERSION_PATCH(number)};
     mrhiWriteDriverVersion(info, numbers, 3, 1);

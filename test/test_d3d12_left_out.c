@@ -4,7 +4,7 @@
 // Graphics cards below the D3D12 driver's floor: the suite wraps the
 // device's CheckFeatureSupport, patching the runtime's table in this
 // process, so that every card answers as one with an old shader model, one
-// that refuses the question, or one without a storage format, and puts it
+// without a storage format, or one that refuses either question, and puts it
 // back at the end. A search then finds none, and tells of each by its name,
 // with the version of its driver, why it was left out, and Windows' answer
 // where there is one; as they are, it finds them and leaves none out.
@@ -40,7 +40,9 @@ static HRESULT s_refusal;
 static HRESULT STDMETHODCALLTYPE Check(ID3D12Device* device, D3D12_FEATURE feature, void* data,
                                        UINT size)
 {
-    if (feature == D3D12_FEATURE_SHADER_MODEL && FAILED(s_refusal))
+    const D3D12_FEATURE asked =
+        s_lacking == mrhi_leftOutFormat ? D3D12_FEATURE_FORMAT_SUPPORT : D3D12_FEATURE_SHADER_MODEL;
+    if (feature == asked && FAILED(s_refusal))
     {
         return s_refusal;
     }
@@ -92,8 +94,8 @@ static size_t Told(mrhiInstance* instance, mrhiLeftOutAdapter told[MRHI_MAX_LEFT
     return count;
 }
 
-// A search on cards that lack something, or refuse the question for the
-// shader model with a result: none is found, and as many as there are are
+// A search on cards that lack something, or refuse the question for it with a
+// result: none is found, and as many as there are are
 // told of, the first as the adapter found before.
 static void CheckLacking(mrhiInstance* instance, const mrhiAdapterInfo* first, size_t present,
                          mrhiLeftOutReason lacking, HRESULT refusal)
@@ -156,6 +158,7 @@ static void Run(mrhiInstance* instance, mrhiAdapterId adapter, size_t present)
     CheckLacking(instance, &info, present + before, mrhi_leftOutShaderModel, S_OK);
     CheckLacking(instance, &info, present + before, mrhi_leftOutShaderModel, E_INVALIDARG);
     CheckLacking(instance, &info, present + before, mrhi_leftOutFormat, S_OK);
+    CheckLacking(instance, &info, present + before, mrhi_leftOutFormat, E_INVALIDARG);
     mrhiAdapterId again;
     CHECK(Search(instance, &again) == present && Told(instance, told) == before,
           "as they are, found again");

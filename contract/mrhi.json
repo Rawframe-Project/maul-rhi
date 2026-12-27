@@ -1410,7 +1410,7 @@
             {
               "name": "left_out_feature",
               "value": 4,
-              "doc": "It lacks a feature or a queue that every device has."
+              "doc": "It lacks a feature or a queue that every device has; on the web, the browser gave an adapter without WebGPU's core features."
             },
             {
               "name": "left_out_format",
@@ -1433,7 +1433,7 @@
             {
               "name": "info",
               "type": "struct.adapter_info",
-              "doc": "What it is. Its kind may be unknown, since some systems tell it only of an adapter they open."
+              "doc": "What it is. Its kind is mrhi_adapterSoftware for a software one, and may be unknown for a graphics card, since some systems tell it only of one they open."
             },
             {
               "name": "reason",

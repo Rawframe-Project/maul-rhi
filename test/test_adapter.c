@@ -474,10 +474,10 @@ static void TestLeftOut(void)
     mrhiInstance* instance = Create(64, 16, false);
     CheckLeftOut(instance, "", nullptr, "none before a search");
     mrhiDestroyInstance(instance);
-    mrhiTestAdapter adapters[5] = {
+    mrhiTestAdapter adapters[6] = {
         Adapter(mrhi_adapterDiscrete, "old"),    Adapter(mrhi_adapterDiscrete, "small"),
         Adapter(mrhi_adapterDiscrete, "format"), Adapter(mrhi_adapterIntegrated, "good"),
-        Adapter(mrhi_adapterSoftware, "raster"),
+        Adapter(mrhi_adapterSoftware, "raster"), Adapter(mrhi_adapterSoftware, "lava"),
     };
     adapters[0].leftOut = mrhi_leftOutVersion;
     adapters[0].leftOutResult = -7;
@@ -486,10 +486,11 @@ static void TestLeftOut(void)
     adapters[1].limits.textureDimension2d = 1;
     adapters[2].limitedFormat = mrhi_formatRgba8Unorm;
     adapters[4].limits.textureDimension2d = 1;
+    adapters[5].leftOut = mrhi_leftOutVersion;
     s_driver = (mrhiTestDriverDef){
         .chain = {.next = nullptr, .type = mrhi_structTestDriver},
         .adapters = adapters,
-        .adapterCount = 5,
+        .adapterCount = 6,
     };
     mrhiInstanceDef def = mrhiDefaultInstanceDef();
     def.next = &s_driver.chain;
@@ -498,34 +499,36 @@ static void TestLeftOut(void)
     CHECK(Find(instance, mrhi_powerDefault, true) == mrhi_success, "answered");
     Listing(instance, letters);
     CHECK(strcmp(letters, "g") == 0, "the one that holds");
-    const mrhiLeftOutReason reasons[4] = {mrhi_leftOutVersion, mrhi_leftOutLimit,
-                                          mrhi_leftOutFormat, mrhi_leftOutLimit};
-    CheckLeftOut(instance, "osfr", reasons, "each of the others, with why");
+    // Those the driver leaves out come before those the core does.
+    const mrhiLeftOutReason reasons[5] = {mrhi_leftOutVersion, mrhi_leftOutVersion,
+                                          mrhi_leftOutLimit, mrhi_leftOutFormat, mrhi_leftOutLimit};
+    CheckLeftOut(instance, "olsfr", reasons, "each of the others, with why");
     mrhiLeftOutAdapter first[1];
     size_t count = 0;
     CHECK(mrhiInstance_GetLeftOutAdapters(instance, first, 1, &count) == mrhi_success &&
-              count == 4 && first[0].nativeResult == -7 && first[0].info.vendorId == 0x1234 &&
+              count == 5 && first[0].nativeResult == -7 && first[0].info.vendorId == 0x1234 &&
               first[0].info.driverVersionLength == 4 &&
               memcmp(first[0].info.driverVersion, "9.18", 4) == 0,
           "the system's answer and the driver's version, in less room than there are");
     CHECK(mrhiInstance_GetLeftOutAdapters(instance, nullptr, 0, &count) == mrhi_success &&
-              count == 4,
+              count == 5,
           "the count alone");
     CHECK(mrhiInstance_GetLeftOutAdapters(instance, nullptr, 1, &count) == mrhi_errorInvalid &&
               mrhiInstance_GetLeftOutAdapters(instance, first, 1, nullptr) == mrhi_errorInvalid &&
               mrhiInstance_GetMisuse(instance) == 2,
           "no array, no count");
     CHECK(Find(instance, mrhi_powerDefault, false) == mrhi_success, "answered");
-    CheckLeftOut(instance, "osf", reasons, "no software one where none is allowed");
+    const mrhiLeftOutReason cards[3] = {mrhi_leftOutVersion, mrhi_leftOutLimit, mrhi_leftOutFormat};
+    CheckLeftOut(instance, "osf", cards, "no software one where none is allowed");
     mrhiAdapterRequestDef request = mrhiDefaultAdapterRequestDef();
     request.features.shaderF16 = true;
     CHECK(FindBy(instance, &request) == mrhi_success, "answered");
-    CheckLeftOut(instance, "osfr", reasons, "one without a feature asked for is not told of");
+    CheckLeftOut(instance, "olsfr", reasons, "one without a feature asked for is not told of");
     request = mrhiDefaultAdapterRequestDef();
     request.preference = mrhi_powerDefault;
     request.maxAdapters = 1;
     CHECK(FindBy(instance, &request) == mrhi_success, "answered");
-    CheckLeftOut(instance, "osf", reasons, "those before the one that was enough");
+    CheckLeftOut(instance, "osf", cards, "those before the one that was enough");
     mrhiDestroyInstance(instance);
 }
 
