@@ -3,8 +3,9 @@
 //
 // The free_kernel container's compute entry "cs": which of the values it is
 // given are NaN and which infinite, by name and by the bits; a sum that
-// regrouping changes, (1 + 1e8) - 1e8; and the same tests, with comparisons a
-// NaN fails, of two values it makes, which are marked precise.
+// regrouping changes, (1 + 1e8) - 1e8; the same tests, with comparisons a NaN
+// fails, of two values it makes, which are marked precise; and whether an
+// infinity less itself is a NaN without the mark.
 
 #version 450
 
@@ -49,5 +50,6 @@ void main()
     precise float large = given[1] * given[2];
     made = (isnan(product) ? 1u : 0u) | (nanByBits(product) ? 2u : 0u) |
            (!(product > 0.5) ? 4u : 0u) | (!(product >= 0.0 && product <= 1.0) ? 8u : 0u) |
-           (isinf(large) ? 16u : 0u) | (infiniteByBits(large) ? 32u : 0u);
+           (isinf(large) ? 16u : 0u) | (infiniteByBits(large) ? 32u : 0u) |
+           (isnan(given[1] - given[1]) ? 64u : 0u);
 }

@@ -5,7 +5,7 @@
 // from samples/shaders/shadow_depth.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:775deed6cc4052b48c97c4292f669d682471c1fe773f0e6ebb858c4713b30413
+// inputs sha256:dcaf61343a998dfb53405182ec27168bdf43c3a6b4869bf55e877550e868bfe9
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

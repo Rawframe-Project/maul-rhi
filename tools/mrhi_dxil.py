@@ -16,7 +16,7 @@
 # does not size anything with is defined as a read of b1 of space 5, where the
 # driver writes the pipeline's values; a fixed one keeps its default. DXC
 # compiles each entry for SHADER_MODEL, 6.1 for one reading the view index, 6.2
-# with 16-bit types for a module declaring Float16, to DIR/NAME.dxil without
+# with 16-bit types for a module declaring Float16, to DIR/NAME.dxil, or DIR/NAME.free.dxil for free math, without
 # reflection or debug data, and with the float math as the source writes it
 # (DXC_FLAGS). Loads a loop would read too late are copied first
 # (tools/spirv_loads.py), and a function of the shader's named like one of
@@ -31,8 +31,8 @@
 # `v != v` as a test for a NaN, and marks each operation fast, by which a driver
 # may fuse a product and a sum. Operations SPIR-V marks NoContraction (GLSL's
 # and Slang's `precise`) stay exact, and so do positions marked invariant.
-# The two kinds of DXIL cannot be told apart by their bytes: make the DXIL and
-# the container from one reflection.
+# The two kinds of DXIL cannot be told apart by their bytes, so their files
+# have other names, and the writer takes only its own math's.
 #
 # usage: mrhi_dxil.py SPIRV REFLECTION DIR
 
@@ -53,7 +53,7 @@ SHADER_MODEL = "6_0"
 # shader stamp records these flags and refuses DXIL of exact math made without
 # -Gis.
 DXC_FLAGS = ("-Gis", "-Qstrip_reflect", "-Qstrip_debug")
-FREE_DXC_FLAGS = DXC_FLAGS[1:]
+FREE_DXC_FLAGS = ("-Qstrip_reflect", "-Qstrip_debug")
 STAGES = {"vertex": ("vert", "vs"), "fragment": ("frag", "ps"), "compute": ("comp", "cs")}
 OP_VARIABLE = 59
 STORAGE_PUSH_CONSTANT = 9
@@ -216,7 +216,8 @@ def main():
         with open(reflection_path, encoding="utf-8") as f:
             reflection = json.load(f)
         entries = reflection["entries"]
-        flags = FREE_DXC_FLAGS if writer.free_math(reflection) else DXC_FLAGS
+        free = writer.free_math(reflection)
+        flags = FREE_DXC_FLAGS if free else DXC_FLAGS
         placed = place_heaps(writer, place_root(writer, code))
         placed, _ = spirv_loads.copy_late_loads(placed, metal=False)
         float16 = writer.CAPABILITY_FLOAT16 in writer.capabilities(code)
@@ -256,7 +257,7 @@ def main():
                 run(["dxc", "-T", f"{profile}_{model}", "-E", "main", *flags,
                      *(["-enable-16bit-types"] if float16 else []), *defines,
                      "-Fo",
-                     os.path.join(folder, entry["name"] + ".dxil"), hlsl],
+                     os.path.join(folder, entry["name"] + writer.dxil_suffix(free)), hlsl],
                     f"dxc on {entry['name']}")
         except RuntimeError as error:
             print(f"mrhi_dxil: {error}", file=sys.stderr)

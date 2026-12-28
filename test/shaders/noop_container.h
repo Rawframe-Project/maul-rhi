@@ -5,7 +5,7 @@
 // from test/shaders/noop.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:350999d41f138365ebe3c3ac0e90ba6e6a74d310c3372ea0196b67b705e17fca
+// inputs sha256:cd3c38125e6a5b4d4cc9aef4e0cc94b7a7e1266964f94c00371d39076792d20e
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

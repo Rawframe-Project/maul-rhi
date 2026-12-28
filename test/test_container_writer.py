@@ -251,15 +251,16 @@ def metal_options(folder, msl=None, metallib=None):
     return options
 
 
-def dxil_options(folder, dxil):
+def dxil_options(folder, dxil, suffixes=(".dxil",)):
     """Writes each entry's DXIL as given and answers the writer's options
     for it."""
     directory = os.path.join(folder, "dxil")
     shutil.rmtree(directory, ignore_errors=True)
     os.makedirs(directory)
     for name, code in dxil.items():
-        with open(os.path.join(directory, name + ".dxil"), "wb") as f:
-            f.write(code)
+        for suffix in suffixes:
+            with open(os.path.join(directory, name + suffix), "wb") as f:
+                f.write(code)
     return ["--dxil", directory]
 
 
@@ -794,6 +795,19 @@ def main():
         del undefaulted["constants"][1]["default"]
         status, _, _ = write(folder, sized, WGSL, undefaulted, dxil_options(folder, blobs))
         check(status == 1, "refused: a fixed constant without a default")
+
+        # DXIL does not say for which math it was compiled, so its file's
+        # name does: the other math's alone is refused, and beside the
+        # container's own it is left alone.
+        for word, own, other in (("exact", ".dxil", ".free.dxil"), ("free", ".free.dxil", ".dxil")):
+            asked = dict(REFLECTION, math=word)
+            status, errors, _ = write(folder, code, WGSL, asked,
+                                      dxil_options(folder, blobs, (own, other)))
+            check(status == 0, f"DXIL of both maths, the container {word}: {errors}")
+            status, errors, output = write(folder, code, WGSL, asked,
+                                           dxil_options(folder, blobs, (other,)))
+            check(status == 1 and "make it again" in errors and not os.path.exists(output),
+                  f"refused: DXIL of the other math in {word} math: {errors}")
 
         odd = dict(blobs, vs=dxbc("vertex", DXIL["vs"], parts=(b"PSV0", b"DXIL", b"ODD!")))
         data = read_back(dxil_options(folder, odd), "DXIL of a length not a multiple of 4")

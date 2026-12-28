@@ -84,7 +84,10 @@
 # index the map records. Of a metallib, only the magic is checked.
 #
 # D3D12 code is optional too: with --dxil, each entry's DXIL from
-# DIR/NAME.dxil (tools/mrhi_dxil.py makes them). The D3D12 map places
+# DIR/NAME.dxil, or DIR/NAME.free.dxil in a container of free math
+# (tools/mrhi_dxil.py makes them). Nothing in DXIL says for which math it was
+# compiled, so the name does, and the writer refuses an entry that has only
+# the other math's file. The D3D12 map places
 # each binding at its slot as its register, in its table's space, the
 # root block, the constants and the vertex information at constant
 # buffers 0, 1 and 2 of space 5, and each heap variable at register 0 of
@@ -953,6 +956,23 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
     return b"MRSC" + struct.pack("<IQ", version, size) + digest + signed
 
 
+def dxil_suffix(free):
+    """What follows an entry's name in the name of its DXIL file."""
+    return ".free.dxil" if free else ".dxil"
+
+
+def read_dxil(reflection, folder):
+    """Each entry's DXIL of the container's math, as read_entries answers it.
+    Refuses an entry that has the other math's alone."""
+    free = free_math(reflection)
+    found = read_entries(reflection, folder, dxil_suffix(free))
+    for name in read_entries(reflection, folder, dxil_suffix(not free)) or {}:
+        need(name in found, f"entry {name}: the math is {'free' if free else 'exact'}, and its "
+             f"DXIL was made for {'exact' if free else 'free'} math; make it again from this "
+             "reflection")
+    return found
+
+
 def read_entries(reflection, folder, suffix):
     """Each entry's file in folder, by the entry's name, or None without a
     folder; an entry without its file is left out."""
@@ -979,7 +999,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="mrhi_container.py")
     parser.add_argument("--msl", metavar="DIR", help="each entry's MSL, in DIR/NAME.metal")
     parser.add_argument("--metallib", metavar="FILE", help="a Metal library of every entry")
-    parser.add_argument("--dxil", metavar="DIR", help="each entry's DXIL, in DIR/NAME.dxil")
+    parser.add_argument("--dxil", metavar="DIR", 
+                        help="each entry's DXIL, in DIR/NAME.dxil, or DIR/NAME.free.dxil for "
+                             "free math")
     parser.add_argument("--device-has", metavar="CAPABILITY", action="append", default=[],
                         help="a SPIR-V capability, by name or number, whose feature the program "
                              "turns on itself; may be given more than once")
@@ -1002,7 +1024,7 @@ def main(argv=None):
         with open(reflection_path, encoding="utf-8") as f:
             reflection = json.load(f)
         msl = read_entries(reflection, args.msl, ".metal")
-        dxil = read_entries(reflection, args.dxil, ".dxil")
+        dxil = read_dxil(reflection, args.dxil)
         metallib = None
         if args.metallib is not None:
             with open(args.metallib, "rb") as f:

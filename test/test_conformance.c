@@ -5552,9 +5552,9 @@ static FloatsFound LookAtFloats(mrhiDevice* device, const uint8_t* bytes, size_t
 
 // A container whose float math is free: its invariant positions agree. A kernel
 // of it finds the NaN and the infinity it is given and those it makes, where
-// their terms are marked precise, on Metal and Direct3D 12; Vulkan and WebGPU
-// promise neither value. The same kernel in exact math needs no mark there,
-// and keeps the order of a sum.
+// their terms are marked precise, on Metal and Direct3D 12, and on Metal a NaN
+// it makes without the mark; Vulkan and WebGPU promise neither value. The same
+// kernel in exact math needs no mark on either, and keeps the order of a sum.
 static void CheckFreeMath(mrhiDevice* device, mrhiDriverKind driver)
 {
     const bool kept = driver == mrhi_driverMetal || driver == mrhi_driverD3d12;
@@ -5563,7 +5563,9 @@ static void CheckFreeMath(mrhiDevice* device, mrhiDriverKind driver)
         LookAtFloats(device, s_free_kernelContainer, sizeof(s_free_kernelContainer));
     CHECK(!s_runs || !kept || (found.nans == 0x101 && found.infinities == 0x202),
           "the NaN and the infinity given to free math");
-    CHECK(!s_runs || !kept || found.made == 63, "those that free math makes");
+    CHECK(!s_runs || !kept || (found.made & 63) == 63, "those that free math makes");
+    CHECK(!s_runs || driver != mrhi_driverMetal || (found.made & 64) != 0,
+          "the NaN that free math makes without the mark");
     // (1 + 1e8) - 1e8: 0 as written, 1 regrouped.
     CHECK(!s_runs || found.sum == 0 || found.sum == 0x3F800000u, "a sum in either order");
     found = LookAtFloats(device, s_exact_kernelContainer, sizeof(s_exact_kernelContainer));
