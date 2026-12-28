@@ -13,7 +13,10 @@
 // unseen, and for its own queue's only where Metal sees no
 // hazard: where it writes an object that a pass before it, or a frame, may
 // have read through a heap; where it reads through one what a frame before
-// sealed; and where it writes a timestamp set the frame before resolved. A
+// sealed; and where it writes a timestamp set the frame before wrote or
+// resolved. Where that frame did not resolve what it timed, the wait is also for
+// the shared event its completion handler signals, behind which Metal has
+// written every sample. A
 // native pass's command buffer comes after one that only waits for what it
 // follows, and signals an event that the graphics work after it waits for.
 // A pass opens no command buffer for a wait its queue has had in the frame.
@@ -445,6 +448,23 @@ static bool WaitsForOwn(const Seen* seen)
     for (uint32_t i = 0; seen != nullptr && i < seen->waitCount; ++i)
     {
         if (seen->waitEvents[i] == seen->signalEvent && seen->encodedBeforeWait[i] < Encoded(seen))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a command buffer waits for a shared event at a value: that one's own
+// signal, once Metal has written the samples of the command buffer that signals
+// the value on the GPU. 0 asks for a wait for any.
+static bool WaitsForSamples(const Seen* seen, uint64_t value)
+{
+    for (uint32_t i = 0; seen != nullptr && i < seen->waitCount; ++i)
+    {
+        if ([(id)seen->waitEvents[i] conformsToProtocol:@protocol(MTLSharedEvent)] &&
+            (value == 0 || seen->waitValues[i] == value) &&
+            seen->encodedBeforeWait[i] < Encoded(seen))
         {
             return true;
         }
@@ -902,9 +922,45 @@ static void CheckHeapFrames(mrhiDevice* device, mrhiBufferId buffer, mrhiCompute
     CHECK(WaitsAlone(device, writer, pipeline), "the write waits for what may have read it");
 }
 
-// Two frames of a pass timed by the same queries, on the graphics queue:
-// Metal tracks no timestamp set, so the second waits at its start for the
-// first, which could still resolve it.
+// Runs a frame of a pass timed by two queries, which a second pass of it may
+// resolve, on the graphics queue, and gives the timed pass's command buffer.
+static const Seen* RunTimed(mrhiDevice* device, mrhiBufferId buffer, mrhiQuerySetId times,
+                            bool resolves, mrhiComputePipelineId pipeline)
+{
+    (void)Begin(device, buffer);
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.neverCull = true;
+    def.timestampQuerySet = times;
+    def.timestampBegin = 0;
+    def.timestampEnd = 1;
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a timed pass");
+    mrhiBufferDef resultsDef = mrhiDefaultBufferDef();
+    resultsDef.size = 16;
+    mrhiResourceId results = {0};
+    CHECK(mrhiDeclareBuffer(device, &resultsDef, &results) == mrhi_success, "for the times");
+    const mrhiAccess access = Whole(results, mrhi_accessQueryResolve);
+    const mrhiPassId resolve =
+        resolves ? AddPass(device, mrhi_passGraphics, &access, false) : (mrhiPassId){0};
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "the frame compiled");
+    Dispatch(device, pass, pipeline);
+    CHECK(!resolves ||
+              (mrhiPass_Begin(device, resolve) == mrhi_success &&
+               mrhiPass_ResolveQueries(device, resolve, times, 0, 2, results, 0) == mrhi_success &&
+               mrhiPass_End(device, resolve) == mrhi_success),
+          "resolved");
+    Hook(device);
+    Finish(device);
+    const Seen* seen = Working(LANE_GRAPHICS);
+    CHECK(seen != nullptr && SignalsLast(), "the pass's command buffer");
+    Unhook();
+    return seen;
+}
+
+// Frames of a pass timed by the same queries, on the graphics queue: Metal
+// tracks no timestamp set, so each waits at its start for the one before, which
+// wrote it. Where that one resolved its times, no sample of it is left to come;
+// where it did not, a late one could land in a query written again.
 static void CheckTimedFrames(mrhiDevice* device, mrhiBufferId buffer,
                              mrhiComputePipelineId pipeline)
 {
@@ -913,18 +969,17 @@ static void CheckTimedFrames(mrhiDevice* device, mrhiBufferId buffer,
     queries.count = 2;
     mrhiQuerySetId times = {0};
     CHECK(mrhiCreateQuerySet(device, &queries, &times) == mrhi_success, "a timestamp set");
-    for (uint32_t frame = 0; frame < 2; ++frame)
+    static const bool kResolves[5] = {false, false, true, false, false};
+    uint64_t signalled = 0;
+    for (uint32_t frame = 0; frame < 5; ++frame)
     {
-        (void)Begin(device, buffer);
-        mrhiPassDef def = mrhiDefaultPassDef();
-        def.neverCull = true;
-        def.timestampQuerySet = times;
-        def.timestampBegin = 0;
-        def.timestampEnd = 1;
-        mrhiPassId pass = {0};
-        CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success, "a timed pass");
-        CHECK(WaitsAlone(device, pass, pipeline) == (frame == 1),
+        const Seen* seen = RunTimed(device, buffer, times, kResolves[frame], pipeline);
+        CHECK(WaitsForOwn(seen) == (frame > 0),
               "a timed pass waits for the frame before that wrote its set");
+        const bool late = frame > 0 && !kResolves[frame - 1];
+        CHECK(WaitsForSamples(seen, late ? signalled : 0) == late,
+              "a timed pass waits for the samples of the frame before that it did not resolve");
+        signalled = seen != nullptr ? seen->signal : 0;
     }
     CHECK(mrhiDestroyQuerySet(device, times) == mrhi_success, "the set ended");
 }
@@ -1147,7 +1202,8 @@ static bool WaitsUnseen(mrhiDevice* device, Unseen shares, mrhiPassClass first, 
     const Seen* before = Working(first == COMPUTE ? LANE_COMPUTE : LANE_GRAPHICS);
     const Seen* after = Working(first == COMPUTE ? LANE_GRAPHICS : LANE_COMPUTE);
     CHECK(before != nullptr && after != nullptr, "a pass on each queue");
-    bool waits = LaneWaitsFor(after, before);
+    bool waits = LaneWaitsFor(after, before) &&
+                 (shares != UNSEEN_TIMES || WaitsForSamples(after, before->signal));
     Unhook();
     return waits;
 }
