@@ -10536,6 +10536,54 @@ static void TestSamplerKinds(void)
     }
 }
 
+// non_filterable_texture:non_filterable_texture_with_filtering_sampler, whose
+// pipelines the CTS makes in both ways, which are one here. The library tells
+// as the shader is made, since the container says what its entries sample.
+static void TestSampledPairs(void)
+{
+    static const struct
+    {
+        mrhiSampleType type;
+        const char* name;
+    } kTypes[] = {{mrhi_sampleSint, "sint"},
+                  {mrhi_sampleUint, "uint"},
+                  {mrhi_sampleFloat, "float"},
+                  {mrhi_sampleUnfilterableFloat, "unfilterable-float"},
+                  {mrhi_sampleDepth, "depth"}};
+    static const mrhiTextureKind kKinds[] = {mrhi_texture2d, mrhi_texture2dArray, mrhi_textureCube,
+                                             mrhi_textureCubeArray};
+    char name[160];
+    for (uint32_t i = 0; i < 2 * 5 * 4 * 2; ++i)
+    {
+        const bool render = i % 2 == 1;
+        const uint32_t type = i / 2 % 5;
+        const mrhiTextureKind kind = kKinds[i / 10 % 4];
+        const bool sameTable = i / 40 == 0;
+        PlainShader();
+        uint8_t* texture = AddBinding(0, 0, 0, mrhi_bindingSampledTexture, render);
+        texture[9] = (uint8_t)kTypes[type].type;
+        texture[10] = (uint8_t)kind;
+        AddBinding(1, sameTable ? 0 : 1, 1, mrhi_bindingSampler, render)[8] = mrhi_samplerFiltering;
+        uint8_t* pair = Record(AddPairs(), 0, 8);
+        Put16(pair, render ? 1 : 2);
+        Put16(pair + 2, 0);
+        Put16(pair + 4, 1);
+        Assemble();
+        mrhiShaderDef def = mrhiDefaultShaderDef();
+        def.bytes = s_container;
+        def.byteCount = s_size;
+        mrhiShaderId shader = {0};
+        const mrhiResult result = mrhiCreateShader(s_device, &def, &shader);
+        const bool succeeds = kTypes[type].type == mrhi_sampleFloat;
+        snprintf(name, sizeof(name),
+                 "non_filterable_texture_with_filtering_sampler %s, %s, %u, one group %d: %d",
+                 render ? "render" : "compute", kTypes[type].name, (unsigned)kind, sameTable,
+                 (int)result);
+        CHECK(result == (succeeds ? mrhi_success : mrhi_errorFormat), name);
+        CHECK(!succeeds || mrhiDestroyShader(s_device, shader) == mrhi_success, "destroyed");
+    }
+}
+
 // The texture bindings of createBindGroup:
 // texture_must_have_correct_component_type, texture_must_have_correct_dimension
 // but for 1D ones, multisampled_validation, storage_texture,mip_level_count,
@@ -11181,6 +11229,7 @@ int main(void)
     TestBufferRanges();
     TestBufferKinds();
     TestSamplerKinds();
+    TestSampledPairs();
     TestTextureSlots();
     TestStorageFormats();
     CHECK(s_differs == 2170 && s_inexpressible == 17342, "the createBindGroup cases set aside");

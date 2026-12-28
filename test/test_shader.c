@@ -94,7 +94,7 @@ static void TestDefault(void)
 // lies and whatever else is wrong with the table.
 static void TestTags(void)
 {
-    uint32_t unknown[] = {0, 17, 100, UINT32_MAX};
+    uint32_t unknown[] = {0, 18, 100, UINT32_MAX};
     for (size_t i = 0; i < sizeof(unknown) / sizeof(unknown[0]); ++i)
     {
         Reset();
@@ -121,10 +121,12 @@ static void TestHeader(void)
     s_container[0] = 'm';
     CHECK(Parse() == mrhi_errorFormat, "another magic");
     Assemble();
-    Put32(s_container + 4, 3);
-    CHECK(Parse() == mrhi_errorVersion, "the earlier version");
-    Assemble();
-    Put32(s_container + 4, 6);
+    for (uint32_t earlier = 1; earlier < 6; ++earlier)
+    {
+        Put32(s_container + 4, earlier);
+        CHECK(Parse() == mrhi_errorVersion, "an earlier version");
+    }
+    Put32(s_container + 4, 7);
     CHECK(Parse() == mrhi_errorVersion, "a later version");
     Assemble();
     Put32(s_container + 4, 0);
@@ -285,8 +287,7 @@ static void TestMeta(void)
     CHECK(Built() == mrhi_errorFormat, "a meta holding its default, which a writer leaves out");
 }
 
-// The math section says that the float math is free, in a container of version
-// 5, and is in none of version 4, whose math is exact. The digest tells the two
+// The math section says that the float math is free. The digest tells the two
 // apart, so whatever a program or a driver keeps by it holds each by itself.
 static void TestMath(void)
 {
@@ -302,11 +303,6 @@ static void TestMath(void)
     CHECK(mrhiParseContainer(s_container, s_size, &free) == mrhi_success && free.freeMath,
           "free with it");
     CHECK(memcmp(exact.digest, free.digest, MRHI_DIGEST_BYTES) != 0, "another digest");
-    s_version = 4;
-    CHECK(Built() == mrhi_errorFormat, "the section in version 4");
-    Reset();
-    s_version = 5;
-    CHECK(Built() == mrhi_errorFormat, "version 5 without it");
     static const struct
     {
         size_t at;
@@ -327,6 +323,116 @@ static void TestMath(void)
         s_sections[s_sectionCount - 1].size = kSizes[i];
         CHECK(Built() == mrhi_errorFormat, "another size than 8 bytes");
     }
+}
+
+// What a record of sampled pairs may say. The default container's fragment
+// entry, 1, has the filtering sampler 3 and the float texture 4.
+static void TestPairs(void)
+{
+    Reset();
+    (void)AddPairs();
+    CHECK(Built() == mrhi_success, "a float texture through a filtering sampler");
+    static const struct
+    {
+        uint16_t place[4];
+        const char* what;
+    } kWrong[] = {
+        {{3, 4, 3, 0}, "an entry past the entries"},
+        {{UINT16_MAX, 4, 3, 0}, "an entry far past them"},
+        {{1, 6, 3, 0}, "a texture past the bindings"},
+        {{1, UINT16_MAX, 3, 0}, "a texture far past them"},
+        {{1, 4, 6, 0}, "a sampler past the bindings"},
+        {{1, 4, UINT16_MAX, 0}, "a sampler far past them"},
+        {{1, 0, 3, 0}, "a buffer in a texture's place"},
+        {{1, 5, 3, 0}, "a storage texture in a texture's place"},
+        {{1, 3, 4, 0}, "a texture and a sampler the wrong way round"},
+        {{1, 4, 4, 0}, "a texture in a sampler's place"},
+        {{0, 4, 3, 0}, "bindings of another stage than the vertex entry's"},
+        {{2, 4, 3, 0}, "bindings of another stage than the compute entry's"},
+        {{1, 4, 3, 1}, "a zero that is not zero"},
+    };
+    for (size_t i = 0; i < sizeof(kWrong) / sizeof(kWrong[0]); ++i)
+    {
+        Reset();
+        uint8_t* pair = Record(AddPairs(), 0, 8);
+        for (size_t at = 0; at < 4; ++at)
+        {
+            Put16(pair + at * 2, kWrong[i].place[at]);
+        }
+        CHECK(Built() == mrhi_errorFormat, kWrong[i].what);
+    }
+    // One stage more or less for either binding.
+    for (uint32_t binding = 3; binding <= 4; ++binding)
+    {
+        Reset();
+        (void)AddPairs();
+        Put32(Record(BINDINGS, binding, 24) + 4, mrhi_stageVertex | mrhi_stageFragment);
+        CHECK(Built() == mrhi_success, "a binding of the entry's stage and of another");
+        Put32(Record(BINDINGS, binding, 24) + 4, mrhi_stageVertex);
+        CHECK(Built() == mrhi_errorFormat, "a binding the entry's stage leaves out");
+    }
+    // WebGPU's rule: a filtering sampler reads float alone, and a comparison
+    // sampler depth alone. Without the section the same bindings stand.
+    static const mrhiSampleType kTypes[] = {mrhi_sampleFloat, mrhi_sampleUnfilterableFloat,
+                                            mrhi_sampleDepth, mrhi_sampleSint, mrhi_sampleUint};
+    static const mrhiSamplerBinding kSamplers[] = {mrhi_samplerFiltering, mrhi_samplerNonFiltering,
+                                                   mrhi_samplerComparison};
+    for (size_t t = 0; t < sizeof(kTypes) / sizeof(kTypes[0]); ++t)
+    {
+        for (size_t p = 0; p < sizeof(kSamplers) / sizeof(kSamplers[0]); ++p)
+        {
+            Reset();
+            Record(BINDINGS, 4, 24)[9] = (uint8_t)kTypes[t];
+            Record(BINDINGS, 3, 24)[8] = (uint8_t)kSamplers[p];
+            CHECK(Built() == mrhi_success, "a texture and a sampler side by side");
+            (void)AddPairs();
+            const bool allowed =
+                kSamplers[p] == mrhi_samplerNonFiltering ||
+                kTypes[t] ==
+                    (kSamplers[p] == mrhi_samplerFiltering ? mrhi_sampleFloat : mrhi_sampleDepth);
+            CHECK(Built() == (allowed ? mrhi_success : mrhi_errorFormat),
+                  "a texture read through a sampler as WebGPU allows");
+        }
+    }
+}
+
+// The records of sampled pairs rise strictly by entry, texture and sampler, so
+// that a container has one encoding; how many there are is bounded by that alone,
+// whatever the section's size says.
+static void TestPairOrder(void)
+{
+    // A second texture and a second sampler, which any sample type goes with.
+    for (int order = 0; order < 3; ++order)
+    {
+        Reset();
+        Record(BINDINGS, 3, 24)[8] = mrhi_samplerNonFiltering;
+        memcpy(Record(BINDINGS, 5, 24), Record(BINDINGS, 4, 24), 24);
+        Record(BINDINGS, 5, 24)[2] = 1;
+        uint32_t section = AddPairs();
+        Put16(Record(section, 1, 8), 1);
+        Put16(Record(section, 1, 8) + 2, order == 0 ? 5 : 4);
+        Put16(Record(section, 1, 8) + 4, 3);
+        if (order == 2)
+        {
+            Put16(Record(section, 0, 8) + 2, 5);
+        }
+        CHECK(Built() == (order == 0 ? mrhi_success : mrhi_errorFormat),
+              "pairs that rise, not a pair twice and none that falls");
+    }
+    static const size_t kSizes[] = {1, 4, 7, 9, 12};
+    for (size_t i = 0; i < sizeof(kSizes) / sizeof(kSizes[0]); ++i)
+    {
+        Reset();
+        s_sections[AddPairs()].size = kSizes[i];
+        CHECK(Built() == mrhi_errorFormat, "a part of a pair");
+    }
+    Reset();
+    uint32_t section = AddPairs();
+    for (uint32_t i = 1; i < 32; ++i)
+    {
+        memcpy(Record(section, i, 8), Record(section, 0, 8), 8);
+    }
+    CHECK(Built() == mrhi_errorFormat, "more records than there are pairs");
 }
 
 // The sections fill the container: each starts where the one before
@@ -1656,9 +1762,6 @@ static mrhiResult WithWorkgroup(mrhiDevice* device, uint32_t x, uint32_t y, uint
     return Made(device);
 }
 
-// A container past the device's limits but within the adapter's is
-// capacity, which a device asking for more would take; past one of the
-// adapter's it is unsupported. Neither is misuse.
 // The newest diagnostic of a device's, the queue drained; 0 for none.
 static mrhiDiagnosticCode Refusal(mrhiDevice* device)
 {
@@ -1671,6 +1774,41 @@ static mrhiDiagnosticCode Refusal(mrhiDevice* device)
     return code;
 }
 
+// A container another release's tools cooked is refused with a record that says
+// so, as an old one, a later one and one with a section of a later release; a
+// damaged one with another. None is misuse.
+static void TestOtherReleases(void)
+{
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.budgets.diagnostics = 4;
+    mrhiDevice* device = OpenWith(def, true);
+    for (uint32_t version = 4; version <= 7; ++version)
+    {
+        Reset();
+        s_version = version;
+        const bool read = version == 6;
+        CHECK(Made(device) == (read ? mrhi_success : mrhi_errorVersion) &&
+                  Refusal(device) == (read ? 0 : mrhi_diagnosticShaderContainerVersion),
+              "a container of another version, named");
+    }
+    Reset();
+    s_sections[s_sectionCount++] = (Section){.type = 18, .size = 8};
+    CHECK(Made(device) == mrhi_errorVersion &&
+              Refusal(device) == mrhi_diagnosticShaderContainerVersion,
+          "a section of a later release, named");
+    Reset();
+    Put16(Record(AddPairs(), 0, 8) + 6, 1);
+    CHECK(Made(device) == mrhi_errorFormat && Refusal(device) == mrhi_diagnosticShaderContainer,
+          "a malformed one, named as that");
+    const char* text = mrhiGetDiagnosticText(mrhi_diagnosticShaderContainerVersion);
+    CHECK(strstr(text, "version 6") != nullptr && strstr(text, "0.52.0") != nullptr,
+          "the text names the format and the release that cooks it");
+    mrhiDestroyDevice(device);
+}
+
+// A container past the device's limits but within the adapter's is
+// capacity, which a device asking for more would take; past one of the
+// adapter's it is unsupported. Neither is misuse.
 static void TestPastDeviceLimits(void)
 {
     mrhiLimits limits = mrhiDefaultLimits();
@@ -1955,6 +2093,8 @@ int main(int argc, char** argv)
     TestLayout();
     TestMeta();
     TestMath();
+    TestPairs();
+    TestPairOrder();
     TestEntries();
     TestInterfaces();
     TestVariables();
@@ -1978,6 +2118,7 @@ int main(int argc, char** argv)
     TestHeapFeatures();
     TestLimits();
     TestTableSize();
+    TestOtherReleases();
     TestPastDeviceLimits();
     TestEntryLimits();
     TestStateAndFailure();

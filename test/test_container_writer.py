@@ -684,7 +684,30 @@ def main():
                                       metal_options(folder, msl, metallib))
             check(status == 1 and not os.path.exists(output), f"refused: {what}")
 
-        # Free float math: a section of its own and version 5, and no MSL that
+        # The sampled pairs: of the WGSL and the SPIR-V together, by places in
+        # the reflection, whichever order it lists the bindings in.
+        flipped = copy.deepcopy(REFLECTION)
+        flipped["bindings"].reverse()
+        for reflection, wanted in ((REFLECTION, (1, 2, 1, 0)), (flipped, (1, 3, 4, 0))):
+            status, errors, output = write(folder, code, WGSL, reflection)
+            check(status == 0, f"a container with a pair is written: {errors}")
+            with open(output, "rb") as f:
+                data = f.read()
+            check(section(data, 17) == struct.pack("<4H", *wanted), f"the pair {wanted}")
+            library_reads(folder, data, ["3", str(len(REFLECTION["bindings"])), "16", "0"],
+                          "the library reads a container with a pair")
+        unread = WGSL.replace("textureSample(albedo, linear, uv)", "textureLoad(albedo, vec2i(uv), 0)")
+        status, errors, output = write(folder, code, unread, REFLECTION)
+        check(status == 0, f"a container without pairs is written: {errors}")
+        with open(output, "rb") as f:
+            check(section(f.read(), 17) is None, "no section where nothing is sampled")
+        compared = copy.deepcopy(REFLECTION)
+        compared["bindings"][1]["sampler"] = "comparison"
+        status, errors, _ = write(folder, code, WGSL, compared)
+        check(status == 1 and "comparison" in errors,
+              f"refused: a comparison sampler on a texture that is not depth: {errors}")
+
+        # Free float math: a section of its own, and no MSL that
         # keeps the math exact. Exact math is the default, and writes the same
         # bytes with the word as without it.
         written = {}
@@ -695,9 +718,9 @@ def main():
             check(status == 0, f"math {word} is written: {errors}")
             with open(output, "rb") as f:
                 written[word] = f.read()
-        check(written["exact"] == written[None] and written[None][4:8] == struct.pack("<I", 4)
+        check(written["exact"] == written[None] and written[None][4:8] == struct.pack("<I", 6)
               and section(written[None], 16) is None, "exact math leaves the container as it was")
-        check(written["free"][4:8] == struct.pack("<I", 5)
+        check(written["free"][4:8] == struct.pack("<I", 6)
               and section(written["free"], 16) == struct.pack("<II", 1, 0),
               "free math is said by its section")
         library_reads(folder, written["free"], ["3", str(len(REFLECTION["bindings"])),
@@ -821,9 +844,9 @@ def main():
                 with open(output, "rb") as f:
                     written[metal, word] = f.read()
         check(all(written[m, "exact"] == written[m, "free"] for m in ("exact", "free")) and
-              written["exact", "free"][4:8] == struct.pack("<I", 4) and
-              written["free", "exact"][4:8] == struct.pack("<I", 5),
-              "d3d12_math leaves the container's version and sections alone")
+              section(written["exact", "free"], 16) is None and
+              section(written["free", "exact"], 16) is not None,
+              "d3d12_math leaves the container's sections alone")
         for wrong in ("fast", "", None, True):
             status, errors, _ = write(folder, code, WGSL, dict(REFLECTION, d3d12_math=wrong))
             check(status != 0 and "d3d12_math" in errors, f"d3d12_math {wrong!r} is refused")

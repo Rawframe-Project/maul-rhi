@@ -1,6 +1,6 @@
 # Shader container format
 
-The byte layout of a shader container, versions 4 and 5, for anyone writing a cook of their own instead of `tools/mrhi_container.py`. [Shaders and pipelines](shaders.md) explains what a container is for and how to make one with the library's tools.
+The byte layout of a shader container, version 6, for anyone writing a cook of their own instead of `tools/mrhi_container.py`. [Shaders and pipelines](shaders.md) explains what a container is for and how to make one with the library's tools.
 
 ## Contents
 
@@ -15,14 +15,15 @@ The byte layout of a shader container, versions 4 and 5, for anyone writing a co
 - [The D3D12 map](#the-d3d12-map)
 - [Code sections](#code-sections)
 - [Float math](#float-math)
+- [Sampled pairs](#sampled-pairs)
 - [Limits checked on a device](#limits-checked-on-a-device)
 - [The writer's placement rules](#the-writers-placement-rules)
 
 ## Layout
 
-Every number is little-endian, and `mrhiCreateShader` reads byte by byte, so a container means the same on every host. The program hands the container over 8-byte aligned, so that its sections are aligned too and drivers can pass SPIR-V words on as they are. Every byte is checked as hostile input before anything is kept: a container that breaks any rule below is `mrhi_errorFormat`, counting no misuse, one of another version or holding a section type the library does not know is `mrhi_errorVersion`, and one that needs what the device lacks is `mrhi_errorUnsupported`.
+Every number is little-endian, and `mrhiCreateShader` reads byte by byte, so a container means the same on every host. The program hands the container over 8-byte aligned, so that its sections are aligned too and drivers can pass SPIR-V words on as they are. Every byte is checked as hostile input before anything is kept: a container that breaks any rule below is `mrhi_errorFormat`, counting no misuse, one of another version or holding a section type the library does not know, which another release's tools cooked, is `mrhi_errorVersion`, and one that needs what the device lacks is `mrhi_errorUnsupported`.
 
-A container is a header, a table of sections, and the sections. The sections are its fields: each is named by its type, a 32-bit tag, and the format grows by new types, never by longer records, so a record whose meaning changes gets a section of a new type. Array sections are made of fixed-size records, at most `MRHI_MAX_CONTAINER_RECORDS` (4096) of each, and every record is checked whether or not an entry refers to it. Names live in one strings section and are referred to by offset and length.
+A container is a header, a table of sections, and the sections. The sections are its fields: each is named by its type, a 32-bit tag, and the format grows by new types, never by longer records, so a record whose meaning changes gets a section of a new type. Array sections are made of fixed-size records, at most `MRHI_MAX_CONTAINER_RECORDS` (4096) of each but the sampled pairs, whose own order bounds them, and every record is checked whether or not an entry refers to it. Names live in one strings section and are referred to by offset and length.
 
 ## Header
 
@@ -31,7 +32,7 @@ The first 64 bytes:
 | Offset | Type | Field |
 |---|---|---|
 | 0 | 4 bytes | `MRSC` |
-| 4 | u32 | the format version: 5 for a container with a [math section](#float-math), 4 for any other |
+| 4 | u32 | the format version, 6 |
 | 8 | u64 | the container's size in bytes, which must be the size handed over |
 | 16 | 32 bytes | the SHA-256 digest of every byte from offset 48 to the end |
 | 48 | u32 | the number of sections, at most `MRHI_MAX_CONTAINER_SECTIONS` (64) |
@@ -72,6 +73,7 @@ A section holding its default is left out, and a reader gives an absent section 
 | 14 | D3D12 map | with DXIL | where each binding lies in D3D12, and each entry's DXIL |
 | 15 | DXIL | optional | a DXIL container per entry point |
 | 16 | math | in a container of free float math | 8 bytes, as [below](#float-math) |
+| 17 | sampled pairs | when there are any | 8-byte pairs of a texture and a sampler, as [below](#sampled-pairs) |
 
 The WGSL section is present exactly when no entry reads a heap or the view index and the SPIR-V does not declare `Int64`, since WGSL has none of them. The Metal map is present exactly when there is MSL, a metallib or both. A container without the code its driver needs is refused by that driver as unsupported.
 
@@ -208,10 +210,27 @@ The library checks the structure; each driver's API checks the code itself when 
 
 A container says whether a driver may free the float math of its code, for all entry points alike. [Shaders](shaders.md#float-math-exact-or-free) says what that means to a program. It speaks of the MSL: DXIL is compiled at the cook, and no container says for which math.
 
-- **Exact** is the default. The container has no math section and is of version 4.
-- **Free** math is said by the math section: the u32 1, then 4 zero bytes. The container is of version 5.
+- **Exact** is the default. The container has no math section.
+- **Free** math is said by the math section: the u32 1, then 4 zero bytes.
 
-The library reads both versions, so containers cooked before version 5 load as they are. A math section in version 4 and a version 5 without one are `mrhi_errorFormat`, so that a container keeps one encoding. A library that knows only version 4 refuses a free container with `mrhi_errorVersion`.
+## Sampled pairs
+
+WebGPU refuses a pipeline whose shader reads a texture through a filtering sampler when the texture's sample type is not float. The bindings alone do not tell: a texture and a sampler may stand side by side and never meet. So the container names each pair that an entry reads together, and the library holds them against the bindings as it makes the shader. Without this a shader could draw on every native driver and fail in a browser.
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u16 | the entry's place in the entries section |
+| 2 | u16 | the texture's place in the bindings section |
+| 4 | u16 | the sampler's place there |
+| 6 | 2 bytes | zero |
+
+- The pairs rise strictly by entry, then texture, then sampler, so none stands twice.
+- The texture is a sampled texture and the sampler a sampler, and the entry's stage is among the stages of both.
+- A filtering sampler reads the sample type float alone, a comparison sampler depth alone, and a non-filtering one any.
+- **Name every pair.** The library does not hold the section against the code, so it does not see one left out. Take the pairs of the SPIR-V and of the WGSL together: a compiler may take a read out of one whose result no one uses, and a browser judges the WGSL. `tools/shader_pairs.py` finds both.
+- A read through the heap has no binding and is not named.
+
+A container without the section says that no entry samples. One of an earlier version says nothing of it, so the library refuses it (`mrhi_errorVersion`), and its shader is cooked again.
 
 ## Limits checked on a device
 

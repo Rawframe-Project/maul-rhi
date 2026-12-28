@@ -41,8 +41,8 @@ enum
     METALLIB,
 };
 
-// The version Assemble writes: 4, or 5 once AddMath appended a math section.
-static uint32_t s_version = 4;
+// The version Assemble writes: the one the library reads.
+static uint32_t s_version = 6;
 
 typedef struct Section
 {
@@ -131,7 +131,7 @@ static inline uint8_t* Binding(uint32_t index, uint8_t table, uint16_t slot, mrh
 // code.
 static inline void Reset(void)
 {
-    s_version = 4;
+    s_version = 6;
     memset(s_sections, 0, sizeof(s_sections));
     s_sectionCount = DEFAULT_SECTIONS;
     for (uint32_t i = 0; i < DEFAULT_SECTIONS; ++i)
@@ -267,14 +267,25 @@ static inline void AddD3d12(void)
     s_sectionCount = s_d3d12Map + 2;
 }
 
-// Appends the section that says the float math is free, and the version that
-// goes with it.
+// Appends the section that says the float math is free.
 static inline void AddMath(void)
 {
     s_sections[s_sectionCount] = (Section){.type = 16, .size = 8};
     Put32(s_sections[s_sectionCount].bytes, 1);
     ++s_sectionCount;
-    s_version = 5;
+}
+
+// Appends the section of sampled pairs with the default container's one: the
+// fragment entry reads the texture through the sampler. Returns its index.
+static inline uint32_t AddPairs(void)
+{
+    uint32_t section = s_sectionCount++;
+    s_sections[section] = (Section){.type = 17};
+    uint8_t* pair = Record(section, 0, 8);
+    Put16(pair, 1);
+    Put16(pair + 2, 4);
+    Put16(pair + 4, 3);
+    return section;
 }
 
 // Writes the digest of the container's bytes past it.
