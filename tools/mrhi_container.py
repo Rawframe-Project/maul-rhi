@@ -973,8 +973,8 @@ def main(argv=None):
     if (sys.argv[1:] if argv is None else argv) == ["--tools"]:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import shader_tools
-        from mrhi_dxil import DXC_FLAGS
-        print("\n".join(shader_tools.pin_lines(DXC_FLAGS)))
+        from mrhi_dxil import DXC_FLAGS, FREE_DXC_FLAGS
+        print("\n".join(shader_tools.pin_lines(DXC_FLAGS, FREE_DXC_FLAGS)))
         return 0
     parser = argparse.ArgumentParser(prog="mrhi_container.py")
     parser.add_argument("--msl", metavar="DIR", help="each entry's MSL, in DIR/NAME.metal")

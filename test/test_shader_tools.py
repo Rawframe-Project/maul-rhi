@@ -184,7 +184,7 @@ printed = io.StringIO()
 with contextlib.redirect_stdout(printed):
     status = load("mrhi_container").main(["--tools"])
 lines = printed.getvalue().splitlines()
-expect(status == 0 and lines == shader_tools.pin_lines(dxil.DXC_FLAGS),
+expect(status == 0 and lines == shader_tools.pin_lines(dxil.DXC_FLAGS, dxil.FREE_DXC_FLAGS),
        "mrhi_container.py --tools prints the pins")
 stamped = set()
 for header in glob.glob(os.path.join(ROOT, "test", "shaders", "*_container.h")):

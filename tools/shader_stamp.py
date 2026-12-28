@@ -11,13 +11,14 @@
 #                          generator and the writer scripts, each named
 #                          by its path, with CRLF read as LF
 #   // tool NAME VERSION   each pinned tool that made it, a line each, and
-#                          for DXC the flags it compiled with
+#                          for DXC the flags it compiled with, which differ
+#                          between exact float math and free
 #   // bytes sha256:HEX    the bytes its array holds
 # A check recomputes the inputs' digest from the tree and the bytes'
 # digest from the array, and compares the tools with the generator's
 # pins, so it fails on a changed input, a moved pin or a hand-edited
-# header. It also refuses DXIL whose DXC flags lack -Gis, which keeps
-# DXC from marking the float math fast, and a container whose MSL for an
+# header. It also refuses DXIL of exact float math whose DXC flags lack
+# -Gis, which keeps DXC from marking the math fast, and a container whose MSL for an
 # entry does not open with tools/mrhi_msl.py's FP_CONTRACT, which keeps
 # Metal from fusing multiplies and adds, even when the pins agree. In a
 # container that says its math is free, it refuses MSL that has it, or that
@@ -40,7 +41,7 @@ import tempfile
 
 STAMP = re.compile(r"^// (inputs|tool|bytes) (.*)$", re.MULTILINE)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mrhi_dxil import DXC_FLAGS  # noqa: E402
+from mrhi_dxil import DXC_FLAGS, FREE_DXC_FLAGS  # noqa: E402
 from mrhi_container import FREE_MARK  # noqa: E402
 from mrhi_msl import FP_CONTRACT  # noqa: E402
 import shader_tools  # noqa: E402
@@ -48,7 +49,7 @@ import shader_tools  # noqa: E402
 # (shader_tools.PINNED): the release asset of
 # microsoft/DirectXShaderCompiler with its SHA-256, and the flags every
 # compile passes.
-DXC = (*shader_tools.DXC_RELEASE, "dxc flags " + " ".join(DXC_FLAGS))
+DXC = (*shader_tools.DXC_RELEASE, shader_tools.flag_line(DXC_FLAGS))
 
 
 def refuse_unpinned(found, pinned):
@@ -90,11 +91,37 @@ def inputs_digest(root, paths):
     return digest.hexdigest()
 
 
+def sections_of(data):
+    """A container's sections by their type, or none for other bytes."""
+    if data[:4] != b"MRSC":
+        return {}
+    sections = {}
+    for i in range(int.from_bytes(data[48:52], "little")):
+        record = data[64 + i * 24:88 + i * 24]
+        offset = int.from_bytes(record[8:16], "little")
+        sections[int.from_bytes(record[0:4], "little")] = data[offset:offset + int.from_bytes(
+            record[16:24], "little")]
+    return sections
+
+
+def is_free(data):
+    """Whether bytes are a container that says its float math is free."""
+    return MATH_SECTION in sections_of(data)
+
+
+def tools_of(tools, data):
+    """The pins of what a header holds: those given, with the flags of free
+    float math in place of the exact ones for a container that says so."""
+    exact = shader_tools.flag_line(DXC_FLAGS)
+    free = shader_tools.flag_line(FREE_DXC_FLAGS, True)
+    return [free if tool == exact and is_free(data) else tool for tool in tools]
+
+
 def stamp_lines(root, inputs, tools, data):
     """The stamp's comment lines for a header made from the inputs by the
     tools, a list of pins."""
     return ([f"// inputs sha256:{inputs_digest(root, inputs)}"] +
-            [f"// tool {tool}" for tool in tools] +
+            [f"// tool {tool}" for tool in tools_of(tools, data)] +
             [f"// bytes sha256:{hashlib.sha256(data).hexdigest()}"])
 
 
@@ -120,14 +147,7 @@ def msl_problem(data):
     with FP_CONTRACT where the math is exact, and with FREE_MARK, and FP_CONTRACT
     nowhere, where a section says that it is free. Bytes that are no container, and a
     container without MSL, have no problem."""
-    if data[:4] != b"MRSC":
-        return None
-    sections = {}
-    for i in range(int.from_bytes(data[48:52], "little")):
-        record = data[64 + i * 24:88 + i * 24]
-        offset = int.from_bytes(record[8:16], "little")
-        sections[int.from_bytes(record[0:4], "little")] = data[offset:offset + int.from_bytes(
-            record[16:24], "little")]
+    sections = sections_of(data)
     msl = sections.get(MSL_SECTION)
     if not msl:
         return None
@@ -177,14 +197,15 @@ def problems(root, units, tools, compare_inputs=True):
             continue
         if compare_inputs and stamp["inputs"] != f"sha256:{inputs_digest(root, inputs)}":
             found.append((header, "inputs", "an input changed since it was made"))
-        if made_by != list(tools):
+        pins = tools_of(tools, data)
+        if made_by != pins:
             found.append((header, "tools", f"made by {'; '.join(made_by)}, the pins are "
-                          f"{'; '.join(tools)}"))
+                          f"{'; '.join(pins)}"))
         flags = [line.split()[2:] for line in made_by if line.startswith("dxc flags")]
-        if any(line.startswith("dxc ") for line in made_by) and not any(
+        if not is_free(data) and any(line.startswith("dxc ") for line in made_by) and not any(
                 "-Gis" in line for line in flags):
             found.append((header, "flags", "its DXIL was compiled without -Gis, so DXC marked "
-                          "its float math fast"))
+                          "its float math fast, and the container says that it is exact"))
         wrong = msl_problem(data)
         if wrong is not None:
             found.append((header, "msl", wrong))
@@ -321,17 +342,20 @@ def self_test(root, copied, units_of, tools, parse, compare_inputs=True, cases=(
     if with_msl:
         expect("MSL without the contraction pragma", uncontracted, {"bytes", "msl"}, with_msl[0])
     free = [i for i, (header, _) in enumerate(units_of(root))
-            if header_bytes(root, header)[:5] == b"MRSC\5"]
+            if is_free(header_bytes(root, header))]
     if free:
         expect("free math whose MSL has the pragma", contracted, {"bytes", "msl"}, free[0])
         expect("free math whose MSL does not say so", unmarked, {"bytes", "msl"}, free[0])
+        expect("free math whose DXIL was compiled as exact",
+               lambda work, header, inputs: edit(work, header, b"dxc flags of free math",
+                                                 b"dxc flags -Gis"), {"tools"}, free[0])
     for what, change, wanted in cases:
         expect(what, lambda work, header, inputs, change=change: change(work), wanted)
     for failure in failures:
         print(f"self-test: {failure}")
     if not failures:
         print("self-test: the check passes as committed and with CRLF, and fails on a changed "
-              "input, pin or header, DXIL without -Gis, or MSL whose contraction pragma is not what "
+              "input, pin or header, or DXIL flags or an MSL contraction pragma that are not what "
               "the container's math asks for; "
               "--skip-inputs is refused without --self-test"
               + "".join(f"; {what}: as wanted" for what, _, _ in cases))

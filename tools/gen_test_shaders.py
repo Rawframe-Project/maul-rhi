@@ -18,7 +18,8 @@
 # test/shaders/linear.*, two compute entries reading WGSL's flattened
 # indices, test/shaders/constants.*, a constant of each type,
 # test/shaders/names.*, names HLSL and Metal have too,
-# test/shaders/free.* and free_kernel.*, whose float math is free,
+# test/shaders/free.* and free_kernel.*, whose float math is free, and
+# exact_kernel.*, the second in exact math,
 # test/shaders/late_loads.*, values read before a call that changes them,
 # test/shaders/relay.*, dispatches that each read what the last one wrote,
 # test/shaders/samplers.*, a texture read through each sampler of a table,
@@ -88,6 +89,7 @@ CONTAINERS = (
     ("test/shaders", "names", (("comp", "cs"),), True),
     ("test/shaders", "free", (("early.vert", "early"), ("late.vert", "late"), ("frag", "fs")), True),
     ("test/shaders", "free_kernel", (("comp", "cs"),), True),
+    ("test/shaders", "exact_kernel", (("comp", "cs"),), True),
     ("test/shaders", "late_loads", (("comp", "cs"),), True),
     ("test/shaders", "relay", (("comp", "cs"), ("in.comp", "in_place")), True),
     ("test/shaders", "samplers", (("comp", "cs"),), True),

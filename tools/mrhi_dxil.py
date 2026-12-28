@@ -26,9 +26,13 @@
 # (stale_reads). spirv-cross and dxc must be on the path, each the one this
 # release pins (tools/shader_tools.py), or the script refuses to run.
 #
-# A container whose math is free ("math": "free" in the reflection) gets the
-# same DXIL as one whose math is exact: without -Gis DXC also says of every
-# operation that it meets no NaN and no infinity, which free math does not.
+# A container whose math is free ("math": "free" in the reflection) is
+# compiled without -Gis (FREE_DXC_FLAGS). DXC then regroups and folds, drops
+# `v != v` as a test for a NaN, and marks each operation fast, by which a driver
+# may fuse a product and a sum. Operations SPIR-V marks NoContraction (GLSL's
+# and Slang's `precise`) stay exact, and so do positions marked invariant.
+# The two kinds of DXIL cannot be told apart by their bytes: make the DXIL and
+# the container from one reflection.
 #
 # usage: mrhi_dxil.py SPIRV REFLECTION DIR
 
@@ -42,12 +46,14 @@ import sys
 import tempfile
 
 SHADER_MODEL = "6_0"
-# What every DXC compile of the family's DXIL passes. -Gis keeps the float
-# math strict: without it DXC marks each float operation fast, then
-# reassociates and folds it (c - (c - a) becomes a), so D3D12 computes
-# something other than the source and the other APIs. The shader stamp
-# records these flags and refuses DXIL made without -Gis.
+# What every DXC compile of the family's DXIL passes, for exact float math
+# and for free. -Gis keeps the float math strict: without it DXC marks each
+# float operation fast, then reassociates and folds it (c - (c - a) becomes a),
+# so D3D12 computes something other than the source and the other APIs. The
+# shader stamp records these flags and refuses DXIL of exact math made without
+# -Gis.
 DXC_FLAGS = ("-Gis", "-Qstrip_reflect", "-Qstrip_debug")
+FREE_DXC_FLAGS = DXC_FLAGS[1:]
 STAGES = {"vertex": ("vert", "vs"), "fragment": ("frag", "ps"), "compute": ("comp", "cs")}
 OP_VARIABLE = 59
 STORAGE_PUSH_CONSTANT = 9
@@ -210,7 +216,7 @@ def main():
         with open(reflection_path, encoding="utf-8") as f:
             reflection = json.load(f)
         entries = reflection["entries"]
-        writer.free_math(reflection)
+        flags = FREE_DXC_FLAGS if writer.free_math(reflection) else DXC_FLAGS
         placed = place_heaps(writer, place_root(writer, code))
         placed, _ = spirv_loads.copy_late_loads(placed, metal=False)
         float16 = writer.CAPABILITY_FLOAT16 in writer.capabilities(code)
@@ -247,7 +253,7 @@ def main():
                                        "after its loop stepped it; read it inside the loop's body")
                 with open(hlsl, "w", encoding="utf-8", newline="\n") as f:
                     f.write(declaration + source)
-                run(["dxc", "-T", f"{profile}_{model}", "-E", "main", *DXC_FLAGS,
+                run(["dxc", "-T", f"{profile}_{model}", "-E", "main", *flags,
                      *(["-enable-16bit-types"] if float16 else []), *defines,
                      "-Fo",
                      os.path.join(folder, entry["name"] + ".dxil"), hlsl],

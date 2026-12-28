@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// The free_kernel container's compute entry "cs": which of the values it is given
-// are NaN and which infinite, a bit each, and whether an infinity less itself
-// is a NaN; and a sum that regrouping changes, (1 + 1e8) - 1e8.
+// The free_kernel container's compute entry "cs": which of the values it is
+// given are NaN and which infinite, by name and by the bits; a sum that
+// regrouping changes, (1 + 1e8) - 1e8; and the same tests, with comparisons a
+// NaN fails, of two values it makes, which are marked precise.
 
 #version 450
 
@@ -11,23 +12,42 @@ layout(local_size_x = 1) in;
 
 layout(set = 0, binding = 0, std430) buffer Values
 {
-    float given[4];
+    float given[6];
     uint nans;
     uint infinities;
     float sum;
-    uint spare;
+    uint made;
+    uint spare[2];
 };
+
+bool nanByBits(float value)
+{
+    return (floatBitsToUint(value) & 0x7fffffffu) > 0x7f800000u;
+}
+
+bool infiniteByBits(float value)
+{
+    return (floatBitsToUint(value) & 0x7fffffffu) == 0x7f800000u;
+}
 
 void main()
 {
-    uint nan = isnan(given[1] - given[1]) ? 16u : 0u;
+    uint nan = 0u;
     uint infinite = 0u;
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 6; ++i)
     {
         nan |= isnan(given[i]) ? 1u << i : 0u;
+        nan |= nanByBits(given[i]) ? 256u << i : 0u;
         infinite |= isinf(given[i]) ? 1u << i : 0u;
+        infinite |= infiniteByBits(given[i]) ? 256u << i : 0u;
     }
     nans = nan;
     infinities = infinite;
     sum = (given[2] + given[3]) - given[3];
+    // An infinity times zero, and times one.
+    precise float product = given[1] * given[4];
+    precise float large = given[1] * given[2];
+    made = (isnan(product) ? 1u : 0u) | (nanByBits(product) ? 2u : 0u) |
+           (!(product > 0.5) ? 4u : 0u) | (!(product >= 0.0 && product <= 1.0) ? 8u : 0u) |
+           (isinf(large) ? 16u : 0u) | (infiniteByBits(large) ? 32u : 0u);
 }

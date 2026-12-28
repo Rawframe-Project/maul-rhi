@@ -5,7 +5,7 @@
     {"name": "cs", "stage": "compute", "workgroup": [1, 1, 1]}
   ],
   "bindings": [
-    {"table": 0, "slot": 0, "kind": "storage_buffer", "stages": ["compute"], "min_size": 32}
+    {"table": 0, "slot": 0, "kind": "storage_buffer", "stages": ["compute"], "min_size": 48}
   ],
   "constants": []
 }

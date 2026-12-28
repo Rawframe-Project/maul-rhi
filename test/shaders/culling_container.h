@@ -5,7 +5,7 @@
 // from test/shaders/culling.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:4f61e4f84f8df28cb5426228a26dc8ba86d9d05bffded2834ce26cbaf6d5e53c
+// inputs sha256:056335bbe9916520ec07012b6386c2c43f4e03295ca39889aea99e32b35166a9
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0
