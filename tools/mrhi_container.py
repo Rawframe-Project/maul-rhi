@@ -87,7 +87,7 @@
 #
 # D3D12 code is optional too: with --dxil, each entry's DXIL from
 # DIR/NAME.dxil, or DIR/NAME.free.dxil where "d3d12_math" is free
-# (tools/mrhi_dxil.py makes them). Nothing in DXIL says for which math it was
+# (tools/mrhi_dxil.py makes them). No header of DXIL says for which math it was
 # compiled, so the name does, and the writer refuses an entry that has only
 # the other math's file. The D3D12 map places
 # each binding at its slot as its register, in its table's space, the

@@ -32,10 +32,11 @@
 # here. DXC then regroups and folds, drops `v != v` and `v == v` as tests for a
 # NaN, and marks each operation fast, by which a driver may fuse a product and
 # a sum. Operations SPIR-V marks NoContraction stay exact, with all that feeds
-# them, and so do positions marked invariant. The two kinds of DXIL cannot be
-# told apart by their bytes, so their files have other names, and the writer
-# takes only the kind its reflection asks for. A run removes the other math's
-# file of each entry, which an earlier shader may have made.
+# them, and so do positions marked invariant. The marks stand on the operations
+# alone and no header says which kind the DXIL is, so the files have other
+# names, and the writer takes only the kind its reflection asks for. A run
+# removes the other math's file of each entry, which an earlier shader may have
+# made.
 #
 # usage: mrhi_dxil.py SPIRV REFLECTION DIR
 
