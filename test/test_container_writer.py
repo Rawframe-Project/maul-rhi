@@ -351,7 +351,7 @@ def main():
         every = written(metal_options(folder, msl=MSL, metallib=b"MTLB" + bytes(12)) +
                         dxil_options(folder, blobs))
         kinds = section_kinds(every) if every is not None else []
-        check(sorted(kinds) == list(range(1, 16)) and len(kinds) <= bounds.get("SECTIONS", 0),
+        check(sorted(kinds) == [*range(1, 16), 17] and len(kinds) <= bounds.get("SECTIONS", 0),
               f"every section the writer knows, each once and within the library's: {kinds}")
         status, errors, output = write(folder, code, WGSL, REFLECTION)
         check(status == 0, f"the container is written: {errors}")

@@ -1803,7 +1803,7 @@ static void TestOtherReleases(void)
     const char* text = mrhiGetDiagnosticText(mrhi_diagnosticShaderContainerVersion);
     CHECK(strstr(text, "version 6") != nullptr && strstr(text, "0.52.0") != nullptr,
           "the text names the format and the release that cooks it");
-    mrhiDestroyDevice(device);
+    Close(device);
 }
 
 // A container past the device's limits but within the adapter's is

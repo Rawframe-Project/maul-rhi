@@ -127,7 +127,7 @@ MINIMAL = {
         {"table": 0, "slot": 3, "kind": "sampler", "stages": ["compute"], "sampler": "comparison"},
         {"table": 0, "slot": 4, "kind": "sampler", "stages": ["compute"],
          "sampler": "non_filtering"},
-    ]}, (), True),
+    ]}, (), False),
     "min_msl_only": ({"entries": [VERTEX, FRAGMENT]}, (), True),
     "min_dxil_only": ({"entries": [VERTEX, FRAGMENT]}, (), True),
     "min_metallib_only": ({"entries": [COMPUTE]}, (), True),
