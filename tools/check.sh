@@ -105,6 +105,7 @@ source_checks() {
     python3 tools/spirv_loads.py --self-test
     python3 tools/shader_pairs.py --self-test
     python3 tools/shader_stages.py --self-test
+    python3 tools/dxil_marks.py --self-test
     python3 tools/shader_capabilities.py --self-test
     python3 tools/shader_names.py --self-test
     python3 tools/mrhi_inline.py --self-test
