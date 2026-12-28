@@ -5,6 +5,13 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.51.3](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.2...v0.51.3) (2026-12-28)
+
+
+### Fixed
+
+* **metal:** keep a late timestamp out of a query written again ([#885](https://github.com/Rawframe-Project/maul-rhi/issues/885)) ([67e8593](https://github.com/Rawframe-Project/maul-rhi/commit/67e8593a84af7d4398aab5949e3cb2988a505fdd)), refs [#824](https://github.com/Rawframe-Project/maul-rhi/issues/824)
+
 ## [0.51.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.1...v0.51.2) (2026-12-28)
 
 One mend for Direct3D 12, and the credit that Matt Conte's TLSF was missing. No function
