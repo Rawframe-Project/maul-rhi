@@ -106,7 +106,7 @@ All three tools of the cook read the words, so make the MSL, the DXIL and the co
 
 **Free a container only after you compared its pictures,** exact and free, on a card of each maker you ship for. Single pixels that differ here and there are what free math does. A place that differs is worth a look.
 
-**First see whether the shader itself hangs on last digits.** Draw the picture with exact math on two makers' cards. If the place differs between them, neither free math nor a driver is at fault. `fract(sin(x) * 43758.5453)`, the random number of many shaders, is such a case: the sine is multiplied so far that only its last digits are left, and each card has its own. A material that picked a window's passenger by it chose differently on a Radeon than on an RTX 5080 for a fifth of the windows, with exact math on both, and free math moved some as well. Make such a number from whole numbers, by an integer hash: then it is the same on every card, exact and free.
+**First see whether the shader itself hangs on last digits.** Draw the picture with exact math on two makers' cards. If the place differs between them, free math is not what makes the difference. Most often the shader is. `fract(sin(x) * 43758.5453)`, the random number of many shaders, is such a case: the sine is multiplied so far that only its last digits are left, and each card has its own. A material that picked a window's passenger by it chose differently on a Radeon than on an RTX 5080 for a fifth of the windows, with exact math on both, and free math moved some as well. Make such a number from whole numbers, by an integer hash: then it is the same on every card, exact and free.
 
 If the exact pictures agree, look for the place:
 
