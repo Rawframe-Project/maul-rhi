@@ -1,6 +1,7 @@
 {
   "root_block_bytes": 32,
   "math": "free",
+  "d3d12_math": "free",
   "entries": [
     {"name": "early", "stage": "vertex", "variables": []},
     {"name": "late", "stage": "vertex",

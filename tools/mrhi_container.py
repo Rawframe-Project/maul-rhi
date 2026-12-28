@@ -62,11 +62,13 @@
 #     "constants": [{"id": 0, "type": "float32", "default": 1.0},
 #                   {"id": 1, "type": "uint32"}]
 #   }
-# One key more may stand beside those, "math": "exact", which is the
-# default, or "free". It is read by tools/mrhi_msl.py and
-# tools/mrhi_dxil.py too. The code of a free container may be compiled to
-# regroup and fuse its float math, which makes it faster on Metal and
-# changes its results a little (docs/user/shaders.md).
+# Two keys more may stand beside those, "math" and "d3d12_math", each
+# "exact", which is the default, or "free". The code of a container whose
+# "math" is free may be compiled on Metal to regroup and fuse its float math,
+# which makes it faster and changes its results a little; the container says
+# so. "d3d12_math" is the same for Direct3D 12, whose DXIL is compiled at the
+# cook, so tools/mrhi_dxil.py acts by it and the container does not say it.
+# Neither speaks for the other (docs/user/shaders.md).
 # A vertex entry's variables are its outputs and a fragment entry's its
 # inputs; interpolation defaults to perspective at the center, and flat
 # from the first vertex for integers. A constant without a default must
@@ -84,7 +86,7 @@
 # index the map records. Of a metallib, only the magic is checked.
 #
 # D3D12 code is optional too: with --dxil, each entry's DXIL from
-# DIR/NAME.dxil, or DIR/NAME.free.dxil in a container of free math
+# DIR/NAME.dxil, or DIR/NAME.free.dxil where "d3d12_math" is free
 # (tools/mrhi_dxil.py makes them). Nothing in DXIL says for which math it was
 # compiled, so the name does, and the writer refuses an entry that has only
 # the other math's file. The D3D12 map places
@@ -149,6 +151,8 @@ METAL_LIMITS = {"buffer": 31, "texture": 128, "sampler": 16}
 METAL_ROOT = 0
 METAL_NONE = 255
 MSL_KEYWORDS = {"vertex": "vertex", "fragment": "fragment", "compute": "kernel"}
+# The reflection's key of Direct3D 12's float math.
+D3D12_MATH = "d3d12_math"
 # What tools/mrhi_msl.py opens the MSL of free math with. The writer refuses it
 # in a container of exact math, where Metal would fuse what the MSL lets it.
 FREE_MARK = b"// Maul RHI: free float math\n"
@@ -678,10 +682,11 @@ def check_msl(entry, code, root, taken):
     return sizes[0] if sizes else METAL_NONE
 
 
-def free_math(reflection):
-    """Whether a reflection asks for free float math."""
-    word = reflection.get("math", "exact")
-    need(word in ("exact", "free"), f"the math is exact or free, not {word!r}")
+def free_math(reflection, key="math"):
+    """Whether a reflection asks for free float math: on Metal, or with
+    D3D12_MATH as the key on Direct3D 12."""
+    word = reflection.get(key, "exact")
+    need(word in ("exact", "free"), f"{key} is exact or free, not {word!r}")
     return word == "free"
 
 
@@ -879,8 +884,10 @@ def pad8(data):
 
 
 def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, device_has=()):
-    keys(reflection, ("root_block_bytes", "entries", "bindings", "constants", "math"),
+    keys(reflection, ("root_block_bytes", "entries", "bindings", "constants", "math",
+                      D3D12_MATH),
          "the reflection")
+    free_math(reflection, D3D12_MATH)
     free = free_math(reflection)
     root = number(reflection.get("root_block_bytes", 0), "the root block's bytes", 0,
                   MAX_ROOT_BLOCK)
@@ -962,12 +969,12 @@ def dxil_suffix(free):
 
 
 def read_dxil(reflection, folder):
-    """Each entry's DXIL of the container's math, as read_entries answers it.
+    """Each entry's DXIL of the reflection's math, as read_entries answers it.
     Refuses an entry that has the other math's alone."""
-    free = free_math(reflection)
+    free = free_math(reflection, D3D12_MATH)
     found = read_entries(reflection, folder, dxil_suffix(free))
     for name in read_entries(reflection, folder, dxil_suffix(not free)) or {}:
-        need(name in found, f"entry {name}: the math is {'free' if free else 'exact'}, and its "
+        need(name in found, f"entry {name}: {D3D12_MATH} is {'free' if free else 'exact'}, and its "
              f"DXIL was made for {'exact' if free else 'free'} math; make it again from this "
              "reflection")
     return found
@@ -1001,7 +1008,7 @@ def main(argv=None):
     parser.add_argument("--metallib", metavar="FILE", help="a Metal library of every entry")
     parser.add_argument("--dxil", metavar="DIR",
                         help="each entry's DXIL, in DIR/NAME.dxil, or DIR/NAME.free.dxil for "
-                             "free math")
+                             "free d3d12_math")
     parser.add_argument("--device-has", metavar="CAPABILITY", action="append", default=[],
                         help="a SPIR-V capability, by name or number, whose feature the program "
                              "turns on itself; may be given more than once")

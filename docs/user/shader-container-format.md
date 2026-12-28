@@ -206,7 +206,7 @@ The library checks the structure; each driver's API checks the code itself when 
 
 ## Float math
 
-A container says whether a driver may free the float math of its code, for all entry points alike. [Shaders](shaders.md#float-math-exact-or-free) says what that means to a program.
+A container says whether a driver may free the float math of its code, for all entry points alike. [Shaders](shaders.md#float-math-exact-or-free) says what that means to a program. It speaks of the MSL: DXIL is compiled at the cook, and no container says for which math.
 
 - **Exact** is the default. The container has no math section and is of version 4.
 - **Free** math is said by the math section: the u32 1, then 4 zero bytes. The container is of version 5.

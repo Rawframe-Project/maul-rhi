@@ -18,8 +18,8 @@
 # test/shaders/linear.*, two compute entries reading WGSL's flattened
 # indices, test/shaders/constants.*, a constant of each type,
 # test/shaders/names.*, names HLSL and Metal have too,
-# test/shaders/free.* and free_kernel.*, whose float math is free, and
-# exact_kernel.*, the second in exact math,
+# test/shaders/free.* and free_kernel.*, whose float math is free on
+# Metal and on Direct3D 12, and exact_kernel.*, the second in exact math,
 # test/shaders/late_loads.*, values read before a call that changes them,
 # test/shaders/relay.*, dispatches that each read what the last one wrote,
 # test/shaders/samplers.*, a texture read through each sampler of a table,

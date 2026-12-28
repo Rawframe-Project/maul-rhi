@@ -5,7 +5,7 @@
 // from samples/shaders/compute_plan.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:d81f6ce2ba2d4ceafbb80fccc8b20f3f4804b29fd70b031bc1294f849fb52a41
+// inputs sha256:8307082f2f24e7ef3b374cf21b0b92e290670fc4a7c86babed735a263f4347cb
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

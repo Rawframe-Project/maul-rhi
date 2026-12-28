@@ -800,7 +800,7 @@ def main():
         # name does: the other math's alone is refused, and beside the
         # container's own it is left alone.
         for word, own, other in (("exact", ".dxil", ".free.dxil"), ("free", ".free.dxil", ".dxil")):
-            asked = dict(REFLECTION, math=word)
+            asked = dict(REFLECTION, d3d12_math=word)
             status, errors, _ = write(folder, code, WGSL, asked,
                                       dxil_options(folder, blobs, (own, other)))
             check(status == 0, f"DXIL of both maths, the container {word}: {errors}")
@@ -808,6 +808,25 @@ def main():
                                            dxil_options(folder, blobs, (other,)))
             check(status == 1 and "make it again" in errors and not os.path.exists(output),
                   f"refused: DXIL of the other math in {word} math: {errors}")
+
+        # Metal's math and Direct3D 12's do not speak for each other, and the
+        # container says Metal's alone.
+        written = {}
+        for word, own in (("exact", ".dxil"), ("free", ".free.dxil")):
+            for metal in ("exact", "free"):
+                status, errors, output = write(folder, code, WGSL,
+                                               dict(REFLECTION, math=metal, d3d12_math=word),
+                                               dxil_options(folder, blobs, (own,)))
+                check(status == 0, f"math {metal} with d3d12_math {word}: {errors}")
+                with open(output, "rb") as f:
+                    written[metal, word] = f.read()
+        check(all(written[m, "exact"] == written[m, "free"] for m in ("exact", "free")) and
+              written["exact", "free"][4:8] == struct.pack("<I", 4) and
+              written["free", "exact"][4:8] == struct.pack("<I", 5),
+              "d3d12_math leaves the container's version and sections alone")
+        for wrong in ("fast", "", None, True):
+            status, errors, _ = write(folder, code, WGSL, dict(REFLECTION, d3d12_math=wrong))
+            check(status != 0 and "d3d12_math" in errors, f"d3d12_math {wrong!r} is refused")
 
         odd = dict(blobs, vs=dxbc("vertex", DXIL["vs"], parts=(b"PSV0", b"DXIL", b"ODD!")))
         data = read_back(dxil_options(folder, odd), "DXIL of a length not a multiple of 4")
