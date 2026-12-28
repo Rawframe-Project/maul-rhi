@@ -5,6 +5,28 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.51.3](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.2...v0.51.3) (2026-12-28)
+
+One mend for Metal. No function changes and nothing has to be cooked again, so a program
+only needs to link this release.
+
+### Fixed
+
+* **Metal: a timed pass no longer loses its end time**
+  ([#824](https://github.com/Rawframe-Project/maul-rhi/issues/824)). When one frame timed
+  its passes and did not resolve the queries, and the next frame used the same queries
+  again, a late time of the first frame could land over the second one's. The second frame
+  then reported a wrong duration. We found this by reading the code; no program has reported
+  it.
+
+### Changed on Metal
+
+* **A timed pass may start a little later.** After a frame that timed its passes without
+  resolving them, the next timed pass waits until that work is complete, by way of the
+  processor. That took about 185 microseconds more on an M5 Pro. A program that resolves its
+  queries in every frame waits no longer than before, and one that times nothing is not
+  touched.
+
 ## [0.51.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.1...v0.51.2) (2026-12-28)
 
 One mend for Direct3D 12, and the credit that Matt Conte's TLSF was missing. No function
