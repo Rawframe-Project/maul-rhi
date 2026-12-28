@@ -1179,7 +1179,8 @@ static mrhiResult WithSharedRanges(bool repeated)
         return mrhi_errorCapacity;
     }
     memcpy(bytes, "MRSC", 4);
-    Put32(bytes + 4, 4);
+    Reset();
+    Put32(bytes + 4, s_version);
     Put64(bytes + 8, size);
     Put32(bytes + 48, 5);
     for (int i = 0; i < 5; ++i)
