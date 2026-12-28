@@ -444,7 +444,7 @@ static uint32_t BuildTwo(mrhiDevice* device, mrhiShaderId shader, mrhiResult out
     return answered;
 }
 
-// A copy of an exact container that says its float math is free: version 5, one
+// A copy of an exact container that says its float math is free: one
 // record more in its table, and that section at its end.
 static uint8_t* FreeCopy(const uint8_t* bytes, size_t size, size_t* sizeOut)
 {
@@ -466,12 +466,10 @@ static uint8_t* FreeCopy(const uint8_t* bytes, size_t size, size_t* sizeOut)
         offset += 24;
         memcpy(copy + 64 + (size_t)i * 24 + 8, &offset, sizeof(offset));
     }
-    const uint32_t version = 5;
     const uint32_t type = 16;
     const uint32_t one = 1;
     const uint64_t place[2] = {size + 24, 8};
     ++count;
-    memcpy(copy + 4, &version, sizeof(version));
     memcpy(copy + 8, &whole, sizeof(whole));
     memcpy(copy + 48, &count, sizeof(count));
     memcpy(copy + tableEnd, &type, sizeof(type));
