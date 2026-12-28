@@ -5,6 +5,48 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.51.2](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.1...v0.51.2) (2026-12-28)
+
+One mend for Direct3D 12, and the credit that Matt Conte's TLSF was missing. No function
+changes, so a program only needs to link this release. Two things to look at: the license
+text below, and a program that holds the Direct3D 12 queue with a fence of its own.
+
+### If you ship Maul RHI, any release of it
+
+* **Pass on one more license text.** The allocator of GPU memory on Vulkan and Direct3D 12
+  follows Matt Conte's TLSF, which is under the BSD 3-Clause license. We did not say so
+  ([#881](https://github.com/Rawframe-Project/maul-rhi/issues/881)). That license asks for
+  its text to go along with programs too, and it is missing from every release before this
+  one. The text is in `LICENSES/BSD-3-Clause-tlsf.txt`, and fits the earlier releases as
+  well.
+* An installed package now has our license and those of the outside code in
+  `share/licenses/maul-rhi/`. If you pass on the source, `LICENSES/` also has the texts for
+  the table of SPIR-V instructions (Khronos, MIT) and for the tests translated from the
+  WebGPU CTS (BSD 3-Clause).
+
+### Fixed
+
+* **Direct3D 12: a device no longer asks for several times the descriptors its frames
+  need** ([#870](https://github.com/Rawframe-Project/maul-rhi/issues/870)). It took a heap
+  of views and one of samplers for every frame in flight, and where a graphics card's driver
+  allows fewer in all, no device opened. It now takes one of each kind for all frames, and
+  fewer where the driver refuses. No limit is lower than before.
+
+### Changed on Direct3D 12
+
+* **`mrhiDevice_SubmitFrame` may wait for earlier frames.** With the default budgets that
+  is rare: it takes frames in flight with more different tables of samplers than there is
+  room for.
+* **A program that holds the queue with a fence of its own must signal it before its next
+  submission,** or from another thread. If it signals only after that submission, on the
+  same thread, the submission can now wait for ever.
+
+### For drivers built outside the tree
+
+* The conformance suite has one case more to pass, `binding.sampler_tables_turn`: frames
+  submitted while earlier ones still run, each with tables of samplers of its own. The
+  driver interface stays at version 34.
+
 ## [0.51.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.0...v0.51.1) (2026-12-27)
 
 Four mends for frames that are refused, for waits, and for queries. Every release so far
