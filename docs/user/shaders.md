@@ -102,6 +102,12 @@ All three tools of the cook read the words, so make the MSL, the DXIL and the co
 - **Mark `precise` what the test looks at,** when the shader computes it: `precise float v = a * b;`. Without it the tests by name and by the bits held on the three adapters tried, an RTX 5080, an integrated Radeon and Microsoft's software adapter, but nothing guarantees that, for a test of the bits either. Only the mark does. A value read from a buffer or a texture needs none.
 - **Not in WGSL.** It has neither `isnan` nor `precise`. A shader written in it that tests for these values stays exact.
 
+**When a picture is wrong with free math on one card alone,** the driver may be at fault and not your shader: free math leads its compiler down other paths. In an engine, soft shadows went dark on a GeForce RTX 5080 with NVIDIA's driver 617.14, and there only. The line was `pow(pow(a, 0.25), b)`. Free math let the compiler take the logarithm and the power between the two away, which is right, and NVIDIA's compiler made wrong code of what was left. The same DXIL with the step taken away by hand and every operation exact was wrong on that card too, and right on a Radeon and on Microsoft's software adapter. `sqrt(sqrt(a))` for the inner power was right everywhere, and cheaper. To find such a place:
+
+1. Cook one container at a time as exact, with the others free, until the picture is right. That names the container within minutes.
+2. In that container, mark values `precise` from its end backwards, or halve its entries, until you have the line. A mark reaches back over all that feeds it, so where the picture turns right is where to begin to look, not yet the place.
+3. Write that line otherwise, or leave the container exact.
+
 **What it does on each driver.** On Metal by `"math"`, on Direct3D 12 by `"d3d12_math"`:
 
 - **Metal** on macOS 15 and iOS 18 and later compiles free MSL in its relaxed mode with its fast functions, on Apple's own GPUs. Numbers too small for the normal form may be flushed to zero in either math (section 8.1).
