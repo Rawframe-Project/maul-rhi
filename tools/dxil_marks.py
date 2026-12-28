@@ -9,8 +9,8 @@
 # does not undo.
 #
 # DXC marks in two ways. An add, a multiply, a division or a comparison that is
-# free has the word `fast`; a call, such as Sqrt or FMad, has `!dx.precise`
-# where it is exact. So this takes the one off and puts the other on, in the
+# free has the word `fast`; a call that gives a float, whether Sqrt, an input's
+# load or a wave's sum, has `!dx.precise` where it is exact. So this takes the one off and puts the other on, in the
 # text `dxc -dumpbin` writes, and has DXC's own library assemble and validate it.
 #
 # The free operations of an entry are numbered from 0 in the text's order.
@@ -40,8 +40,7 @@ STRINGS, ENTRIES, D3D12_MAP, DXIL = 2, 3, 14, 15
 ENTRY_BYTES, MAP_ENTRIES, MAP_ENTRY_BYTES = 48, 32, 16
 
 MARKED = re.compile(r"^(  %\S+ = (?:fadd|fsub|fmul|fdiv|frem|fcmp|select|phi|call) )fast ")
-CALL = re.compile(r"^(  %\S+ = call (?:float|half|double) @dx\.op\.(?:unary|binary|tertiary|"
-                  r"dot[234]|legacyF16ToF32|loadInput)(?:\.f(?:16|32|64))?\([^)]*\))(?=  ;|$)")
+CALL = re.compile(r"^(  %\S+ = call (?:float|half|double) @dx\.op\.[\w.]+\([^)]*\))(?=  ;|$)")
 
 
 def need(ok, message):
@@ -192,10 +191,13 @@ def self_test():
   %6 = call float @dx.op.unary.f32(i32 24, float %2), !dx.precise !3  ; Sqrt(value)
   %7 = fadd float %6, %3
   %8 = call i32 @dx.op.unaryBits.i32(i32 31, i32 %5)  ; Countbits(value)
+  %9 = call %dx.types.ResRet.f32 @dx.op.sample.f32(i32 60, float %7)  ; Sample(srv)
+  %10 = call float @dx.op.waveActiveOp.f32(i32 119, float %7, i8 0, i8 0)  ; WaveActiveOp(value)
 }
 
 !3 = !{i32 1}"""
     exact = free.replace("fast ", "").replace("undef)  ;", "undef), !dx.precise !3  ;")
+    exact = exact.replace("i8 0, i8 0)", "i8 0, i8 0), !dx.precise !3")
     exact = exact.replace("  %3 = call float @dx.op.unary.f32(i32 24, float %2)",
                           "  %3 = call float @dx.op.unary.f32(i32 24, float %2), !dx.precise !3")
     bare = free.replace(", !dx.precise !3", "").replace("!3 = !{i32 1}", "!7 = !{i32 5}")
@@ -205,14 +207,14 @@ def self_test():
     sections = with_code(read(data), [b"first", b"second code"])
     again = write(data, sections)
     cases = [
-        ("the free operations", [i for i in free_lines(free.split("\n"))] == [1, 2, 3, 4]),
+        ("the free operations", [i for i in free_lines(free.split("\n"))] == [1, 2, 3, 4, 10]),
         ("all of them exact", make_exact(free, ()) == exact),
         ("exact text has none", free_lines(exact.split("\n")) == [] and
          make_exact(exact, ()) is None),
-        ("all kept free", make_exact(free, range(4)) is None),
-        ("some kept free", make_exact(free, range(1, 3)) == free.replace(
+        ("all kept free", make_exact(free, range(5)) is None),
+        ("some kept free", make_exact(free, (1, 2, 4)) == free.replace(
             "undef)  ;", "undef), !dx.precise !3  ;").replace("fcmp fast", "fcmp")),
-        ("a mark of its own", whole.count("!dx.precise !8") == 3 and "\n!8 = !{i32 1}\n" in whole),
+        ("a mark of its own", whole.count("!dx.precise !8") == 4 and "\n!8 = !{i32 1}\n" in whole),
         ("a container's entries", entries_of(read(again)) == [("a", b"first"),
                                                               ("b", b"second code")]),
         ("a container unchanged", write(again, read(again)) == again and
@@ -235,6 +237,9 @@ def main():
     options = parser.parse_args()
     need((options.made is None) == (options.list is not None), "give OUT.mrsc or --list NAME")
     need(options.free is None or options.entry is not None, "--free needs --entry")
+    need(options.made is None or not (os.path.exists(options.made) and
+                                      os.path.samefile(options.source, options.made)),
+         "OUT.mrsc is IN.mrsc, which the search still needs")
     need(shutil.which("dxc") is not None, "dxc is not on the PATH")
     need(options.list is not None or os.name == "nt", "only Windows assembles; --list runs here")
     with open(options.source, "rb") as f:
