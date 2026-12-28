@@ -119,11 +119,11 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONTRACT = os.path.join(ROOT, "contract", "mrhi.json")
-# The version of a container of exact math, and of one of free math, which
-# has a section of that type.
-VERSION = 4
-VERSION_MATH = 5
+VERSION = 6
+# The sections of a container of free math, and of the textures its entries
+# read through samplers.
 MATH_SECTION = 16
+PAIRS_SECTION = 17
 SPIRV_MAGIC = 0x07230203
 COLOR_TARGETS = 8
 MAX_ROOT_BLOCK = 256
@@ -595,8 +595,9 @@ def check_capabilities(code, reflection, device_has):
 
 
 def check_pairs(language, code, bindings):
-    """Refuses an entry of a module, SPIR-V or WGSL without its comments,
-    that reads a texture through a sampler as WebGPU does not allow."""
+    """Each entry's pairs of a texture and the sampler it reads it through, in a
+    module of SPIR-V or of WGSL without its comments. Refuses one that WebGPU
+    does not allow."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import shader_pairs
     try:
@@ -606,6 +607,19 @@ def check_pairs(language, code, bindings):
         raise ContainerError(str(error)) from error
     wrong = shader_pairs.problem(pairs, bindings)
     need(wrong is None, f"{language}: {wrong}")
+    return pairs
+
+
+def pack_pairs(modules, reflection):
+    """The section of sampled pairs, from the pairs of each module: each entry's,
+    of both modules together, by the places of the entry and the bindings. What
+    is read through a heap has no place."""
+    entries = [entry["name"] for entry in reflection["entries"]]
+    places = {(b["table"], b["slot"]): i for i, b in enumerate(reflection.get("bindings", []))}
+    found = {(entries.index(name), places[texture], places[sampler])
+             for pairs in modules for name, held in pairs.items() for texture, sampler in held
+             if texture in places and sampler in places}
+    return b"".join(struct.pack("<HHH2x", *pair) for pair in sorted(found))
 
 
 # Metal.
@@ -911,7 +925,7 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
     check_spirv(spirv, reflection, bindings)
     check_stages("SPIR-V", spirv, reflection, bindings)
     check_capabilities(spirv, reflection, device_has)
-    check_pairs("SPIR-V", spirv, bindings)
+    pairs = [check_pairs("SPIR-V", spirv, bindings)]
     heaps = any(e.get("heap_uses") for e in reflection["entries"])
     views = any("view_index" in e.get("builtins", []) for e in reflection["entries"])
     int64 = CAPABILITY_INT64 in capabilities(spirv)
@@ -930,7 +944,7 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
         check_wgsl(text, reflection, bindings)
         text = strip_comments(text)
         check_stages("WGSL", text, reflection, bindings)
-        check_pairs("WGSL", text, bindings)
+        pairs.append(check_pairs("WGSL", text, bindings))
     sections = [
         (1, struct.pack("<I12x", root)),
         (2, bytes(strings)),
@@ -950,6 +964,9 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
     sections += d3d12_sections(reflection, root, spirv, dxil)
     if free:
         sections.append((MATH_SECTION, struct.pack("<II", 1, 0)))
+    sampled = pack_pairs(pairs, reflection)
+    if sampled:
+        sections.append((PAIRS_SECTION, sampled))
     offset = 64 + 24 * len(sections)
     table = b""
     body = b""
@@ -959,8 +976,7 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
     size = offset + len(body)
     signed = struct.pack("<I12x", len(sections)) + table + body
     digest = hashlib.sha256(signed).digest()
-    version = VERSION_MATH if free else VERSION
-    return b"MRSC" + struct.pack("<IQ", version, size) + digest + signed
+    return b"MRSC" + struct.pack("<IQ", VERSION, size) + digest + signed
 
 
 def dxil_suffix(free):

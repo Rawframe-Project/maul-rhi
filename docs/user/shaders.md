@@ -64,7 +64,7 @@ It also refuses an entry that reads a texture through a sampler of the kind `fil
 
 A texture and its sampler in one, as GLSL's `sampler2D` or DXC's `combinedImageSampler`, is refused too: each needs a slot of its own.
 
-The WGSL counts as well as the SPIR-V, since a browser also refuses a call whose result no one uses. The library itself does not see this, as a container does not say which slots are read together, so a cook of your own has to look for it. Textures and samplers of the heap are left out, as they are chosen while the shader runs: neither the cook nor the library sees a wrong pair there. `tools/gen_test_shaders.py` runs the whole cook for the library's own tests and samples, and is a working example.
+The WGSL counts as well as the SPIR-V, since a browser also refuses a call whose result no one uses. The writer names each such pair in the container, and the library refuses a wrong one from any cook with `mrhi_errorFormat`. A cook of your own has to name them all, since the library does not hold them against the code. Textures and samplers of the heap are left out, as they are chosen while the shader runs: neither the cook nor the library sees a wrong pair there. `tools/gen_test_shaders.py` runs the whole cook for the library's own tests and samples, and is a working example.
 
 ### Float math: exact or free
 
@@ -118,11 +118,9 @@ All three tools of the cook read the words, so make the MSL, the DXIL and the co
 - **Vulkan and WebGPU** get the same code as for an exact container. On Vulkan a driver may fuse what is not marked `precise` in any container.
 - **A metallib** has to be compiled for its container's math: for free math with `xcrun metal -fmetal-math-mode=relaxed -fmetal-math-fp32-functions=fast -fpreserve-invariance`. The library cannot tell which a metallib was compiled with, and takes it as it is on every system and GPU. Without the last flag Metal ignores the mark on a position, in exact math too.
 
-A library older than the word `"math"` refuses a container that it frees with `mrhi_errorVersion`. One that only `"d3d12_math"` frees loads there too, with its free code. Exact containers keep their bytes and load in both.
-
 ### Loading
 
-`mrhiCreateShader` takes the container's bytes, 8-byte aligned, and checks every one as hostile input, so a damaged or hostile file is refused with `mrhi_errorFormat`, never read past its end. Bad bytes count no misuse, since a correct program can load them from content; NULL or misaligned bytes are `mrhi_errorInvalid` and count one. It also refuses, as unsupported, a container that needs what the device lacks: limits, 16-bit floats, 64-bit integers, subgroups, multiview or heaps; and, on every device, one with subgroup operations over clusters. `mrhiShader_GetInfo` reads the reflection back. The bytes may be freed once the call returns.
+`mrhiCreateShader` takes the container's bytes, 8-byte aligned, and checks every one as hostile input, so a damaged or hostile file is refused with `mrhi_errorFormat`, never read past its end. Bad bytes count no misuse, since a correct program can load them from content; NULL or misaligned bytes are `mrhi_errorInvalid` and count one. A container cooked by the tools of another release, whose format is another, is `mrhi_errorVersion`, and the device's [diagnostic](troubleshooting.md) says which release cooks the current one: cook your shaders again when you take a release that raises the format. It also refuses, as unsupported, a container that needs what the device lacks: limits, 16-bit floats, 64-bit integers, subgroups, multiview or heaps; and, on every device, one with subgroup operations over clusters. `mrhiShader_GetInfo` reads the reflection back. The bytes may be freed once the call returns.
 
 ## Pipelines
 

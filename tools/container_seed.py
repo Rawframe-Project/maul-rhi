@@ -118,9 +118,37 @@ MINIMAL = {
          "access": "read_only", "format": "rgba8_unorm", "view_dimension": "3d"},
     ]}, (), True),
     "min_free_math": ({"math": "free", "entries": [VERTEX, FRAGMENT]}, (), True),
+    "min_pairs": ({"entries": [dict(COMPUTE, name="a"), dict(COMPUTE, name="b")], "bindings": [
+        {"table": 0, "slot": 0, "kind": "sampled_texture", "stages": ["compute"],
+         "sample_type": "float", "view_dimension": "2d"},
+        {"table": 0, "slot": 1, "kind": "sampled_texture", "stages": ["compute"],
+         "sample_type": "depth", "view_dimension": "2d"},
+        {"table": 0, "slot": 2, "kind": "sampler", "stages": ["compute"], "sampler": "filtering"},
+        {"table": 0, "slot": 3, "kind": "sampler", "stages": ["compute"], "sampler": "comparison"},
+        {"table": 0, "slot": 4, "kind": "sampler", "stages": ["compute"],
+         "sampler": "non_filtering"},
+    ]}, (), False),
     "min_msl_only": ({"entries": [VERTEX, FRAGMENT]}, (), True),
     "min_dxil_only": ({"entries": [VERTEX, FRAGMENT]}, (), True),
     "min_metallib_only": ({"entries": [COMPUTE]}, (), True),
+}
+
+# Seeds whose WGSL reads textures through samplers, which the container's
+# section of sampled pairs then names: two entries, a texture read through two
+# samplers, and one sampler that reads two textures.
+READS = {
+    "min_pairs": """@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var d: texture_depth_2d;
+@group(0) @binding(2) var s: sampler;
+@group(0) @binding(3) var c: sampler_comparison;
+@group(0) @binding(4) var n: sampler;
+@compute @workgroup_size(1) fn a() {
+    _ = textureSampleLevel(t, s, vec2f(0), 0);
+    _ = textureSampleLevel(t, n, vec2f(0), 0);
+    _ = textureSampleCompareLevel(d, c, vec2f(0), 0);
+}
+@compute @workgroup_size(1) fn b() { _ = textureSampleLevel(d, n, vec2f(0), 0); }
+""",
 }
 
 # Seeds that carry the code of one native API only: a container may
@@ -225,7 +253,8 @@ def minimal(enums):
         ranges = RANGES.get(name, ranges)
         blobs = {e["name"]: dxil(e, ranges) for e in entries}
         without = WITHOUT.get(name)
-        data = mrhi_container.build(code, None if bare else wgsl(entries), reflection, enums,
+        text = READS[name].encode() if name in READS else wgsl(entries)
+        data = mrhi_container.build(code, None if bare else text, reflection, enums,
                                     msl=msl(entries) if native and without != "msl" else None,
                                     metallib=METALLIBS.get(name),
                                     dxil=blobs if (native or ranges) and without != "dxil"
