@@ -5,6 +5,19 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.52.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.3...v0.52.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* **shader:** every shader container cooked before this release is refused with `mrhi_errorVersion`, exact or free. Cook all shaders again with this release's tools: those a program ships, those a game keeps for its own materials, and any cache of cooked containers on a player's disk, whose key has to hold the release or the container's format. Pipelines kept by a container's digest are built once more. A cook of your own writes version 6 and names every texture an entry reads through a sampler (section 17 in `docs/user/shader-container-format.md`). A program that reads a filtering sampler's texture as anything but `float`, or a comparison sampler's as anything but `depth`, makes the sampler non-filtering or loads the texture without one.
+
+### Added
+
+* **shader:** offer free float math on Direct3D 12 ([#884](https://github.com/Rawframe-Project/maul-rhi/issues/884)) ([b48fb1f](https://github.com/Rawframe-Project/maul-rhi/commit/b48fb1f7e9907cf8f205b6f4ddc5227b5287ac2e)), refs [#883](https://github.com/Rawframe-Project/maul-rhi/issues/883)
+* **shader:** refuse a wrong texture and sampler pair from any cook ([#887](https://github.com/Rawframe-Project/maul-rhi/issues/887)) ([1797175](https://github.com/Rawframe-Project/maul-rhi/commit/1797175e13d3eabfaadf2f6c660e3b44dc872fe2)), refs [#745](https://github.com/Rawframe-Project/maul-rhi/issues/745)
+* **tools:** find the free operation a wrong picture comes from ([#889](https://github.com/Rawframe-Project/maul-rhi/issues/889)) ([434fede](https://github.com/Rawframe-Project/maul-rhi/commit/434fedec660ec18dc4b2ef565bc555a3a9096ef5)), refs [#883](https://github.com/Rawframe-Project/maul-rhi/issues/883)
+
 ## [0.51.3](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.2...v0.51.3) (2026-12-28)
 
 One mend for Metal. No function changes and nothing has to be cooked again, so a program
