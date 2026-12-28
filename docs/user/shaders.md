@@ -81,7 +81,7 @@ By default the math of a container is **exact**: the cook and the drivers keep e
 
 **What it keeps.**
 
-- **Invariant positions.** Two vertex entries that compute the same position from the same inputs by the same terms land on the same depth, when both mark it invariant (`@invariant` in WGSL, `invariant gl_Position` in GLSL) and both are of the same math. A pass that tests depth for equal after a pass of its own needs that mark; without it free math may tear the two apart. An exact entry and a free one do not agree, marked or not: on an Apple M5 Pro 743,611 of 1,048,576 positions differed. So cook the programs of such a pair with the same word.
+- **Invariant positions.** Two vertex entries that compute the same position from the same inputs by the same terms land on the same depth, when both mark it invariant (`@invariant` in WGSL, `invariant gl_Position` in GLSL) and both are of the same math. A pass that tests depth for equal after a pass of its own needs that mark, such as the light after a pass that writes depth alone; without it free math may tear the two apart. The library's own test of this holds with the mark on Metal and on Direct3D 12, and fails without it on an Apple M5 Pro, on an integrated Radeon and on Microsoft's software adapter. `precise` on the position and all it is made of does the same on Direct3D 12. An exact entry and a free one do not agree, marked or not: on an Apple M5 Pro 743,611 of 1,048,576 positions differed. So cook the programs of such a pair with the same word.
 - **NaN and infinity on Metal.** The library never picks a Metal mode in which the compiler may assume that there are none. Apple's Metal Shading Language Specification (version 4.1, section 1.6.3) says of the relaxed mode that it "honors INFs and NaNs", and of the fast functions that "starting with Apple GPU Family 4, the math functions honor INF and NaN". What the fast `clamp` and `saturate` give for a NaN it leaves undefined (section 6.3), and SPIRV-Cross writes the fast `clamp`, `min` and `max` in exact math too. Vulkan and WebGPU promise to keep neither value, whichever the math. On Direct3D 12 a driver may take an infinity less itself for 0, as AMD's 24.10.24 does, in exact math too.
 - **What you mark `precise`.** The operations that make such a value stay exact on Direct3D 12, and on Vulkan as in any container.
 
@@ -89,7 +89,7 @@ By default the math of a container is **exact**: the cook and the drivers keep e
 
 - **Not `v != v`.** The compiler drops it, for a value just loaded and for a `precise` one too. An `x - x` it makes 0.
 - **`isnan(v)`, `isinf(v)` or the bits,** `(floatBitsToUint(v) & 0x7fffffffu) > 0x7f800000u`. The compiler keeps both, and comparisons that a NaN fails, such as `!(v > 0.5)`.
-- **Mark `precise` what the test looks at,** when the shader computes it: `precise float v = a * b;`. No driver tried drops these tests without it, but the mark is what forbids it, for a test of the bits as well. A value read from a buffer or a texture needs none.
+- **Mark `precise` what the test looks at,** when the shader computes it: `precise float v = a * b;`. Without it these tests held on the three adapters tried, an RTX 5080, an integrated Radeon and Microsoft's software adapter, but nothing guarantees that, for a test of the bits either. Only the mark does. A value read from a buffer or a texture needs none.
 
 **What it does on each driver.**
 
