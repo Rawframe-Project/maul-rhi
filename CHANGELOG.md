@@ -5,6 +5,65 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.52.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.3...v0.52.0) (2026-12-29)
+
+Every shader container has to be cooked again. In return the library now refuses, on every
+driver, a shader that a browser would refuse for the way it samples a texture. And a shader
+can have free float math on Direct3D 12, if it asks for it.
+
+### ⚠ BREAKING CHANGES
+
+* **Containers cooked before this release are refused** with `mrhi_errorVersion`, those of
+  exact and of free math alike. Cook them all again with this release's tools:
+  * the containers your program ships;
+  * the ones a game keeps for its own materials;
+  * any cache of cooked containers on a player's disk. Put the release of Maul RHI that
+    cooked into the cache's key, so that this happens by itself.
+
+  With `budgets.diagnostics` above 0, the device records the new
+  `mrhi_diagnosticShaderContainerVersion`, whose text says which release's tools to use.
+* **If you write containers with a cook of your own:** the format is version 6. Name every
+  texture an entry reads through a sampler, in section 17
+  ([the format's page](https://github.com/Rawframe-Project/maul-rhi/blob/v0.52.0/docs/user/shader-container-format.md#sampled-pairs)).
+  The library cannot see a pair you leave out.
+* **Our cook refuses one mistake more:** a comparison sampler on a texture whose sample type
+  is not `depth`.
+
+### Added
+
+* **A shader that samples a texture wrongly is refused everywhere**
+  ([#745](https://github.com/Rawframe-Project/maul-rhi/issues/745)). WebGPU lets a filtering
+  sampler read only textures of the sample type `float`. Our cook has checked that since
+  0.43.0, but a container from another cook could break the rule, draw on every native
+  driver and fail in a browser. `mrhiCreateShader` now answers `mrhi_errorFormat`. Make the
+  sampler non-filtering, or load the texture without one.
+* **Free float math on Direct3D 12**
+  ([#883](https://github.com/Rawframe-Project/maul-rhi/issues/883)). Put
+  `"d3d12_math": "free"` into a container's reflection, and its DXIL is compiled without
+  DXC's `-Gis`. It is off unless you ask, and apart from `"math"`, which stays Metal's.
+  * In one view of a game at 3840 by 2160 on an RTX 5080, a picture took 5.22 ms with all
+    programs free and 5.47 ms with exact math: 4.4 % less, give or take 1.5. We have no
+    time from another card.
+  * Free a container only after you compared its pictures, exact and free, on a card of
+    each maker. On an RTX 5080 it brought out a fault in NVIDIA's compiler, in one line of
+    an engine's shadows.
+  * [The guide](https://github.com/Rawframe-Project/maul-rhi/blob/v0.52.0/docs/user/shaders.md#float-math-exact-or-free)
+    says what may change, how to test for a NaN, and how to find the line when a picture
+    goes wrong. The new `tools/dxil_marks.py` helps with that on Windows.
+
+### If your build runs the cook's tools itself
+
+* Free DXIL is written as `NAME.free.dxil`, exact DXIL as `NAME.dxil` as before.
+* `mrhi_container.py --tools` prints one line more, `tool dxc flags of free math`.
+
+### For drivers built outside the tree
+
+* The driver interface is version 35, for the new diagnostic code. Nothing else changes for a
+  driver, but it has to be built against this release.
+* The conformance suite has no new case, but `binding.free_math` asks for more of a Metal or
+  Direct3D 12 driver. It now also runs a container of exact math, which has to find a NaN and
+  an infinity and keep the order of a sum.
+
 ## [0.51.3](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.2...v0.51.3) (2026-12-28)
 
 One mend for Metal. No function changes and nothing has to be cooked again, so a program
