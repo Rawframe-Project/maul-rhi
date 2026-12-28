@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sirac Ozmen
+//
+// The exact_kernel container's compute entry "cs": free_kernel.comp's tests in
+// a container whose float math is exact, where nothing needs a mark, and
+// where a NaN is also found by what it alone is not: equal to itself.
+
+#version 450
+
+layout(local_size_x = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer Values
+{
+    float given[6];
+    uint nans;
+    uint infinities;
+    float sum;
+    uint made;
+    uint spare[2];
+};
+
+bool nanByBits(float value)
+{
+    return (floatBitsToUint(value) & 0x7fffffffu) > 0x7f800000u;
+}
+
+bool infiniteByBits(float value)
+{
+    return (floatBitsToUint(value) & 0x7fffffffu) == 0x7f800000u;
+}
+
+void main()
+{
+    uint nan = 0u;
+    uint infinite = 0u;
+    for (int i = 0; i < 6; ++i)
+    {
+        nan |= isnan(given[i]) ? 1u << i : 0u;
+        nan |= nanByBits(given[i]) ? 256u << i : 0u;
+        nan |= given[i] != given[i] ? 65536u << i : 0u;
+        infinite |= isinf(given[i]) ? 1u << i : 0u;
+        infinite |= infiniteByBits(given[i]) ? 256u << i : 0u;
+    }
+    nans = nan;
+    infinities = infinite;
+    sum = (given[2] + given[3]) - given[3];
+    // An infinity times zero, and times one.
+    float product = given[1] * given[4];
+    float large = given[1] * given[2];
+    made = (isnan(product) ? 1u : 0u) | (nanByBits(product) ? 2u : 0u) |
+           (!(product > 0.5) ? 4u : 0u) | (!(product >= 0.0 && product <= 1.0) ? 8u : 0u) |
+           (isinf(large) ? 16u : 0u) | (infiniteByBits(large) ? 32u : 0u) |
+           (product != product ? 64u : 0u);
+}

@@ -75,25 +75,50 @@ By default the math of a container is **exact**: the cook and the drivers keep e
 | Exact | 23.4 | 43.9 |
 | Free | 14.2 | 21.4 |
 
-`"math": "free"` in a container's reflection frees it, for all its entry points. All three tools of the cook read that word, so make the MSL and the container from the same file. Put shaders whose bits matter in containers of their own.
+Two words in a container's reflection free it, each for all its entry points:
+
+- **`"math": "free"`** frees it on Metal. The container says so, and the Metal driver compiles by it.
+- **`"d3d12_math": "free"`** frees it on Direct3D 12, whose code is compiled at the cook. The container does not say it.
+
+Neither word speaks for the other, so a shader is freed on Direct3D 12 only where its author asks for it. **Try the pictures there first, on a card of each maker.** Free math goes further on Direct3D 12 than on Metal: its compiler also takes for granted that no operation meets a NaN or an infinity.
+
+All three tools of the cook read the words, so make the MSL, the DXIL and the container from the same file. No header of DXIL says which of the two kinds it is, and neither the writer nor the library looks at the operations, so neither can refuse the wrong one by its code. The file's name does it for the cook: free DXIL is `NAME.free.dxil` and exact is `NAME.dxil`, and the writer refuses an entry that has only the other kind. `tools/mrhi_dxil.py` removes an entry's file of the other kind when it writes its own. Put shaders whose bits matter in containers of their own.
 
 **What free math may change.** A compiler may regroup terms, fuse a multiply and an add, divide by way of a reciprocal, drop the sign of a zero and use less exact functions. So a result may differ from the exact one, between cards, between drivers, and between two pipelines that spell the same term. Mostly it is the last bits. A result that lives from the order of its terms may be another altogether: `(1.0 + 1e8) - 1e8` is 0 as written and 1 regrouped. In three still pictures of that game at most 33 of 2 million pixels differed by more than 2 of 255.
 
 **What it keeps.**
 
-- **Invariant positions.** Two vertex entries that compute the same position from the same inputs by the same terms land on the same depth, when both mark it invariant (`@invariant` in WGSL, `invariant gl_Position` in GLSL) and both are of the same math. A pass that tests depth for equal after a pass of its own needs that mark; without it free math may tear the two apart. An exact entry and a free one do not agree, marked or not: on an Apple M5 Pro 743,611 of 1,048,576 positions differed. So cook the programs of such a pair with the same word.
-- **NaN and infinity on Metal.** The library never picks a mode in which a compiler may assume that there are none. Apple's Metal Shading Language Specification (version 4.1, section 1.6.3) says of the relaxed mode that it "honors INFs and NaNs", and of the fast functions that "starting with Apple GPU Family 4, the math functions honor INF and NaN". What the fast `clamp` and `saturate` give for a NaN it leaves undefined (section 6.3), and SPIRV-Cross writes the fast `clamp`, `min` and `max` in exact math too. Vulkan and WebGPU promise to keep neither value, whichever the math. On Direct3D 12 a driver may take an infinity less itself for 0, as AMD's 24.10.24 does.
+- **Invariant positions.** Two vertex entries that compute the same position from the same inputs by the same terms land on the same depth, when both mark it invariant (`@invariant` in WGSL, `invariant gl_Position` in GLSL) and both are of the same math. A pass that tests depth for equal after a pass of its own needs that mark, such as the light after a pass that writes depth alone; without it free math may tear the two apart. The library's own test of this holds with the mark on Metal and on Direct3D 12, and fails without it on an Apple M5 Pro, on an integrated Radeon and on Microsoft's software adapter. `precise` on the position and all it is made of does the same on Direct3D 12. An exact entry and a free one do not agree, marked or not: on an Apple M5 Pro 743,611 of 1,048,576 positions differed. So cook the programs of such a pair with the same words. When you change a word, cook both again.
+- **NaN and infinity on Metal.** The library never picks a Metal mode in which the compiler may assume that there are none. Apple's Metal Shading Language Specification (version 4.1, section 1.6.3) says of the relaxed mode that it "honors INFs and NaNs", and of the fast functions that "starting with Apple GPU Family 4, the math functions honor INF and NaN". What the fast `clamp` and `saturate` give for a NaN it leaves undefined (section 6.3), and SPIRV-Cross writes the fast `clamp`, `min` and `max` in exact math too. Vulkan and WebGPU promise to keep neither value, whichever the math. On Direct3D 12 a driver may take an infinity less itself for 0, as AMD's 24.10.24 does, in exact math too.
+- **What you mark `precise`.** The adds and multiplies that make such a value stay as written on Direct3D 12, and on Vulkan as in any container. On Direct3D 12 the mark goes back over **everything in the entry that feeds the value**: three marked values in one large pixel shader made two thirds of its operations exact again, and its code as long as the exact one's. So mark as little as you can, or leave such a shader exact. On Metal, SPIRV-Cross puts each of them in a function that the compiler does not optimize, so they are not fused or regrouped, which costs time; divisions and functions such as `sqrt` stay free there.
 
-**What it does on each driver.**
+**See that the mark arrives.** Not every compiler writes it into the SPIR-V. The Slang of the Vulkan SDK this release pins, 2026.1, drops `precise` without a word; Slang 2026.19 and glslang write it. `spirv-dis` shows it as `OpDecorate %x NoContraction` on the operation. In the DXIL, `dxc -dumpbin` shows it in two ways: an add, a multiply, a division or a comparison that is free has the word `fast`, while a call, such as `Sqrt`, `Dot3` or `FMad`, has `!dx.precise` where it is exact and nothing where it is free.
+
+**Testing for a NaN or an infinity in free math.** Direct3D 12's compiler marks each operation of free math as one that meets neither. So write such a test like this:
+
+- **Not `v != v` or `v == v`.** The compiler takes the first for false and the second for true, for a value just loaded and for a `precise` one too. An `x - x` it makes 0.
+- **`isnan(v)`, `isinf(v)` or the bits,** `(floatBitsToUint(v) & 0x7fffffffu) > 0x7f800000u`. The compiler keeps both.
+- **Not a comparison.** `v > 0.5` carries the mark too, so what it answers for a NaN is not promised. Test first, then compare.
+- **Mark `precise` what the test looks at,** when the shader computes it: `precise float v = a * b;`. Without it the tests by name and by the bits held on the three adapters tried, an RTX 5080, an integrated Radeon and Microsoft's software adapter, but nothing guarantees that, for a test of the bits either. Only the mark does. A value read from a buffer or a texture needs none.
+- **Not in WGSL.** It has neither `isnan` nor `precise`. A shader written in it that tests for these values stays exact.
+
+**When a picture is wrong with free math on one card alone,** the driver may be at fault and not your shader: free math leads its compiler down other paths. In an engine, soft shadows went dark on a GeForce RTX 5080 with NVIDIA's driver 617.14, and there only. The line was `pow(pow(a, 0.25), b)`. Free math let the compiler take the logarithm and the power between the two away, which is right, and NVIDIA's compiler made wrong code of what was left. The same DXIL with the step taken away by hand and every operation exact was wrong on that card too, and right on a Radeon and on Microsoft's software adapter. `sqrt(sqrt(a))` for the inner power was right everywhere, and cheaper. A second fault on the same card, in other shaders of that engine, is not traced yet. So free a container only after you compared its pictures, exact and free, on a card of each maker you ship for. To find such a place:
+
+1. Cook one container at a time as exact, with the others free, until the picture is right. That names the container within minutes.
+2. In that container, mark values `precise` from its end backwards, or halve its entries, until you have the line. A mark reaches back over all that feeds it, so where the picture turns right is where to begin to look, not yet the place.
+3. Write that line otherwise, or leave the container exact.
+
+**What it does on each driver.** On Metal by `"math"`, on Direct3D 12 by `"d3d12_math"`:
 
 - **Metal** on macOS 15 and iOS 18 and later compiles free MSL in its relaxed mode with its fast functions, on Apple's own GPUs. Numbers too small for the normal form may be flushed to zero in either math (section 8.1).
 - **Metal on a Mac with another GPU** compiles it as exact, since Apple describes the relaxed mode for its own GPUs alone.
 - **Metal before those** has only fast math, which assumes that there is no NaN, or none of it. So the MSL of a free container is compiled as exact there: right, and as slow as that of an exact one.
 - **Neither of these two** gives a free container the bits of an exact one. Its MSL lacks the pragma that keeps a multiply and an add apart, so Metal may still fuse them.
-- **Direct3D 12, Vulkan and WebGPU** get the same code as for an exact container today. On Vulkan a driver may fuse what is not marked `precise` in any container.
+- **Direct3D 12** gets DXIL compiled without `-Gis` where `"d3d12_math"` is free, and the same as an exact container's where only `"math"` is. The compiler then regroups and folds, and the driver may fuse a multiply and an add, as NVIDIA's and AMD's do.
+- **Vulkan and WebGPU** get the same code as for an exact container. On Vulkan a driver may fuse what is not marked `precise` in any container.
 - **A metallib** has to be compiled for its container's math: for free math with `xcrun metal -fmetal-math-mode=relaxed -fmetal-math-fp32-functions=fast -fpreserve-invariance`. The library cannot tell which a metallib was compiled with, and takes it as it is on every system and GPU. Without the last flag Metal ignores the mark on a position, in exact math too.
 
-A library older than this choice refuses a free container with `mrhi_errorVersion`. Exact containers keep their bytes and load in both.
+A library older than the word `"math"` refuses a container that it frees with `mrhi_errorVersion`. One that only `"d3d12_math"` frees loads there too, with its free code. Exact containers keep their bytes and load in both.
 
 ### Loading
 

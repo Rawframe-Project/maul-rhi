@@ -35,6 +35,7 @@
 #include "shaders/depth_read_container.h"
 #include "shaders/discards_container.h"
 #include "shaders/dual_container.h"
+#include "shaders/exact_kernel_container.h"
 #include "shaders/f16_container.h"
 #include "shaders/free_container.h"
 #include "shaders/free_kernel_container.h"
@@ -5486,22 +5487,25 @@ static void CheckInvariantPosition(mrhiDevice* device)
           "destroyed");
 }
 
-// A container whose float math is free: its invariant positions agree. A kernel
-// of it finds the NaN and the infinity it is given on Metal and Direct3D 12,
-// and on Metal the NaN it makes of an infinity less itself. Direct3D 12 drivers
-// may take that for 0 whatever the DXIL says, as AMD's 24.10.24 does; Vulkan
-// and WebGPU promise neither value.
-static void CheckFreeMath(mrhiDevice* device, mrhiDriverKind driver)
+// What a kernel of a container finds of the values it is given: a NaN, an
+// infinity, 1, 1e8, 0 and 0.5.
+typedef struct FloatsFound
 {
-    const bool given = driver == mrhi_driverMetal || driver == mrhi_driverD3d12;
-    const bool made = driver == mrhi_driverMetal;
-    CheckInvariantPosition(device);
+    uint32_t given[6];
+    uint32_t nans;
+    uint32_t infinities;
+    uint32_t sum;
+    uint32_t made;
+    uint32_t spare[2];
+} FloatsFound;
+
+static FloatsFound LookAtFloats(mrhiDevice* device, const uint8_t* bytes, size_t count)
+{
     mrhiShaderId shader = {0};
-    const mrhiComputePipelineId pipeline =
-        MakeTables(device, s_free_kernelContainer, sizeof(s_free_kernelContainer), &shader);
+    const mrhiComputePipelineId pipeline = MakeTables(device, bytes, count, &shader);
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     mrhiBufferDef def = mrhiDefaultBufferDef();
-    def.size = 32;
+    def.size = sizeof(FloatsFound);
     mrhiResourceId values = {0};
     CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
               mrhiDeclareBuffer(device, &def, &values) == mrhi_success,
@@ -5515,12 +5519,12 @@ static void CheckFreeMath(mrhiDevice* device, mrhiDriverKind driver)
         passes[i] = CopyPass(device, &uses[i], 1);
     }
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
-    // A NaN, an infinity, 1 and 1e8.
-    static const uint32_t kGiven[8] = {0x7FC00000u, 0x7F800000u, 0x3F800000u, 0x4CBEBC20u};
+    static const FloatsFound kGiven = {
+        .given = {0x7FC00000u, 0x7F800000u, 0x3F800000u, 0x4CBEBC20u, 0u, 0x3F000000u}};
     const mrhiBinding binding = {.resource = values, .size = MRHI_WHOLE_SIZE};
     mrhiRequestId request = {0};
     CHECK(mrhiPass_Begin(device, passes[0]) == mrhi_success &&
-              mrhiPass_WriteBuffer(device, passes[0], values, 0, kGiven, sizeof(kGiven)) ==
+              mrhiPass_WriteBuffer(device, passes[0], values, 0, &kGiven, sizeof(kGiven)) ==
                   mrhi_success &&
               mrhiPass_End(device, passes[0]) == mrhi_success &&
               mrhiPass_Begin(device, passes[1]) == mrhi_success &&
@@ -5534,19 +5538,41 @@ static void CheckFreeMath(mrhiDevice* device, mrhiDriverKind driver)
               mrhiPass_End(device, passes[2]) == mrhi_success,
           "looked at");
     Finish(device, 1);
-    uint32_t found[8] = {0};
+    FloatsFound found = {0};
     size_t taken = 0;
-    CHECK(mrhiRequest_TakeReadback(device, request, found, sizeof(found), &taken) == mrhi_success &&
+    CHECK(mrhiRequest_TakeReadback(device, request, &found, sizeof(found), &taken) ==
+                  mrhi_success &&
               taken == sizeof(found),
           "what it found");
-    CHECK(!s_runs || !given || ((found[4] & 15) == 1 && found[5] == 2),
-          "the NaN and the infinity given");
-    CHECK(!s_runs || !made || found[4] == 17, "the NaN made of an infinity");
-    // (1 + 1e8) - 1e8: 0 as written, 1 regrouped.
-    CHECK(!s_runs || found[6] == 0 || found[6] == 0x3F800000u, "a sum in either order");
     CHECK(mrhiDestroyComputePipeline(device, pipeline) == mrhi_success &&
               mrhiDestroyShader(device, shader) == mrhi_success,
           "destroyed");
+    return found;
+}
+
+// A container whose float math is free: its invariant positions agree. A kernel
+// of it finds the NaN and the infinity it is given and those it makes, where
+// their terms are marked precise, on Metal and Direct3D 12, and on Metal a NaN
+// it makes without the mark; Vulkan and WebGPU promise neither value. The same
+// kernel in exact math needs no mark on either, and keeps the order of a sum.
+static void CheckFreeMath(mrhiDevice* device, mrhiDriverKind driver)
+{
+    const bool kept = driver == mrhi_driverMetal || driver == mrhi_driverD3d12;
+    CheckInvariantPosition(device);
+    FloatsFound found =
+        LookAtFloats(device, s_free_kernelContainer, sizeof(s_free_kernelContainer));
+    CHECK(!s_runs || !kept || (found.nans == 0x101 && found.infinities == 0x202),
+          "the NaN and the infinity given to free math");
+    CHECK(!s_runs || !kept || (found.made & 63) == 63, "those that free math makes");
+    CHECK(!s_runs || driver != mrhi_driverMetal || (found.made & 64) != 0,
+          "the NaN that free math makes without the mark");
+    // (1 + 1e8) - 1e8: 0 as written, 1 regrouped.
+    CHECK(!s_runs || found.sum == 0 || found.sum == 0x3F800000u, "a sum in either order");
+    found = LookAtFloats(device, s_exact_kernelContainer, sizeof(s_exact_kernelContainer));
+    CHECK(!s_runs || !kept || (found.nans == 0x10101 && found.infinities == 0x202),
+          "the NaN and the infinity given to exact math");
+    CHECK(!s_runs || !kept || found.made == 127, "those that exact math makes");
+    CHECK(!s_runs || !kept || found.sum == 0, "a sum in the order it is written");
 }
 
 // Three passes in a row that sample the second mip or layer of a depth

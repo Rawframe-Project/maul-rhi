@@ -12,6 +12,7 @@
 # reads anything, and tools/mrhi_msl.py another spirv-cross but not
 # another DXC, which it does not run; `tools/mrhi_container.py --tools`
 # prints the pins as the committed headers' stamps name them.
+# tools/mrhi_dxil.py leaves no DXIL of the other float math in its folder.
 # tools/fetch_shader_tools.py keeps a download whose SHA-256 is the
 # pinned one and removes one whose is not, and from a Linux SDK unpacks
 # only the tools and DXC's library, refusing a link out of its folder.
@@ -180,11 +181,22 @@ expect(stopped is not None and stopped.startswith("mrhi_msl: "),
        "mrhi_msl.py refuses another spirv-cross")
 expect(run_main(msl, other_dxc) is None, "mrhi_msl.py runs no DXC, so takes any")
 
+for free, kept in ((True, ".free.dxil"), (False, ".dxil")):
+    with tempfile.TemporaryDirectory() as folder:
+        for name in ("vs", "fs", "other"):
+            for suffix in (".dxil", ".free.dxil"):
+                with open(os.path.join(folder, name + suffix), "wb"):
+                    pass
+        dxil.remove_other_math(dxil.load_writer(), folder, [{"name": "vs"}, {"name": "fs"}], free)
+        left = sorted(os.listdir(folder))
+        expect(left == sorted(["vs" + kept, "fs" + kept, "other.dxil", "other.free.dxil"]),
+               f"the other math's DXIL of the entries is removed, and no other file: {left}")
+
 printed = io.StringIO()
 with contextlib.redirect_stdout(printed):
     status = load("mrhi_container").main(["--tools"])
 lines = printed.getvalue().splitlines()
-expect(status == 0 and lines == shader_tools.pin_lines(dxil.DXC_FLAGS),
+expect(status == 0 and lines == shader_tools.pin_lines(dxil.DXC_FLAGS, dxil.FREE_DXC_FLAGS),
        "mrhi_container.py --tools prints the pins")
 stamped = set()
 for header in glob.glob(os.path.join(ROOT, "test", "shaders", "*_container.h")):
