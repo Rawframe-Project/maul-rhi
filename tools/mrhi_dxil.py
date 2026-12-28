@@ -16,23 +16,25 @@
 # does not size anything with is defined as a read of b1 of space 5, where the
 # driver writes the pipeline's values; a fixed one keeps its default. DXC
 # compiles each entry for SHADER_MODEL, 6.1 for one reading the view index, 6.2
-# with 16-bit types for a module declaring Float16, to DIR/NAME.dxil, or DIR/NAME.free.dxil for free math, without
-# reflection or debug data, and with the float math as the source writes it
-# (DXC_FLAGS). Loads a loop would read too late are copied first
-# (tools/spirv_loads.py), and a function of the shader's named like one of
-# HLSL's, which DXC would call in its place, gets another name, as does any
-# name that hides one its HLSL needs (tools/shader_names.py). HLSL that reads a
-# loop's variable after its continue block has stepped it is refused
-# (stale_reads). spirv-cross and dxc must be on the path, each the one this
-# release pins (tools/shader_tools.py), or the script refuses to run.
+# with 16-bit types for a module declaring Float16, to DIR/NAME.dxil, or
+# DIR/NAME.free.dxil for free math, without reflection or debug data, and with
+# the float math as the source writes it (DXC_FLAGS). Loads a loop would read
+# too late are copied first (tools/spirv_loads.py), and a function of the
+# shader's named like one of HLSL's, which DXC would call in its place, gets
+# another name, as does any name that hides one its HLSL needs
+# (tools/shader_names.py). HLSL that reads a loop's variable after its continue
+# block has stepped it is refused (stale_reads). spirv-cross and dxc must be on
+# the path, each the one this release pins (tools/shader_tools.py), or the
+# script refuses to run.
 #
 # A container whose math is free ("math": "free" in the reflection) is
 # compiled without -Gis (FREE_DXC_FLAGS). DXC then regroups and folds, drops
-# `v != v` as a test for a NaN, and marks each operation fast, by which a driver
-# may fuse a product and a sum. Operations SPIR-V marks NoContraction (GLSL's
+# `v != v` and `v == v` as tests for a NaN, and marks each operation fast, by
+# which a driver may fuse a product and a sum. Operations SPIR-V marks NoContraction (GLSL's
 # and Slang's `precise`) stay exact, and so do positions marked invariant.
 # The two kinds of DXIL cannot be told apart by their bytes, so their files
-# have other names, and the writer takes only its own math's.
+# have other names, and the writer takes only its own math's. A run removes
+# the other math's file of each entry, which an earlier shader may have made.
 #
 # usage: mrhi_dxil.py SPIRV REFLECTION DIR
 
@@ -193,6 +195,17 @@ def stale_reads(source):
     return found
 
 
+def remove_other_math(writer, folder, entries, free):
+    """Removes each entry's DXIL of the other math from the folder: it may be
+    of the shader as it was before, and a cook that goes back to that math
+    without making its DXIL again would take it."""
+    for entry in entries:
+        if os.path.basename(entry["name"]) == entry["name"]:
+            path = os.path.join(folder, entry["name"] + writer.dxil_suffix(not free))
+            if os.path.exists(path):
+                os.remove(path)
+
+
 def run(command, what):
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
@@ -227,6 +240,7 @@ def main():
         print(f"mrhi_dxil: {error}", file=sys.stderr)
         return 1
     os.makedirs(folder, exist_ok=True)
+    remove_other_math(writer, folder, entries, free)
     with tempfile.TemporaryDirectory() as work:
         try:
             for entry in entries:

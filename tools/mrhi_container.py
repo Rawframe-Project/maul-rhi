@@ -999,7 +999,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="mrhi_container.py")
     parser.add_argument("--msl", metavar="DIR", help="each entry's MSL, in DIR/NAME.metal")
     parser.add_argument("--metallib", metavar="FILE", help="a Metal library of every entry")
-    parser.add_argument("--dxil", metavar="DIR", 
+    parser.add_argument("--dxil", metavar="DIR",
                         help="each entry's DXIL, in DIR/NAME.dxil, or DIR/NAME.free.dxil for "
                              "free math")
     parser.add_argument("--device-has", metavar="CAPABILITY", action="append", default=[],
