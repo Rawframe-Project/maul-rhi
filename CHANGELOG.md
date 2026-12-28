@@ -41,6 +41,9 @@ can have free float math on Direct3D 12, if it asks for it.
   ([#883](https://github.com/Rawframe-Project/maul-rhi/issues/883)). Put
   `"d3d12_math": "free"` into a container's reflection, and its DXIL is compiled without
   DXC's `-Gis`. It is off unless you ask, and apart from `"math"`, which stays Metal's.
+  * In one view of a game at 3840 by 2160 on an RTX 5080, a picture took 5.22 ms with all
+    programs free and 5.47 ms with exact math: 4.4 % less, give or take 1.5. We have no
+    time from another card.
   * Free a container only after you compared its pictures, exact and free, on a card of
     each maker. On an RTX 5080 it brought out a fault in NVIDIA's compiler, in one line of
     an engine's shadows.
