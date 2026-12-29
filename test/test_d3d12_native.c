@@ -1055,6 +1055,42 @@ static mrhiResult SubmitCounts(mrhiDevice* device, mrhiBufferId counts,
     return mrhiDevice_SubmitFrame(device, &token);
 }
 
+// What a compute pipeline's creation answers on a device lost a moment before,
+// or the program's own build of one made in time.
+static mrhiResult PipelineOfLost(mrhiDevice* device, ID3D12Device* native, bool built)
+{
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_noopContainer;
+    shaderDef.byteCount = sizeof(s_noopContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "a shader in time");
+    mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
+    def.shader = shader;
+    def.entry = "cs";
+    def.entryLength = 2;
+    def.build = built ? mrhi_buildByProgram : mrhi_buildAtCreation;
+    mrhiComputePipelineId pipeline = {0};
+    mrhiRequestId request = {0};
+    if (!built)
+    {
+        Remove(native);
+        return mrhiCreateComputePipeline(device, &def, &pipeline, &request);
+    }
+    CHECK(mrhiCreateComputePipeline(device, &def, &pipeline, &request) == mrhi_success,
+          "a pipeline in time");
+    Remove(native);
+    CHECK(mrhiComputePipeline_Build(device, pipeline) == mrhi_success, "its build ran");
+    mrhiDeviceNotification record;
+    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+    {
+        if (record.kind == mrhi_devicePipelineReady)
+        {
+            return record.outcome;
+        }
+    }
+    return mrhi_empty;
+}
+
 // What one call answers on a device lost a moment before, which the library has
 // not polled since.
 static mrhiResult AnswerOfLost(mrhiDevice* device, ID3D12Device* native, int call)
@@ -1081,8 +1117,16 @@ static mrhiResult AnswerOfLost(mrhiDevice* device, ID3D12Device* native, int cal
                : call == 2 ? mrhiCreateQuerySet(device, &queriesDef, &queries)
                            : mrhiDevice_ReserveMemory(device, 1 << 26, 1 << 26);
     }
-    // The first dispatch by counts makes the buffer they are guarded in.
     mrhiShaderId shader = {0};
+    if (call == 4)
+    {
+        return PipelineOfLost(device, native, false);
+    }
+    if (call == 5)
+    {
+        return PipelineOfLost(device, native, true);
+    }
+    // The first dispatch by counts makes the buffer they are guarded in.
     const mrhiComputePipelineId pipeline =
         GuardedPipeline(device, s_noopContainer, sizeof(s_noopContainer), &shader);
     CHECK(mrhiCreateBuffer(device, &bufferDef, &buffer) == mrhi_success &&
@@ -1097,14 +1141,15 @@ static mrhiResult AnswerOfLost(mrhiDevice* device, ID3D12Device* native, int cal
 // software adapter alone.
 static void CheckLostAnswers(void)
 {
-    static const char* const kCalls[] = {"a buffer", "a texture", "a query set",
-                                         "memory made ahead", "a frame"};
+    static const char* const kCalls[] = {
+        "a buffer",   "a texture",          "a query set", "memory made ahead",
+        "a pipeline", "a pipeline's build", "a frame"};
     const mrhiInstanceDef def = mrhiDefaultInstanceDef();
     mrhiInstance* instance = nullptr;
     CHECK(mrhiCreateInstance(&def, &instance) == mrhi_success, "an instance to lose devices of");
     mrhiAdapterId adapters[8];
     const mrhiAdapterId adapter = SoftwareOf(instance, adapters, SearchFor(instance, 0, adapters));
-    for (int call = 0; adapter.index1 != 0 && call < 5; ++call)
+    for (int call = 0; adapter.index1 != 0 && call < 7; ++call)
     {
         ID3D12Device* native = nullptr;
         mrhiDevice* device = OpenOn(instance, adapter, &native);
@@ -1114,6 +1159,15 @@ static void CheckLostAnswers(void)
             CHECK(mrhiDevice_GetState(device) == mrhi_deviceLost, "and the device is lost");
             mrhiDiagnostic record;
             CHECK(mrhiDevice_TakeDiagnostic(device, &record) == mrhi_empty, "no budget named");
+            // The reason D3D12 has, whichever call found the loss.
+            char message[MRHI_LOSS_MESSAGE_BYTES + 1] = {0};
+            (void)snprintf(message, sizeof(message), "HRESULT 0x%08lX",
+                           (unsigned long)ID3D12Device_GetDeviceRemovedReason(native));
+            mrhiDeviceLossReport report = {0};
+            CHECK(mrhiDevice_GetLossReport(device, &report) == mrhi_success &&
+                      report.reason == mrhi_lossRemoved && report.messageLength > 18 &&
+                      memcmp(report.message + report.messageLength - 18, message, 18) == 0,
+                  "the reason of the loss");
         }
         mrhiDestroyDevice(device);
     }

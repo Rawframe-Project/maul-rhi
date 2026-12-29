@@ -174,7 +174,7 @@ static mrhiResult CreateShader(void* self, const mrhiShaderDef* def, const mrhiC
                                uint64_t* handleOut)
 {
     D3d12Device* device = self;
-    return mrhiD3d12CreateShader(&device->pipelines, def, container, handleOut);
+    return AnswerOf(device, mrhiD3d12CreateShader(&device->pipelines, def, container, handleOut));
 }
 
 static void DestroyShader(void* self, uint64_t handle)
@@ -209,7 +209,7 @@ static mrhiResult CreateComputePipeline(void* self, const mrhiDriverComputePipel
     {
         MakeKernelFor(device, *handleOut, true);
     }
-    return status;
+    return AnswerOf(device, status);
 }
 
 static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPipeline* pipeline,
@@ -221,7 +221,7 @@ static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPip
     {
         MakeKernelFor(device, *handleOut, false);
     }
-    return status;
+    return AnswerOf(device, status);
 }
 
 static mrhiResult BuildPipeline(void* self, uint64_t handle,
@@ -234,7 +234,7 @@ static mrhiResult BuildPipeline(void* self, uint64_t handle,
     {
         MakeKernelFor(device, handle, compute != nullptr);
     }
-    return status;
+    return AnswerOf(device, status);
 }
 
 static void DestroyPipeline(void* self, uint64_t handle)
