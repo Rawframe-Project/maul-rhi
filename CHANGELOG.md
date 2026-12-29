@@ -5,6 +5,14 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.52.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.52.0...v0.52.1) (2026-12-29)
+
+
+### Fixed
+
+* **d3d12:** say that a removed device is lost, not out of memory ([#892](https://github.com/Rawframe-Project/maul-rhi/issues/892)) ([8ae386a](https://github.com/Rawframe-Project/maul-rhi/commit/8ae386ad2a2524fbe4d4ae6ec37639ba4134ed81)), refs [#891](https://github.com/Rawframe-Project/maul-rhi/issues/891)
+* **device:** keep a growing frame's transients where they are ([#897](https://github.com/Rawframe-Project/maul-rhi/issues/897)) ([7439b06](https://github.com/Rawframe-Project/maul-rhi/commit/7439b06a21fdd7864dc6c38e243647a20ac50f5c)), refs [#896](https://github.com/Rawframe-Project/maul-rhi/issues/896)
+
 ## [0.52.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.3...v0.52.0) (2026-12-29)
 
 Every shader container has to be cooked again. In return the library now refuses, on every
