@@ -69,7 +69,7 @@ A frame slot keeps the transient images and buffers of its frames (`vulkan_trans
 
 - **Nothing is noted between two uses.** The plan begins an image's first use in the undefined layout in every frame, kept or new, so the layouts it ended in do not matter. The slot's frame before has finished, as the host has seen and as the queue waits for on the timeline, so what used the memory last is done. The first transition names the stages of the use after it as those it waits for, which ties it to that wait: with no stage it could begin before.
 - **Shared memory.** Within a frame the plan marks the barriers of transients that share bytes, by their places, which a kept one has as a new one does.
-- **The blocks.** A slot's memory grows and is given back as [Direct3D 12's heaps](d3d12.md#transients) are, by the same rule. All its blocks are of one memory type: a frame whose transients take only another makes the blocks and its transients anew.
+- **The blocks.** A slot's memory grows and is given back as [Direct3D 12's heaps](d3d12.md#transients) are, by the same rule. All its blocks are of one memory type, and stay of it while a frame's transients take it, though alone they might get another. A frame whose transients take only another makes the blocks and its transients anew.
 - **Room.** A slot keeps as many as `frameResources` at most, letting those go first that were used last longest ago, and any that no frame used for 30 seconds. They lie in the blocks, so they hold no more memory of the device. A target a tile GPU keeps on chip has lazily allocated memory of its own, which is kept with it.
 - **A frame that fails** destroys the transients it took and leaves the others kept.
 

@@ -760,7 +760,8 @@ static void CheckLent(mrhiDevice* device)
 }
 
 // A frame with one kept target and one that does not take the memory type
-// of the block, whichever the adapter's images led to.
+// of the block, whichever the adapter's images led to; and then in turns
+// with one that takes both types.
 static void CheckOtherType(mrhiDevice* device)
 {
     const Shape one = {.targets = 1, .size = 64, .mips = 1};
@@ -781,7 +782,16 @@ static void CheckOtherType(mrhiDevice* device)
               s_lastType != type,
           "a block of the other type, with both made for it");
     CHECK(RunSome(device, &both, SLOTS) == 0, "both kept in it");
+    // In turns with a frame whose images take either type, and which alone
+    // would have the first: the blocks stay as they are.
+    const Shape either = {.targets = 2, .size = 80, .mips = 1, .lastSize = 112};
     s_refused = 0;
+    CHECK(RunSome(device, &either, SLOTS) == 2 * SLOTS, "a frame of either type makes its own");
+    s_refused = 1u << type;
+    CHECK(RunSome(device, &both, SLOTS) == 0, "one of the other type finds its own");
+    s_refused = 0;
+    CHECK(RunSome(device, &either, SLOTS) == 0 && s_allocated == allocated + SLOTS,
+          "in turns, with no block made");
 }
 
 // A frame whose second image fails to bind, with the first one kept.
