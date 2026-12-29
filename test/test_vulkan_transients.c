@@ -583,8 +583,9 @@ static void CheckGrowth(mrhiDevice* device)
               RunSome(device, &narrow, SLOTS) == 0,
           "after long, a few a frame into a block of its size");
     CHECK(mrhiDevice_GetMemory(device, &after) == mrhi_success &&
-              after.textureBlockBytes + SLOTS * WIDE_BYTES < before.textureBlockBytes &&
-              after.textureUsedBytes <= after.textureBlockBytes && after.textureUsedBytes > 0,
+              after.frameBlockBytes + SLOTS * WIDE_BYTES < before.frameBlockBytes &&
+              after.frameUsedBytes <= after.frameBlockBytes && after.frameUsedBytes > 0 &&
+              after.textureBlockBytes == before.textureBlockBytes,
           "the wide view's memory given back");
 }
 

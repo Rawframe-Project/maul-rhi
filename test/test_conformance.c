@@ -1268,8 +1268,12 @@ static void CheckMemory(mrhiDevice* device)
     CHECK(mrhiCreateTexture(device, &def, &texture) == mrhi_success, "a texture");
     CHECK(mrhiDevice_GetMemory(device, &placed) == mrhi_success &&
               placed.bufferUsedBytes <= placed.bufferBlockBytes &&
-              placed.textureUsedBytes <= placed.textureBlockBytes,
+              placed.textureUsedBytes <= placed.textureBlockBytes &&
+              placed.frameUsedBytes <= placed.frameBlockBytes,
           "no more in the blocks than they hold");
+    CHECK(ahead.frameBlockBytes == before.frameBlockBytes &&
+              placed.frameBlockBytes == before.frameBlockBytes,
+          "what frames have told apart");
     CHECK(status != mrhi_success || (placed.bufferBlockBytes == ahead.bufferBlockBytes &&
                                      placed.textureBlockBytes == ahead.textureBlockBytes),
           "no block made for what fits those there");

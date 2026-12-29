@@ -295,9 +295,9 @@ extern "C"
     // one; Metal and WebGPU place each themselves, and their devices report no
     // blocks. A resource too large for a block, a render target or a storage
     // texture may have memory of its own, which no block counts. The resources
-    // that frames declare lie in blocks of their own, one or a few for each
-    // frame in flight, which count as blocks for textures and are kept with
-    // some room for the frames after.
+    // that frames declare lie in blocks of their own, a few for each frame in
+    // flight, which are kept with some room for the frames after and counted
+    // apart.
     typedef struct mrhiDeviceMemory
     {
         // The bytes of the card's memory the system lets this process use; 0
@@ -315,9 +315,13 @@ extern "C"
         uint64_t bufferUsedBytes;
         // The bytes of the blocks for textures.
         uint64_t textureBlockBytes;
-        // The bytes of those that textures take, and that the last frames'
-        // declared resources took.
+        // The bytes of those that textures take.
         uint64_t textureUsedBytes;
+        // The bytes of the blocks for what frames declare, of every frame in
+        // flight. No reservation counts them.
+        uint64_t frameBlockBytes;
+        // The bytes of those that the last frame of each needed.
+        uint64_t frameUsedBytes;
     } mrhiDeviceMemory;
 
     /// Makes ahead what the library itself needs to run indirect work, and says
