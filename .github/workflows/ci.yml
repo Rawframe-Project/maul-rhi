@@ -668,6 +668,19 @@ jobs:
           echo "d3d12_uav_check 20 8: $failed of 100 runs failed" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$failed" = 0 ]
 
+  # The Vulkan driver on Windows built with Visual Studio's generator, the
+  # way the README gives, and its tests: the build job's cell takes Ninja.
+  # Direct3D 12 has that generator in the jobs beside it. Nightly and by hand
+  # only.
+  windows-generator:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    uses: Rawframe-Project/.github/.github/workflows/cpp.yml@00f704173ae565f693f25f7c7fcdf646c75d0cc4 # v0.0.81
+    permissions:
+      contents: read
+    with:
+      preset: windows-vulkan
+      runner: windows-2025
+
   # Every test on each native driver with the C library's freed blocks
   # handed out again as they are (test/reused_memory.h): what trusts memory
   # it never wrote passes on new memory, and fails here. Nightly and by
@@ -866,7 +879,7 @@ jobs:
   # fuzz-nightly's corpora, keyed by the run. Main's runs only, after
   # every job that saves a cache.
   prune-caches:
-    needs: [build, reused-memory, fuzz-nightly]
+    needs: [build, windows-generator, reused-memory, fuzz-nightly]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@00f704173ae565f693f25f7c7fcdf646c75d0cc4 # v0.0.81
     permissions:
@@ -880,8 +893,8 @@ jobs:
     if: always()
     needs: [changes, docs, zizmor, checks, build, msvc-headers, android-libraries, linux-arm64,
             windows-x86, web-emscripten, fuzz, fuzz-targets, fuzz-nightly, windows-d3d12-canary,
-            reused-memory, quarantine-d3d12, android-emulator, ios-build, ios-simulator,
-            prune-caches]
+            windows-generator, reused-memory, quarantine-d3d12, android-emulator, ios-build,
+            ios-simulator, prune-caches]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
