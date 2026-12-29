@@ -5,15 +5,18 @@
 // the textures and buffers the device makes and the bytes of those alive,
 // wrapping the two methods of its class in this process. Frames one after another make their
 // transients once, frames that overlap once for each that runs, and one
-// of another size its own; a size that comes back is found again, one
-// unused for long is not, and neither are the sets that only overlapping
+// of another size its own; a frame that grew makes what grew alone; a size
+// that comes back is found again, one unused for long, by a clock the suite
+// stands in for, is not, and neither are the sets that only overlapping
 // frames needed. Each frame's colors are read back, whatever its textures
 // held before. The memory is purgeable from a frame's end on, whether or not
 // the program asks, and what is kept beside a frame's own is bounded by its
 // bytes. Skipped where there is no Metal adapter, unless
 // MAUL_RHI_REQUIRE_METAL is set.
 
+#include "host_clock.h"
 #include "test_harness.h"
+#include "transient_blocks.h"
 
 #include "maul-rhi/encoder.h"
 #include "maul-rhi/frame.h"
@@ -30,7 +33,7 @@
 #include <unistd.h>
 
 // The frames that may run at once, the targets a frame declares beside a
-// buffer, and more frames than an unused transient is kept through.
+// buffer, and many frames.
 #define FLIGHT  2
 #define TARGETS 2
 #define OWN     (TARGETS + 1)
@@ -42,6 +45,18 @@
 
 typedef id (*MakeTexture)(id, SEL, MTLTextureDescriptor*);
 typedef id (*MakeBuffer)(id, SEL, NSUInteger, MTLResourceOptions);
+
+// The host's clock, which the suite stands in for, so that it can tell the
+// driver that a long time went by.
+static uint64_t s_nowNs = 1000000000;
+
+uint64_t mrhiHostNs(void)
+{
+    return s_nowNs;
+}
+
+// What the last target's side is longer by.
+static uint32_t s_grown;
 
 static id<MTLDevice> s_metal;
 static MakeTexture s_makeTexture;
@@ -174,8 +189,8 @@ static Ran Submitted(mrhiDevice* device, uint32_t size, id<MTLSharedEvent> held)
     {
         mrhiTextureDef def = mrhiDefaultTextureDef();
         def.format = mrhi_formatRgba8Unorm;
-        def.width = size;
-        def.height = size;
+        def.width = size + (i + 1 == TARGETS ? s_grown : 0);
+        def.height = def.width;
         CHECK(mrhiDeclareTexture(device, &def, &own[i]) == mrhi_success, "a declared target");
         mrhiPassDef pass = mrhiDefaultPassDef();
         pass.colorTargets[0] = (mrhiColorTarget){
@@ -332,15 +347,29 @@ static void CheckKept(mrhiDevice* device)
     // Another set for a frame begun before the last has finished.
     CHECK(RunSome(device, 64, 6, FLIGHT) == OWN, "frames that overlap make one set more");
     CHECK(RunSome(device, 64, 6, FLIGHT) == 0, "and then nothing");
-    CHECK(RunSome(device, 64, LONG, 1) == 0, "one after another again");
+    CHECK(RunSome(device, 64, LONG, 1) == 0 && RunSome(device, 64, 6, FLIGHT) == 0,
+          "nor after many that do not");
+    s_nowNs += 2 * MRHI_REST_NS;
+    CHECK(RunSome(device, 64, 1, 1) == 0, "one after another for long");
     CHECK(RunSome(device, 64, 6, FLIGHT) == OWN, "the set none used for long was let go");
-    CHECK(RunSome(device, 64, LONG, 1) == 0, "back to one set");
+    s_nowNs += 2 * MRHI_REST_NS;
+    CHECK(RunSome(device, 64, 1, 1) == 0, "back to one set");
     CHECK(RunSome(device, 96, 1, 1) == TARGETS, "other targets, and the same buffer");
     CHECK(RunSome(device, 64, 1, 1) == 0 && RunSome(device, 96, 1, 1) == 0, "in turns, both kept");
-    CHECK(RunSome(device, 96, LONG, 1) == 0 && RunSome(device, 64, 1, 1) == TARGETS,
+    CHECK(RunSome(device, 96, LONG, 1) == 0 && RunSome(device, 64, 1, 1) == 0,
+          "after many frames too");
+    s_nowNs += 2 * MRHI_REST_NS;
+    CHECK(RunSome(device, 96, 1, 1) == 0 && RunSome(device, 64, 1, 1) == TARGETS,
           "targets unused for long are gone");
+    for (s_grown = 4; s_grown <= 60; s_grown += 8)
+    {
+        CHECK(RunSome(device, 64, 1, 1) == 1, "of a frame that grew, what grew alone");
+    }
+    s_grown = 0;
     // As while a window is dragged: another size each frame.
-    CHECK(RunSome(device, 64, LONG, 1) == 0, "one size alone");
+    s_nowNs += 2 * MRHI_REST_NS;
+    (void)RunSome(device, 64, 1, 1);
+    CHECK(RunSome(device, 64, 1, 1) == 0, "one size alone");
     unsigned long long before = atomic_load(&s_alive);
     (void)RunSome(device, 512, 1, 1);
     unsigned long long frame = atomic_load(&s_alive) - before;

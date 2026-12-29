@@ -7,9 +7,11 @@
 // the memory allocated and freed. A frame like one before it makes and
 // allocates nothing, whether its transients share memory or not, while
 // one of another size makes its own; a frame that comes back after a few
-// others finds its transients, and one that stayed away too long does
-// not; a frame that needs a larger block, or one of another memory type,
-// makes the block and its transients anew; and one that fails to bind an
+// others finds its transients, and one that stayed away too long, by a
+// clock the suite stands in for, does not; a frame that grew makes what
+// grew alone, in a further block, and one that stays small gives the
+// memory back; a frame that needs a block of another memory type makes
+// the blocks and its transients anew; and one that fails to bind an
 // image is refused, and the next runs. Each frame's contents are read
 // back, whatever its memory held before, and at the end nothing is left.
 // Validation does not see a missing barrier between two images in the
@@ -24,7 +26,9 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 
+#include "host_clock.h"
 #include "test_harness.h"
+#include "transient_blocks.h"
 #include "vulkan_adapter.h"
 #include "vulkan_api.h"
 
@@ -40,6 +44,18 @@
 // its own, and more frames than a slot keeps an unused one through.
 #define SLOTS 2
 #define LONG  20
+
+// The blocks made so far.
+#define BLOCKS s_allocated
+
+// The host's clock, which the suite stands in for, so that it can tell a
+// driver that a long time went by.
+static uint64_t s_nowNs = 1000000000;
+
+uint64_t mrhiHostNs(void)
+{
+    return s_nowNs;
+}
 
 // The loader's functions, and the adapter's and the device's own behind
 // the wrappers.
@@ -75,6 +91,8 @@ static VkImageView s_watchedViews[4];
 static uint32_t s_watchedMade;
 static uint32_t s_destroyed;
 static uint32_t s_allocated;
+// How many of the next allocations the device has no memory for.
+static uint32_t s_refusedBlocks;
 static uint32_t s_freed;
 static bool s_failBind;
 // The aliasing barriers the frame's plan has, and the image barriers from
@@ -176,6 +194,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL Allocate(VkDevice device, const VkMemoryAl
                                                const VkAllocationCallbacks* callbacks,
                                                VkDeviceMemory* memory)
 {
+    if (s_refusedBlocks > 0)
+    {
+        --s_refusedBlocks;
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
     VkMemoryAllocateInfo backed = *info;
     backed.memoryTypeIndex =
         info->memoryTypeIndex == s_addedType ? s_backing : info->memoryTypeIndex;
@@ -375,6 +398,8 @@ typedef struct Shape
 } Shape;
 
 #define TARGETS 3
+// The most a frame of a shape has.
+#define MOST_TARGETS 6
 
 static mrhiPassId AddedPass(mrhiDevice* device, mrhiPassClass passClass, const mrhiAccess* accesses,
                             uint32_t count)
@@ -439,9 +464,9 @@ static uint32_t Run(mrhiDevice* device, const Shape* shape)
     uint32_t made = s_made;
     mrhiFrameDef frameDef = mrhiDefaultFrameDef();
     CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "a frame");
-    mrhiResourceId targets[TARGETS] = {{0}};
-    mrhiPassId clears[TARGETS] = {{0}};
-    mrhiPassId reads[TARGETS] = {{0}};
+    mrhiResourceId targets[MOST_TARGETS] = {{0}};
+    mrhiPassId clears[MOST_TARGETS] = {{0}};
+    mrhiPassId reads[MOST_TARGETS] = {{0}};
     for (uint32_t i = 0; i < shape->targets; ++i)
     {
         targets[i] = DeclaredTarget(device, shape, i);
@@ -460,7 +485,7 @@ static uint32_t Run(mrhiDevice* device, const Shape* shape)
         def.colorTargets[0] = (mrhiColorTarget){
             .resource = targets[i],
             .load = mrhi_loadClear,
-            .clear = {(float)(frames % 256) / 255.0f, (float)(i * 80) / 255.0f, 1.0f, 1.0f},
+            .clear = {(float)(frames % 256) / 255.0f, (float)(i * 40) / 255.0f, 1.0f, 1.0f},
         };
         def.colorTargetCount = 1;
         CHECK(mrhiAddPass(device, &def, &clears[i]) == mrhi_success, "a clearing pass");
@@ -470,7 +495,7 @@ static uint32_t Run(mrhiDevice* device, const Shape* shape)
     s_aliased = 0;
     s_waitCount = 0;
     s_followed = false;
-    mrhiRequestId requests[TARGETS] = {{0}};
+    mrhiRequestId requests[MOST_TARGETS] = {{0}};
     for (uint32_t i = 0; i < shape->targets; ++i)
     {
         const mrhiTextureCopy source = {.resource = targets[i]};
@@ -490,7 +515,7 @@ static uint32_t Run(mrhiDevice* device, const Shape* shape)
     Finish(device, token);
     for (uint32_t i = 0; i < shape->targets; ++i)
     {
-        const uint8_t wanted[4] = {(uint8_t)(frames % 256), (uint8_t)(i * 80), 255, 255};
+        const uint8_t wanted[4] = {(uint8_t)(frames % 256), (uint8_t)(i * 40), 255, 255};
         uint8_t got[4] = {0};
         size_t taken = 0;
         CHECK(mrhiRequest_TakeReadback(device, requests[i], got, sizeof(got), &taken) ==
@@ -512,9 +537,73 @@ static uint32_t RunSome(mrhiDevice* device, const Shape* shape, uint32_t frames)
     return made;
 }
 
+// Lets a long time go by and the slots run a frame of their own each, so
+// that nothing is kept of what the suite ran before.
+static void Forget(mrhiDevice* device)
+{
+    const Shape other = {.targets = 1, .size = 16, .mips = 1};
+    (void)RunSome(device, &other, SLOTS);
+    s_nowNs += 2 * MRHI_REST_NS;
+    (void)RunSome(device, &other, SLOTS);
+}
+
+// The least that each slot holds for the wide view.
+#define WIDE_BYTES ((uint64_t)3 << 20)
+
+// A view that grows by small steps, two targets as they were and a third
+// that is larger in each: nothing is made but the third, whatever block it
+// lies in, and the slot takes a further block now and then. Then between
+// the wide view and a narrow one, nothing is made. At last the narrow one
+// alone for long: its slots give the memory of the wide one back.
+static void CheckGrowth(mrhiDevice* device)
+{
+    Forget(device);
+    const Shape narrow = {.targets = 6, .size = 128, .apart = true, .mips = 1};
+    Shape wide = {.targets = 3, .size = 512, .apart = true, .mips = 1, .lastSize = 512};
+    CHECK(RunSome(device, &wide, SLOTS) == 3 * SLOTS, "the first frames make all");
+    uint32_t blocks = BLOCKS;
+    for (wide.lastSize = 528; wide.lastSize <= 704; wide.lastSize += 16)
+    {
+        CHECK(RunSome(device, &wide, SLOTS) == SLOTS, "each step makes what grew alone");
+    }
+    wide.lastSize = 704;
+    blocks = BLOCKS - blocks;
+    CHECK(blocks >= SLOTS && blocks <= 3 * SLOTS, "in a few further blocks");
+    CHECK(RunSome(device, &narrow, SLOTS) == 6 * SLOTS, "a narrow view's own");
+    CHECK(RunSome(device, &wide, SLOTS) == 0 && RunSome(device, &narrow, LONG) == 0 &&
+              RunSome(device, &wide, SLOTS) == 0,
+          "wide, narrow and wide again, with nothing made");
+    mrhiDeviceMemory before = {0};
+    mrhiDeviceMemory after = {0};
+    (void)RunSome(device, &narrow, SLOTS);
+    CHECK(mrhiDevice_GetMemory(device, &before) == mrhi_success, "the memory told");
+    s_nowNs += 2 * MRHI_REST_NS;
+    CHECK(RunSome(device, &narrow, SLOTS) == MRHI_MOVED_A_FRAME * SLOTS &&
+              RunSome(device, &narrow, SLOTS) == (6 - MRHI_MOVED_A_FRAME) * SLOTS &&
+              RunSome(device, &narrow, SLOTS) == 0,
+          "after long, a few a frame into a block of its size");
+    CHECK(mrhiDevice_GetMemory(device, &after) == mrhi_success &&
+              after.textureBlockBytes + SLOTS * WIDE_BYTES < before.textureBlockBytes &&
+              after.textureUsedBytes <= after.textureBlockBytes && after.textureUsedBytes > 0,
+          "the wide view's memory given back");
+}
+
+// No memory for a further block, nor for the least of it: the frame's
+// transients all go into one, and the frame runs.
+static void CheckNoFurther(mrhiDevice* device)
+{
+    Forget(device);
+    Shape shape = {.targets = 3, .size = 512, .apart = true, .mips = 1};
+    CHECK(RunSome(device, &shape, SLOTS) == 3 * SLOTS, "a block for each slot");
+    shape.lastSize = 768;
+    s_refusedBlocks = 2;
+    CHECK(Run(device, &shape) >= 3 && s_refusedBlocks == 0, "all made again in one block");
+    CHECK(RunSome(device, &shape, SLOTS - 1) == SLOTS - 1, "the other slots take a further one");
+    CHECK(RunSome(device, &shape, SLOTS) == 0, "and all are kept");
+}
+
 static void CheckKept(mrhiDevice* device)
 {
-    // The largest first, whose block holds the others.
     const Shape large = {.targets = 3, .size = 256, .apart = true, .mips = 1};
     const Shape shared = {.targets = 3, .size = 64, .mips = 1};
     const Shape apart = {.targets = 3, .size = 64, .apart = true, .mips = 1};
@@ -526,18 +615,20 @@ static void CheckKept(mrhiDevice* device)
               s_viewsMade == views && s_viewsDestroyed == 0,
           "a frame like the last makes no image and no view, and allocates nothing");
     uint32_t destroyed = s_destroyed;
-    CHECK(RunSome(device, &large, SLOTS) == 3 * SLOTS && s_destroyed == destroyed + 3 * SLOTS &&
+    CHECK(RunSome(device, &large, SLOTS) == 3 * SLOTS && s_destroyed == destroyed &&
               s_allocated == allocated + SLOTS,
-          "a larger block's frame makes its own, and the smaller one's go");
+          "a larger frame makes its own in a further block, and the smaller one's stay");
     CHECK(RunSome(device, &large, 2 * SLOTS) == 0, "targets apart in memory kept as well");
-    CHECK(RunSome(device, &shared, SLOTS) == 3 * SLOTS &&
-              RunSome(device, &scaled, SLOTS) == 3 * SLOTS,
-          "two other sizes made");
+    CHECK(RunSome(device, &shared, SLOTS) == 0 && RunSome(device, &scaled, SLOTS) == 3 * SLOTS,
+          "the smaller one's found, another size made");
     CHECK(RunSome(device, &shared, SLOTS) == 0 && RunSome(device, &scaled, SLOTS) == 0,
           "in turns, both kept");
     CHECK(RunSome(device, &apart, SLOTS) > 0 && RunSome(device, &apart, SLOTS) == 0,
           "the same targets elsewhere made once");
-    CHECK(RunSome(device, &scaled, LONG) == 0 && RunSome(device, &shared, SLOTS) == 3 * SLOTS,
+    CHECK(RunSome(device, &scaled, LONG) == 0 && RunSome(device, &large, SLOTS) == 0,
+          "one unused for many frames too");
+    s_nowNs += 2 * MRHI_REST_NS;
+    CHECK(RunSome(device, &large, SLOTS) == 0 && RunSome(device, &shared, SLOTS) == 3 * SLOTS,
           "one unused for long is gone");
 }
 
@@ -680,6 +771,7 @@ static void CheckOtherType(mrhiDevice* device)
     CHECK(RunSome(device, &large, SLOTS) > 0 && s_allocated == allocated + SLOTS, "a larger block");
     const uint32_t type = s_lastType;
     (void)RunSome(device, &both, SLOTS);
+    s_nowNs += 2 * MRHI_REST_NS;
     (void)RunSome(device, &one, LONG);
     CHECK(RunSome(device, &one, SLOTS) == 0, "one target kept");
     allocated = s_allocated;
@@ -757,6 +849,8 @@ int main(void)
         CheckLent(device);
         CheckOtherType(device);
         CheckFailed(device);
+        CheckGrowth(device);
+        CheckNoFurther(device);
         mrhiDestroyDevice(device);
     }
     CHECK(s_loose == 0, "every transition after the frame's wait for its slot");
