@@ -930,6 +930,7 @@ static mrhiDevice* OpenOn(mrhiInstance* instance, mrhiAdapterId adapter, ID3D12D
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
     def.adapter = adapter;
+    def.budgets.diagnostics = 4;
     mrhiRequestId opened = {0};
     mrhiInstanceNotification record;
     mrhiDevice* device = nullptr;
@@ -994,12 +995,9 @@ static mrhiAdapterId SoftwareOf(mrhiInstance* instance, const mrhiAdapterId* ada
     return (mrhiAdapterId){0};
 }
 
-// Loses the device of an adapter, as a driver that hangs does, and gives
-// it up.
-static void Lose(mrhiInstance* instance, mrhiAdapterId adapter)
+// Loses a device, as a driver that hangs does, without a word to the library.
+static void Remove(ID3D12Device* native)
 {
-    ID3D12Device* native = nullptr;
-    mrhiDevice* device = OpenOn(instance, adapter, &native);
     ID3D12Device5* removable = nullptr;
     if (native != nullptr &&
         SUCCEEDED(ID3D12Device_QueryInterface(native, &IID_ID3D12Device5, (void**)&removable)))
@@ -1008,7 +1006,118 @@ static void Lose(mrhiInstance* instance, mrhiAdapterId adapter)
         ID3D12Device5_Release(removable);
         CHECK(ID3D12Device_GetDeviceRemovedReason(native) != S_OK, "a lost device");
     }
+}
+
+// Loses the device of an adapter and gives it up.
+static void Lose(mrhiInstance* instance, mrhiAdapterId adapter)
+{
+    ID3D12Device* native = nullptr;
+    mrhiDevice* device = OpenOn(instance, adapter, &native);
+    Remove(native);
     mrhiDestroyDevice(device);
+}
+
+// A frame whose one pass writes an indirect dispatch's counts, or dispatches by
+// them: what its submission answers.
+static mrhiResult SubmitCounts(mrhiDevice* device, mrhiBufferId counts,
+                               mrhiComputePipelineId pipeline, bool dispatches)
+{
+    const mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiResourceId resource = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiImportBuffer(device, counts, &resource) == mrhi_success,
+          "a frame with the counts");
+    const mrhiAccess access =
+        Whole(resource, dispatches ? mrhi_accessIndirect : mrhi_accessCopyDestination);
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.neverCull = true;
+    def.accessCount = 1;
+    def.accesses = &access;
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(device, &def, &pass) == mrhi_success &&
+              mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, pass) == mrhi_success,
+          "its pass");
+    if (dispatches)
+    {
+        CHECK(mrhiPass_SetComputePipeline(device, pass, pipeline) == mrhi_success &&
+                  mrhiPass_DispatchIndirect(device, pass, resource, 0) == mrhi_success,
+              "dispatched by them");
+    }
+    else
+    {
+        const uint32_t one[3] = {1, 1, 1};
+        CHECK(mrhiPass_WriteBuffer(device, pass, resource, 0, one, sizeof(one)) == mrhi_success,
+              "written");
+    }
+    CHECK(mrhiPass_End(device, pass) == mrhi_success, "the pass ended");
+    mrhiRequestId token = {0};
+    return mrhiDevice_SubmitFrame(device, &token);
+}
+
+// What one call answers on a device lost a moment before, which the library has
+// not polled since.
+static mrhiResult AnswerOfLost(mrhiDevice* device, ID3D12Device* native, int call)
+{
+    mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+    bufferDef.size = 65536;
+    bufferDef.usage = mrhi_bufferIndirect | mrhi_bufferCopyDestination;
+    mrhiTextureDef textureDef = mrhiDefaultTextureDef();
+    textureDef.format = mrhi_formatRgba8Unorm;
+    textureDef.width = 1024;
+    textureDef.height = 1024;
+    textureDef.usage = mrhi_textureSampled;
+    mrhiQuerySetDef queriesDef = mrhiDefaultQuerySetDef();
+    queriesDef.kind = mrhi_queryOcclusion;
+    queriesDef.count = 1;
+    mrhiBufferId buffer = {0};
+    mrhiTextureId texture = {0};
+    mrhiQuerySetId queries = {0};
+    if (call < 4)
+    {
+        Remove(native);
+        return call == 0   ? mrhiCreateBuffer(device, &bufferDef, &buffer)
+               : call == 1 ? mrhiCreateTexture(device, &textureDef, &texture)
+               : call == 2 ? mrhiCreateQuerySet(device, &queriesDef, &queries)
+                           : mrhiDevice_ReserveMemory(device, 1 << 26, 1 << 26);
+    }
+    // The first dispatch by counts makes the buffer they are guarded in.
+    mrhiShaderId shader = {0};
+    const mrhiComputePipelineId pipeline =
+        GuardedPipeline(device, s_noopContainer, sizeof(s_noopContainer), &shader);
+    CHECK(mrhiCreateBuffer(device, &bufferDef, &buffer) == mrhi_success &&
+              SubmitCounts(device, buffer, pipeline, false) == mrhi_success,
+          "a frame before the loss");
+    Remove(native);
+    return SubmitCounts(device, buffer, pipeline, true);
+}
+
+// A call that meets the loss before a poll does says so, and not that memory or
+// a budget ran out, which would have a program let go of what it holds. On the
+// software adapter alone.
+static void CheckLostAnswers(void)
+{
+    static const char* const kCalls[] = {"a buffer", "a texture", "a query set",
+                                         "memory made ahead", "a frame"};
+    const mrhiInstanceDef def = mrhiDefaultInstanceDef();
+    mrhiInstance* instance = nullptr;
+    CHECK(mrhiCreateInstance(&def, &instance) == mrhi_success, "an instance to lose devices of");
+    mrhiAdapterId adapters[8];
+    const mrhiAdapterId adapter = SoftwareOf(instance, adapters, SearchFor(instance, 0, adapters));
+    for (int call = 0; adapter.index1 != 0 && call < 5; ++call)
+    {
+        ID3D12Device* native = nullptr;
+        mrhiDevice* device = OpenOn(instance, adapter, &native);
+        if (native != nullptr)
+        {
+            CHECK(AnswerOfLost(device, native, call) == mrhi_errorDeviceLost, kCalls[call]);
+            CHECK(mrhiDevice_GetState(device) == mrhi_deviceLost, "and the device is lost");
+            mrhiDiagnostic record;
+            CHECK(mrhiDevice_TakeDiagnostic(device, &record) == mrhi_empty, "no budget named");
+        }
+        mrhiDestroyDevice(device);
+    }
+    mrhiDestroyInstance(instance);
 }
 
 // A device lost while a search holds it is made anew when its own instance
@@ -1046,6 +1155,7 @@ int main(void)
 {
     // Before the watch, which holds a device on every adapter.
     CheckLostHeld();
+    CheckLostAnswers();
     // Before the library opens a device that stays, as the debug layer needs.
     mrhiTestWatchD3d12(true);
     mrhiInstanceDef def = mrhiDefaultInstanceDef();
