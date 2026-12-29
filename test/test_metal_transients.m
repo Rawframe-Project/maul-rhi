@@ -361,7 +361,7 @@ static void CheckKept(mrhiDevice* device)
     s_nowNs += 2 * MRHI_REST_NS;
     CHECK(RunSome(device, 96, 1, 1) == 0 && RunSome(device, 64, 1, 1) == TARGETS,
           "targets unused for long are gone");
-    for (s_grown = 8; s_grown <= 64; s_grown += 8)
+    for (s_grown = 4; s_grown <= 60; s_grown += 8)
     {
         CHECK(RunSome(device, 64, 1, 1) == 1, "of a frame that grew, what grew alone");
     }

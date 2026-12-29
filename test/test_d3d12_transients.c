@@ -248,6 +248,8 @@ typedef struct Shape
 } Shape;
 
 #define TARGETS 3
+// The most a frame of a shape has.
+#define MOST_TARGETS 6
 
 static mrhiPassId AddedPass(mrhiDevice* device, mrhiPassClass passClass, const mrhiAccess* accesses,
                             uint32_t count)
@@ -298,9 +300,9 @@ static uint32_t Run(mrhiDevice* device, const Shape* shape)
     s_aliased = 0;
     mrhiFrameDef frameDef = mrhiDefaultFrameDef();
     CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "a frame");
-    mrhiResourceId targets[TARGETS] = {{0}};
-    mrhiPassId clears[TARGETS] = {{0}};
-    mrhiPassId reads[TARGETS] = {{0}};
+    mrhiResourceId targets[MOST_TARGETS] = {{0}};
+    mrhiPassId clears[MOST_TARGETS] = {{0}};
+    mrhiPassId reads[MOST_TARGETS] = {{0}};
     for (uint32_t i = 0; i < shape->targets; ++i)
     {
         targets[i] = DeclaredTarget(device, shape, i);
@@ -319,13 +321,13 @@ static uint32_t Run(mrhiDevice* device, const Shape* shape)
         def.colorTargets[0] = (mrhiColorTarget){
             .resource = targets[i],
             .load = mrhi_loadClear,
-            .clear = {(double)(frames % 256) / 255.0, (double)(i * 80) / 255.0, 1.0, 1.0},
+            .clear = {(double)(frames % 256) / 255.0, (double)(i * 40) / 255.0, 1.0, 1.0},
         };
         def.colorTargetCount = 1;
         CHECK(mrhiAddPass(device, &def, &clears[i]) == mrhi_success, "a clearing pass");
     }
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
-    mrhiRequestId requests[TARGETS] = {{0}};
+    mrhiRequestId requests[MOST_TARGETS] = {{0}};
     for (uint32_t i = 0; i < shape->targets; ++i)
     {
         const mrhiTextureCopy source = {.resource = targets[i]};
@@ -343,7 +345,7 @@ static uint32_t Run(mrhiDevice* device, const Shape* shape)
     Finish(device, token);
     for (uint32_t i = 0; i < shape->targets; ++i)
     {
-        const uint8_t wanted[4] = {(uint8_t)(frames % 256), (uint8_t)(i * 80), 255, 255};
+        const uint8_t wanted[4] = {(uint8_t)(frames % 256), (uint8_t)(i * 40), 255, 255};
         uint8_t got[4] = {0};
         size_t taken = 0;
         CHECK(mrhiRequest_TakeReadback(device, requests[i], got, sizeof(got), &taken) ==
@@ -386,7 +388,7 @@ static void Forget(mrhiDevice* device)
 static void CheckGrowth(mrhiDevice* device)
 {
     Forget(device);
-    const Shape narrow = {.targets = 2, .size = 256, .mips = 1};
+    const Shape narrow = {.targets = 6, .size = 128, .apart = true, .mips = 1};
     Shape wide = {.targets = 3, .size = 512, .apart = true, .mips = 1, .lastSize = 512};
     CHECK(RunSome(device, &wide, SLOTS) == 3 * SLOTS, "the first frames make all");
     uint32_t blocks = BLOCKS;
@@ -397,7 +399,7 @@ static void CheckGrowth(mrhiDevice* device)
     wide.lastSize = 704;
     blocks = BLOCKS - blocks;
     CHECK(blocks >= SLOTS && blocks <= 3 * SLOTS, "in a few further blocks");
-    CHECK(RunSome(device, &narrow, SLOTS) == 2 * SLOTS, "a narrow view's own");
+    CHECK(RunSome(device, &narrow, SLOTS) == 6 * SLOTS, "a narrow view's own");
     CHECK(RunSome(device, &wide, SLOTS) == 0 && RunSome(device, &narrow, LONG) == 0 &&
               RunSome(device, &wide, SLOTS) == 0,
           "wide, narrow and wide again, with nothing made");
@@ -406,8 +408,10 @@ static void CheckGrowth(mrhiDevice* device)
     (void)RunSome(device, &narrow, SLOTS);
     CHECK(mrhiDevice_GetMemory(device, &before) == mrhi_success, "the memory told");
     s_nowNs += 2 * MRHI_REST_NS;
-    CHECK(RunSome(device, &narrow, SLOTS) == 2 * SLOTS && RunSome(device, &narrow, SLOTS) == 0,
-          "after long, once in a block of its size");
+    CHECK(RunSome(device, &narrow, SLOTS) == MRHI_MOVED_A_FRAME * SLOTS &&
+              RunSome(device, &narrow, SLOTS) == (6 - MRHI_MOVED_A_FRAME) * SLOTS &&
+              RunSome(device, &narrow, SLOTS) == 0,
+          "after long, a few a frame into a block of its size");
     CHECK(mrhiDevice_GetMemory(device, &after) == mrhi_success &&
               after.textureBlockBytes + SLOTS * WIDE_BYTES < before.textureBlockBytes &&
               after.textureUsedBytes <= after.textureBlockBytes && after.textureUsedBytes > 0,

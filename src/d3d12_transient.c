@@ -105,7 +105,7 @@ static void Reserve(mrhiD3d12Transients* set, ID3D12Device* device, const mrhiDr
     }
     if (samples && !set->samples)
     {
-        mrhiD3d12CloseTransients(set);
+        mrhiLeaveBlocks(&set->blocks);
         set->samples = true;
     }
     for (uint32_t i = 0; i < 2; ++i)
@@ -160,8 +160,8 @@ MRHI_NODISCARD static bool IsSame(const D3D12_RESOURCE_DESC* a, const D3D12_RESO
 MRHI_NODISCARD static bool Matches(const mrhiD3d12Transient* kept, const mrhiD3d12Transient* wanted,
                                    const mrhiD3d12Object* object)
 {
-    return kept->resource != nullptr && kept->block == wanted->block &&
-           kept->offset == wanted->offset && IsSame(&kept->desc, &wanted->desc) &&
+    return kept->resource != nullptr && kept->offset == wanted->offset &&
+           IsSame(&kept->desc, &wanted->desc) &&
            (!object->startsAsync || object->discard || mrhiD3d12ComputeTakes(kept->state));
 }
 
@@ -177,6 +177,12 @@ MRHI_NODISCARD static bool TakeKept(mrhiD3d12Transients* set, mrhiD3d12Transient
         mrhiD3d12Transient* kept = &set->kept[at];
         if (Matches(kept, wanted, object))
         {
+            if (!mrhiStaysInBlock(&set->blocks, kept->block))
+            {
+                Release(kept);
+                continue;
+            }
+            wanted->block = kept->block;
             wanted->resource = kept->resource;
             wanted->number = kept->number;
             wanted->state = kept->state;

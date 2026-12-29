@@ -88,13 +88,14 @@ static mrhiVulkanShape ShapeOf(const mrhiFrameBlocks* blocks, const mrhiDriverRe
 
 MRHI_NODISCARD static bool IsSame(const mrhiVulkanShape* a, const mrhiVulkanShape* b)
 {
-    return a->offset == b->offset && a->block == b->block && mrhiIsSameShape(&a->made, &b->made);
+    return a->offset == b->offset && (a->block == MRHI_NO_BLOCK) == (b->block == MRHI_NO_BLOCK) &&
+           mrhiIsSameShape(&a->made, &b->made);
 }
 
 // Takes a kept transient of the shape, looking from where the last one
 // was found on: whether there was one.
-MRHI_NODISCARD static bool TakeKept(mrhiVulkanTransients* set, const mrhiVulkanShape* shape,
-                                    mrhiVulkanTransient* transientOut)
+MRHI_NODISCARD static bool TakeKept(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker,
+                                    const mrhiVulkanShape* shape, mrhiVulkanTransient* transientOut)
 {
     for (uint32_t step = 0; step < set->keptCount; ++step)
     {
@@ -103,6 +104,11 @@ MRHI_NODISCARD static bool TakeKept(mrhiVulkanTransients* set, const mrhiVulkanS
         mrhiVulkanTransient* kept = &set->kept[at];
         if (IsMade(kept) && IsSame(&kept->shape, shape))
         {
+            if (shape->block != MRHI_NO_BLOCK && !mrhiStaysInBlock(&set->blocks, kept->shape.block))
+            {
+                Destroy(maker, kept);
+                continue;
+            }
             *transientOut = *kept;
             kept->image = VK_NULL_HANDLE;
             kept->buffer = VK_NULL_HANDLE;
@@ -205,7 +211,7 @@ static VkResult TakeEach(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker
             continue;
         }
         const mrhiVulkanShape shape = ShapeOf(&set->blocks, resource);
-        if (!TakeKept(set, &shape, transient))
+        if (!TakeKept(set, maker, &shape, transient))
         {
             transient->shape = shape;
             result = Make(maker, resource, transient);
