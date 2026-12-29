@@ -7,11 +7,45 @@ may change the API, the ABI and every data format.
 
 ## [0.52.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.52.0...v0.52.1) (2026-12-29)
 
+A game no longer stutters while its frames need a little more memory each time. Nothing in
+your program or your cooked containers has to change.
 
 ### Fixed
 
-* **d3d12:** say that a removed device is lost, not out of memory ([#892](https://github.com/Rawframe-Project/maul-rhi/issues/892)) ([8ae386a](https://github.com/Rawframe-Project/maul-rhi/commit/8ae386ad2a2524fbe4d4ae6ec37639ba4134ed81)), refs [#891](https://github.com/Rawframe-Project/maul-rhi/issues/891)
-* **device:** keep a growing frame's transients where they are ([#897](https://github.com/Rawframe-Project/maul-rhi/issues/897)) ([7439b06](https://github.com/Rawframe-Project/maul-rhi/commit/7439b06a21fdd7864dc6c38e243647a20ac50f5c)), refs [#896](https://github.com/Rawframe-Project/maul-rhi/issues/896)
+* **A frame that grows no longer makes all its textures again**, on Direct3D 12 and Vulkan
+  ([#896](https://github.com/Rawframe-Project/maul-rhi/issues/896)). The library keeps the
+  textures and buffers a frame declares for the frames after it. When a frame needed even a
+  little more memory than any before, it used to throw all of them away. It now adds a block
+  of memory for what does not fit and leaves the rest where it is.
+  * In a game on an RTX 5080 at 1920 by 1080, with Direct3D 12, 16 to 52 pictures of a ride
+    of 13 seconds took over 16 ms before, and 3 to 8 do now. A second view of the game, which
+    seldom grew, is as before. We have not timed it on Vulkan or on another card.
+  * Once in a while a frame still pays for a large new block: 6 ms at the most in these
+    rides, three times in each.
+  * Everything is still made again at once in two cases: where the card has no memory for a
+    further block, and where a frame grows to more than twice its size within a second or
+    so, as while a level loads.
+* **Looking away and back makes nothing again**, on Direct3D 12, Vulkan and Metal. What a
+  frame declared was let go after 8 frames without use, and now stays for 30 seconds.
+* **A removed Direct3D 12 device is reported as lost, not as out of memory**
+  ([#891](https://github.com/Rawframe-Project/maul-rhi/issues/891)). A program that made a
+  buffer, a texture, a query set or a pipeline, or reserved memory, right after the device
+  was removed, got `mrhi_errorCapacity` or `mrhi_errorPlatform`. It now gets
+  `mrhi_errorDeviceLost`, and the loss report names the reason.
+
+### Changed
+
+* **Frames can hold more memory than they need.** On Direct3D 12 and Vulkan, each frame in
+  flight has memory of its own, which can be a little over twice what its frames need, and
+  for a few frames two and a half times. This is for each: with three frames in flight, a
+  program whose frames need 200 MB can hold some 1.2 GB for them, and 1.5 GB for a moment.
+  Memory that no frame used for 30 seconds is given back, also after a change to a smaller
+  resolution.
+* **`mrhiDevice_GetMemory` counts this memory for the first time**: the blocks in
+  `textureBlockBytes`, and what the last frames needed in `textureUsedBytes`. Both numbers
+  are larger than before in the same program; in the game above the first went from 201 to
+  893 MB, most of which was there before and not shown. If your program compares them with a
+  limit of its own, look at that limit again.
 
 ## [0.52.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.51.3...v0.52.0) (2026-12-29)
 
