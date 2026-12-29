@@ -2,14 +2,16 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // The D3D12 driver's transients, seen from D3D12's side: the suite
-// wraps the device's CreatePlacedResource, the queues'
+// wraps the device's CreatePlacedResource and CreateHeap, the queues'
 // ExecuteCommandLists and the direct lists' ResourceBarrier and
 // DiscardResource, patching the runtime's tables in this process, and puts them back at the end.
 // A frame like one before it places nothing new, whether its transients
 // share memory or not, while one of another size does; a frame that
 // comes back after a few others finds its transients, and one that
-// stayed away too long does not; a frame that needs a larger heap makes
-// its own; and a texture that ends in two states is made anew. A kept
+// stayed away too long, by a clock the suite stands in for, does not; a
+// frame that grew makes what grew alone, in a further heap, and one that
+// stays small gives the memory back; and a texture that ends in two states
+// is made anew. A kept
 // texture whose memory another used since has an aliasing barrier
 // before it, and one alone in its memory has none. So has a buffer,
 // whose first pass then leaves the copy queue for that frame. Each
@@ -28,7 +30,9 @@
 #define COBJMACROS
 
 #include "d3d12_debug.h"
+#include "host_clock.h"
 #include "test_harness.h"
+#include "transient_blocks.h"
 
 #include "maul-rhi/d3d12.h"
 #include "maul-rhi/encoder.h"
@@ -47,9 +51,22 @@
 #define SLOTS 3
 #define LONG  30
 
+// The blocks made so far.
+#define BLOCKS s_heaps
+
+// The host's clock, which the suite stands in for, so that it can tell a
+// driver that a long time went by.
+static uint64_t s_nowNs = 1000000000;
+
+uint64_t mrhiHostNs(void)
+{
+    return s_nowNs;
+}
+
 typedef HRESULT(STDMETHODCALLTYPE* PlaceFn)(ID3D12Device*, ID3D12Heap*, UINT64,
                                             const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES,
                                             const D3D12_CLEAR_VALUE*, REFIID, void**);
+typedef HRESULT(STDMETHODCALLTYPE* HeapFn)(ID3D12Device*, const D3D12_HEAP_DESC*, REFIID, void**);
 typedef void(STDMETHODCALLTYPE* ExecuteFn)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
 
 typedef void(STDMETHODCALLTYPE* BarrierFn)(ID3D12GraphicsCommandList*, UINT,
@@ -61,12 +78,16 @@ static ID3D12DeviceVtbl* s_deviceTable;
 static ID3D12CommandQueueVtbl* s_queueTable;
 static ID3D12GraphicsCommandListVtbl* s_listTable;
 static PlaceFn s_place;
+static HeapFn s_heap;
 static ExecuteFn s_execute;
 static BarrierFn s_barrier;
 static DiscardFn s_discard;
 // The resources placed, the aliasing barriers recorded, and the lists the
 // compute queue ran.
 static uint32_t s_placed;
+// The heaps made, and how many of the next the device has no memory for.
+static uint32_t s_heaps;
+static uint32_t s_refusedBlocks;
 static uint32_t s_aliased;
 // Whether the device places nothing more, as when memory runs out.
 static bool s_refusing;
@@ -85,6 +106,18 @@ static HRESULT STDMETHODCALLTYPE Place(ID3D12Device* device, ID3D12Heap* heap, U
     }
     ++s_placed;
     return s_place(device, heap, offset, desc, state, clear, riid, out);
+}
+
+static HRESULT STDMETHODCALLTYPE Heap(ID3D12Device* device, const D3D12_HEAP_DESC* desc,
+                                      REFIID riid, void** out)
+{
+    if (s_refusedBlocks > 0)
+    {
+        --s_refusedBlocks;
+        return E_OUTOFMEMORY;
+    }
+    ++s_heaps;
+    return s_heap(device, desc, riid, out);
 }
 
 static void STDMETHODCALLTYPE Execute(ID3D12CommandQueue* queue, UINT count,
@@ -170,6 +203,9 @@ static void Hook(mrhiDevice* device)
     s_queueTable = (ID3D12CommandQueueVtbl*)((ID3D12CommandQueue*)queue)->lpVtbl;
     s_place = s_deviceTable->CreatePlacedResource;
     s_execute = s_queueTable->ExecuteCommandLists;
+    s_heap = s_deviceTable->CreateHeap;
+    const HeapFn heap = Heap;
+    Patch(&s_deviceTable->CreateHeap, &heap, sizeof(heap));
     const PlaceFn place = Place;
     const ExecuteFn execute = Execute;
     Patch(&s_deviceTable->CreatePlacedResource, &place, sizeof(place));
@@ -181,6 +217,7 @@ static void Unhook(void)
     if (s_deviceTable != nullptr)
     {
         Patch(&s_deviceTable->CreatePlacedResource, &s_place, sizeof(s_place));
+        Patch(&s_deviceTable->CreateHeap, &s_heap, sizeof(s_heap));
         Patch(&s_queueTable->ExecuteCommandLists, &s_execute, sizeof(s_execute));
         Patch(&s_listTable->ResourceBarrier, &s_barrier, sizeof(s_barrier));
         Patch(&s_listTable->DiscardResource, &s_discard, sizeof(s_discard));
@@ -328,9 +365,71 @@ static uint32_t RunSome(mrhiDevice* device, const Shape* shape, uint32_t frames)
     return placed;
 }
 
+// Lets a long time go by and the slots run a frame of their own each, so
+// that nothing is kept of what the suite ran before.
+static void Forget(mrhiDevice* device)
+{
+    const Shape other = {.targets = 1, .size = 16, .mips = 1};
+    (void)RunSome(device, &other, SLOTS);
+    s_nowNs += 2 * MRHI_REST_NS;
+    (void)RunSome(device, &other, SLOTS);
+}
+
+// The least that each slot holds for the wide view.
+#define WIDE_BYTES ((uint64_t)3 << 20)
+
+// A view that grows by small steps, two targets as they were and a third
+// that is larger in each: nothing is made but the third, whatever block it
+// lies in, and the slot takes a further block now and then. Then between
+// the wide view and a narrow one, nothing is made. At last the narrow one
+// alone for long: its slots give the memory of the wide one back.
+static void CheckGrowth(mrhiDevice* device)
+{
+    Forget(device);
+    const Shape narrow = {.targets = 2, .size = 256, .mips = 1};
+    Shape wide = {.targets = 3, .size = 512, .apart = true, .mips = 1, .lastSize = 512};
+    CHECK(RunSome(device, &wide, SLOTS) == 3 * SLOTS, "the first frames make all");
+    uint32_t blocks = BLOCKS;
+    for (wide.lastSize = 528; wide.lastSize <= 704; wide.lastSize += 16)
+    {
+        CHECK(RunSome(device, &wide, SLOTS) == SLOTS, "each step makes what grew alone");
+    }
+    wide.lastSize = 704;
+    blocks = BLOCKS - blocks;
+    CHECK(blocks >= SLOTS && blocks <= 3 * SLOTS, "in a few further blocks");
+    CHECK(RunSome(device, &narrow, SLOTS) == 2 * SLOTS, "a narrow view's own");
+    CHECK(RunSome(device, &wide, SLOTS) == 0 && RunSome(device, &narrow, LONG) == 0 &&
+              RunSome(device, &wide, SLOTS) == 0,
+          "wide, narrow and wide again, with nothing made");
+    mrhiDeviceMemory before = {0};
+    mrhiDeviceMemory after = {0};
+    (void)RunSome(device, &narrow, SLOTS);
+    CHECK(mrhiDevice_GetMemory(device, &before) == mrhi_success, "the memory told");
+    s_nowNs += 2 * MRHI_REST_NS;
+    CHECK(RunSome(device, &narrow, SLOTS) == 2 * SLOTS && RunSome(device, &narrow, SLOTS) == 0,
+          "after long, once in a block of its size");
+    CHECK(mrhiDevice_GetMemory(device, &after) == mrhi_success &&
+              after.textureBlockBytes + SLOTS * WIDE_BYTES < before.textureBlockBytes &&
+              after.textureUsedBytes <= after.textureBlockBytes && after.textureUsedBytes > 0,
+          "the wide view's memory given back");
+}
+
+// No memory for a further block, nor for the least of it: the frame's
+// transients all go into one, and the frame runs.
+static void CheckNoFurther(mrhiDevice* device)
+{
+    Forget(device);
+    Shape shape = {.targets = 3, .size = 512, .apart = true, .mips = 1};
+    CHECK(RunSome(device, &shape, SLOTS) == 3 * SLOTS, "a block for each slot");
+    shape.lastSize = 768;
+    s_refusedBlocks = 2;
+    CHECK(Run(device, &shape) >= 3 && s_refusedBlocks == 0, "all made again in one block");
+    CHECK(RunSome(device, &shape, SLOTS - 1) == SLOTS - 1, "the other slots take a further one");
+    CHECK(RunSome(device, &shape, SLOTS) == 0, "and all are kept");
+}
+
 static void CheckKept(mrhiDevice* device)
 {
-    // The largest first, whose heap holds the others.
     const Shape large = {.targets = 3, .size = 256, .apart = true, .mips = 1};
     const Shape shared = {.targets = 3, .size = 64, .mips = 1};
     const Shape apart = {.targets = 3, .size = 64, .apart = true, .mips = 1};
@@ -339,17 +438,20 @@ static void CheckKept(mrhiDevice* device)
     CHECK(RunSome(device, &shared, SLOTS) == 3 * SLOTS, "each slot's first frame places its own");
     CHECK(RunSome(device, &shared, 3 * SLOTS) == 0, "a frame like the last places nothing");
     CHECK(s_aliased == 3, "three targets in the same memory, each after an aliasing barrier");
-    CHECK(RunSome(device, &large, SLOTS) == 3 * SLOTS, "a larger heap's frame places its own");
+    CHECK(RunSome(device, &large, SLOTS) == 3 * SLOTS, "a larger frame places its own");
     CHECK(RunSome(device, &large, 2 * SLOTS) == 0, "targets apart in memory kept as well");
     CHECK(s_aliased == 0, "no aliasing barrier between them");
-    CHECK(RunSome(device, &shared, SLOTS) == 3 * SLOTS, "none kept from the smaller heap");
+    CHECK(RunSome(device, &shared, SLOTS) == 0, "the smaller one's still there");
     CHECK(RunSome(device, &scaled, SLOTS) == 3 * SLOTS, "another size placed");
     CHECK(RunSome(device, &shared, SLOTS) == 0 && RunSome(device, &scaled, SLOTS) == 0,
           "two sizes in turns, both kept");
     CHECK(s_aliased == 3, "each after an aliasing barrier");
     CHECK(RunSome(device, &apart, SLOTS) > 0 && RunSome(device, &apart, SLOTS) == 0,
           "the same targets elsewhere placed once");
-    CHECK(RunSome(device, &apart, LONG) == 0 && RunSome(device, &scaled, SLOTS) == 3 * SLOTS,
+    CHECK(RunSome(device, &scaled, LONG) == 0 && RunSome(device, &large, SLOTS) == 0,
+          "one unused for many frames too");
+    s_nowNs += 2 * MRHI_REST_NS;
+    CHECK(RunSome(device, &large, SLOTS) == 0 && RunSome(device, &scaled, SLOTS) == 3 * SLOTS,
           "one unused for long is gone");
     CHECK(RunSome(device, &mipped, 2 * SLOTS) == 2 * SLOTS,
           "a texture left in two states is placed each time");
@@ -363,6 +465,7 @@ static void CheckActivated(mrhiDevice* device)
     const Shape other = {.targets = 1, .size = 96, .mips = 1};
     const Shape both = {.targets = 2, .size = 64, .mips = 1, .lastSize = 96};
     const Shape mipped = {.targets = 1, .size = 64, .mips = 2};
+    Forget(device);
     CHECK(RunSome(device, &mipped, LONG) == LONG && s_aliased == 1,
           "a new one in used memory, after an aliasing barrier");
     CHECK(RunSome(device, &one, LONG) == SLOTS && s_aliased == 0, "one target, alone");
@@ -452,7 +555,8 @@ static uint32_t RunBuffer(mrhiDevice* device, bool besideOthers)
 static void CheckBuffer(mrhiDevice* device)
 {
     const Shape one = {.targets = 1, .size = 64, .mips = 1};
-    CHECK(RunSome(device, &one, LONG) <= SLOTS, "one target, alone");
+    Forget(device);
+    CHECK(RunSome(device, &one, LONG) == SLOTS, "one target, alone");
     for (uint32_t i = 0; i < SLOTS; ++i)
     {
         CHECK(RunBuffer(device, false) == 1 && s_aliased == 1 && s_computeRuns == 1,
@@ -839,6 +943,8 @@ int main(void)
         CheckAsyncStart(device, true, false);
         CheckAsyncStart(device, true, true);
         CheckRefused(device);
+        CheckGrowth(device);
+        CheckNoFurther(device);
         Unhook();
         mrhiDestroyDevice(device);
     }

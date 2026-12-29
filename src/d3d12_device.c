@@ -343,6 +343,10 @@ static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
 {
     const D3d12Device* device = self;
     mrhiD3d12ReportMemory(&device->objects.memory, memoryOut);
+    for (uint32_t i = 0; i < device->frames.slotCount; ++i)
+    {
+        mrhiCountBlocks(&device->frames.slots[i].transients.blocks, memoryOut);
+    }
 }
 
 static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t tag,
