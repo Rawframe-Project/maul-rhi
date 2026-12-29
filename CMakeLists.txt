@@ -217,8 +217,9 @@ if(MAUL_RHI_VULKAN_DRIVER)
                                                                    _POSIX_C_SOURCE=200809L)
     endif()
 endif()
-# The blocks of the drivers that place a frame's transients.
-if(MAUL_RHI_VULKAN_DRIVER OR MAUL_RHI_D3D12_DRIVER)
+# How long the native drivers keep a frame's transients, and the blocks of
+# those that place them.
+if(MAUL_RHI_VULKAN_DRIVER OR MAUL_RHI_D3D12_DRIVER OR MAUL_RHI_METAL_DRIVER)
     target_sources(maul-rhi PRIVATE src/transient_blocks.c)
 endif()
 # What the drivers that keep a frame's transients find them by.
@@ -280,7 +281,7 @@ if(MAUL_RHI_BUILD_TESTS)
     maul_add_test(tlsf WHITEBOX)
     maul_add_test(block_plan WHITEBOX)
     maul_add_test(stage_limits WHITEBOX)
-    if(MAUL_RHI_VULKAN_DRIVER OR MAUL_RHI_D3D12_DRIVER)
+    if(MAUL_RHI_VULKAN_DRIVER OR MAUL_RHI_D3D12_DRIVER OR MAUL_RHI_METAL_DRIVER)
         maul_add_test(transient_blocks WHITEBOX)
     endif()
     if(MAUL_RHI_VULKAN_DRIVER)
@@ -325,6 +326,8 @@ if(MAUL_RHI_BUILD_TESTS)
             maul_apply_flags(test_${test})
             add_test(NAME ${test} COMMAND test_${test})
         endforeach()
+        # Which stands in for the driver's clock.
+        target_include_directories(test_metal_transients PRIVATE ${PROJECT_SOURCE_DIR}/src)
     endif()
     if(MAUL_RHI_D3D12_DRIVER)
         # A native pass on D3D12, the queues a frame's passes run on, the

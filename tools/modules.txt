@@ -83,7 +83,7 @@ d3d12_names: capabilities_core d3d12_api driver invariant
 d3d12_api:
 driver_metal: allocator driver format_caps invariant metal_device metal_frame metal_resource metal_shared metal_surface
 metal_device: allocator driver driver_untimed invariant metal_frame metal_lanes metal_native metal_pipeline metal_resource metal_shared metal_surface metal_uses
-metal_transient: driver invariant metal_resource transient_shape
+metal_transient: driver host_clock invariant metal_resource transient_blocks transient_shape
 metal_shared: driver invariant metal_names metal_resource
 metal_surface: allocator driver invariant metal_names
 metal_frame: invariant metal_encode metal_guard metal_lanes metal_pipeline metal_resource metal_shared metal_state metal_surface metal_transient
