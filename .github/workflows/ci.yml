@@ -35,7 +35,7 @@ jobs:
   # Whether anything beyond documentation changed, or, on a release pull
   # request, beyond its notes and version lines; the builds skip when not.
   changes:
-    uses: Rawframe-Project/.github/.github/workflows/changes.yml@97b2dd6af3fda3b01c3f151b77f942bcfd5f54da # v0.0.80
+    uses: Rawframe-Project/.github/.github/workflows/changes.yml@00f704173ae565f693f25f7c7fcdf646c75d0cc4 # v0.0.81
     permissions:
       pull-requests: read
 
@@ -51,12 +51,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Rawframe-Project/.github/.github/actions/docs-check@97b2dd6af3fda3b01c3f151b77f942bcfd5f54da # v0.0.80
+      - uses: Rawframe-Project/.github/.github/actions/docs-check@00f704173ae565f693f25f7c7fcdf646c75d0cc4 # v0.0.81
         with:
           exclude: khronos directx
 
   zizmor:
-    uses: Rawframe-Project/.github/.github/workflows/zizmor.yml@97b2dd6af3fda3b01c3f151b77f942bcfd5f54da # v0.0.80
+    uses: Rawframe-Project/.github/.github/workflows/zizmor.yml@00f704173ae565f693f25f7c7fcdf646c75d0cc4 # v0.0.81
     permissions:
       contents: read
 
@@ -179,7 +179,9 @@ jobs:
   # Linux runs Vulkan on lavapipe under the validation layer, presenting to
   # Xvfb, or for the Wayland seam to weston; macOS runs Metal under its
   # validation; Windows runs D3D12 on WARP under the Agility SDK's debug
-  # layer, or the Vulkan driver without an adapter.
+  # layer, or the Vulkan driver without an adapter. The Windows cells take
+  # Ninja, which calls ccache; the nightly jobs build with Visual Studio's
+  # generator.
   build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -198,9 +200,9 @@ jobs:
           - { preset: web-wasi, setup: tools/ci_browser.sh }
           - { preset: macos-clang, runner: macos-15, setup: tools/ci_metal.sh msl }
           - { preset: macos-clang-debug, runner: macos-26, setup: tools/ci_metal.sh }
-          - { preset: windows-d3d12, runner: windows-2025, setup: tools/ci_agility.sh }
-          - { preset: windows-vulkan, runner: windows-2025 }
-    uses: Rawframe-Project/.github/.github/workflows/cpp.yml@97b2dd6af3fda3b01c3f151b77f942bcfd5f54da # v0.0.80
+          - { preset: windows-ninja-d3d12, runner: windows-2025, setup: tools/ci_agility.sh }
+          - { preset: windows-ninja-vulkan, runner: windows-2025 }
+    uses: Rawframe-Project/.github/.github/workflows/cpp.yml@00f704173ae565f693f25f7c7fcdf646c75d0cc4 # v0.0.81
     permissions:
       contents: read
     with:
@@ -679,7 +681,7 @@ jobs:
           - { preset: linux-reused-memory, setup: tools/ci_display.sh x11 }
           - { preset: macos-reused-memory, runner: macos-26, setup: tools/ci_metal.sh }
           - { preset: windows-reused-memory, runner: windows-2025, setup: tools/ci_agility.sh }
-    uses: Rawframe-Project/.github/.github/workflows/cpp.yml@97b2dd6af3fda3b01c3f151b77f942bcfd5f54da # v0.0.80
+    uses: Rawframe-Project/.github/.github/workflows/cpp.yml@00f704173ae565f693f25f7c7fcdf646c75d0cc4 # v0.0.81
     permissions:
       contents: read
     with:
@@ -687,7 +689,7 @@ jobs:
       runner: ${{ matrix.runner || 'ubuntu-24.04' }}
       setup: ${{ matrix.setup }}
 
-  # The windows-d3d12 cell's quarantined tests, which the required runs
+  # The windows-ninja-d3d12 cell's quarantined tests, which the required runs
   # leave out: a failed one is a known flake and a warning, anything else
   # fails the step (tools/run_quarantine.sh). ctest runs them by build
   # directory, so the test preset's environment is set here. Nightly and
@@ -866,7 +868,7 @@ jobs:
   prune-caches:
     needs: [build, reused-memory, fuzz-nightly]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@97b2dd6af3fda3b01c3f151b77f942bcfd5f54da # v0.0.80
+    uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@00f704173ae565f693f25f7c7fcdf646c75d0cc4 # v0.0.81
     permissions:
       actions: write
 

@@ -183,6 +183,24 @@
       }
     },
     {
+      "name": "windows-ninja",
+      "hidden": true,
+      "inherits": "base",
+      "generator": "Ninja",
+      "cacheVariables": { "CMAKE_C_COMPILER": "clang-cl", "CMAKE_CXX_COMPILER": "clang-cl" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "windows-ninja-d3d12",
+      "displayName": "windows-d3d12 through Ninja, with the clang-cl on PATH",
+      "inherits": "windows-ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "MAUL_RHI_SEAM": "ON",
+        "MAUL_RHI_D3D12_AGILITY": "${sourceDir}/out/agility/build/native/bin/x64"
+      }
+    },
+    {
       "name": "windows-reused-memory",
       "displayName": "clang-cl, D3D12, freed blocks of memory handed out again as they are",
       "inherits": "windows",
@@ -196,6 +214,16 @@
       "displayName": "clang-cl, the Vulkan driver instead of D3D12",
       "inherits": "windows",
       "cacheVariables": { "MAUL_RHI_D3D12_DRIVER": "OFF", "MAUL_RHI_VULKAN_DRIVER": "ON" }
+    },
+    {
+      "name": "windows-ninja-vulkan",
+      "displayName": "windows-vulkan through Ninja, with the clang-cl on PATH",
+      "inherits": "windows-ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "MAUL_RHI_D3D12_DRIVER": "OFF",
+        "MAUL_RHI_VULKAN_DRIVER": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -219,6 +247,8 @@
     { "name": "macos-reused-memory", "configurePreset": "macos-reused-memory" },
     { "name": "ios-simulator", "configurePreset": "ios-simulator" },
     { "name": "windows-d3d12", "configurePreset": "windows-d3d12", "configuration": "Debug" },
+    { "name": "windows-ninja-d3d12", "configurePreset": "windows-ninja-d3d12" },
+    { "name": "windows-ninja-vulkan", "configurePreset": "windows-ninja-vulkan" },
     { "name": "windows-reused-memory", "configurePreset": "windows-reused-memory", "configuration": "Debug" },
     { "name": "windows-vulkan", "configurePreset": "windows-vulkan", "configuration": "Release" }
   ],
@@ -329,6 +359,11 @@
       }
     },
     {
+      "name": "windows-ninja-d3d12",
+      "inherits": "windows-d3d12",
+      "configurePreset": "windows-ninja-d3d12"
+    },
+    {
       "name": "windows-reused-memory",
       "inherits": "windows-d3d12",
       "configurePreset": "windows-reused-memory"
@@ -340,6 +375,11 @@
       "configuration": "Release",
       "description": "The runner has no Vulkan, so the guide and the samples, which open the native driver, have no adapter.",
       "filter": { "exclude": { "name": "^(guide|sample_.*)$", "label": "^quarantine$" } }
+    },
+    {
+      "name": "windows-ninja-vulkan",
+      "inherits": "windows-vulkan",
+      "configurePreset": "windows-ninja-vulkan"
     }
   ]
 }
