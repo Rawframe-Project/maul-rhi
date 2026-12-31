@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Sirac Ozmen
+//
+// The choosing benchmark's kernel "choose": asks every piece of every model
+// by itself whether a view draws it, and writes its indexed draw. A piece is
+// drawn when it is in sight and fine enough and the piece over it is not
+// fine enough. A row of workgroups is a view.
+
+#version 450
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct View
+{
+    mat4 clip;
+    vec4 sides[6];
+    vec4 eye;
+    // How far off a piece may be, a meter away and in any case.
+    vec4 enough;
+    // The candidates, the groups, and whether the draws are counted.
+    uvec4 many;
+    vec4 room[3];
+};
+
+struct Model
+{
+    vec4 rows[3];
+    vec4 scale;
+};
+
+struct Piece
+{
+    vec4 sphere;
+    vec4 over;
+    float error;
+    float overError;
+    uint first;
+    uint count;
+};
+
+layout(std140, set = 0, binding = 0) uniform Views
+{
+    View views[6];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer Models
+{
+    Model models[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer Pieces
+{
+    Piece pieces[];
+};
+
+// Each a model, a piece, its group, and the group's first draw.
+layout(std430, set = 0, binding = 3) readonly buffer Candidates
+{
+    uvec4 candidates[];
+};
+
+layout(std430, set = 0, binding = 4) writeonly buffer Draws
+{
+    uint draws[];
+};
+
+layout(std430, set = 0, binding = 5) buffer Counts
+{
+    uint counts[];
+};
+
+bool IsEnough(vec3 center, float radius, float error, uint view)
+{
+    float away = max(length(center - views[view].eye.xyz) - radius, 0.0);
+    return error <= away * views[view].enough.x + views[view].enough.y;
+}
+
+vec3 Placed(uint model, vec3 point)
+{
+    vec4 at = vec4(point, 1.0);
+    return vec3(dot(models[model].rows[0], at), dot(models[model].rows[1], at),
+                dot(models[model].rows[2], at));
+}
+
+void main()
+{
+    uint view = gl_WorkGroupID.y;
+    uint at = gl_GlobalInvocationID.x;
+    uvec4 many = views[view].many;
+    if (at >= many.x)
+    {
+        return;
+    }
+    uvec4 candidate = candidates[at];
+    Piece piece = pieces[candidate.y];
+    float scale = models[candidate.x].scale.x;
+    vec3 center = Placed(candidate.x, piece.sphere.xyz);
+    float radius = piece.sphere.w * scale;
+    bool taken = IsEnough(center, radius, piece.error * scale, view) &&
+                 !IsEnough(Placed(candidate.x, piece.over.xyz), piece.over.w * scale,
+                           piece.overError * scale, view);
+    for (uint i = 0u; i < 6u; ++i)
+    {
+        taken = taken && dot(views[view].sides[i], vec4(center, 1.0)) >= -radius;
+    }
+    uint place = at;
+    if (many.z != 0u)
+    {
+        if (!taken)
+        {
+            return;
+        }
+        place = candidate.w + atomicAdd(counts[view * many.y + candidate.z], 1u);
+    }
+    uint first = (view * many.x + place) * 5u;
+    draws[first] = piece.count;
+    draws[first + 1u] = taken ? 1u : 0u;
+    draws[first + 2u] = piece.first;
+    draws[first + 3u] = 0u;
+    draws[first + 4u] = candidate.x;
+}

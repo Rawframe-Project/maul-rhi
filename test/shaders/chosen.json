@@ -1,0 +1,19 @@
+{
+  "root_block_bytes": 0,
+  "entries": [
+    {"name": "vs", "stage": "vertex",
+     "inputs": [{"location": 0, "type": "float32", "components": 4},
+                {"location": 1, "type": "float32", "components": 4},
+                {"location": 2, "type": "float32", "components": 4},
+                {"location": 3, "type": "float32", "components": 4}],
+     "variables": [{"location": 0, "type": "float32", "components": 2}]},
+    {"name": "fs", "stage": "fragment",
+     "variables": [{"location": 0, "type": "float32", "components": 2}],
+     "outputs": [{"location": 0, "type": "float32", "components": 4}]}
+  ],
+  "bindings": [
+    {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["vertex"], "min_size": 64},
+    {"table": 1, "slot": 0, "kind": "uniform_buffer", "stages": ["fragment"], "min_size": 16}
+  ],
+  "constants": []
+}
