@@ -10,3 +10,8 @@ foreach(bench choose frame overlap)
                                                                       ${PROJECT_SOURCE_DIR}/test)
     maul_apply_flags(${PROJECT_NAME}_bench_${bench})
 endforeach()
+# Its views are made with sines and tangents, which these systems keep in a
+# library of their own.
+if(UNIX AND NOT APPLE)
+    target_link_libraries(${PROJECT_NAME}_bench_choose PRIVATE m)
+endif()

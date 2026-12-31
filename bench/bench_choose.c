@@ -961,6 +961,8 @@ static void Time(Bench* bench, const Turn* turn)
 // Draws some views of some groups in every way.
 static void Turns(Bench* bench, uint32_t views, uint32_t groups, uint32_t models)
 {
+    // A group has a model at least.
+    groups = groups < models ? groups : models;
     Turn turn = {
         .views = views, .groups = groups, .models = models, .candidates = CANDIDATES_OF(models)};
     double steps[stepCount];
