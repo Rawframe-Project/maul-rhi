@@ -82,7 +82,7 @@ mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames, mrhiDeviceRefusal* refus
 // Waits for every running frame and releases what the frames keep.
 void mrhiMetalCloseFrames(mrhiMetalFrames* frames);
 
-// Records and commits a frame: success, or mrhi_errorCapacity when Metal
+// Records and commits a frame: success, or mrhi_errorMemory when Metal
 // makes no buffer or transient the frame needs.
 mrhiResult mrhiMetalSubmitFrame(mrhiMetalFrames* frames, const mrhiDriverFrame* frame,
                                 uint64_t tag);

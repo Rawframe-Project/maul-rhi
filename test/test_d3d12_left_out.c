@@ -255,7 +255,7 @@ static void CheckDeviceRefused(mrhiInstance* instance, mrhiAdapterId adapter, mr
         mrhiDestroyDevice(device);
         return;
     }
-    CHECK(status == mrhi_errorCapacity && device == nullptr, "refused");
+    CHECK(status == mrhi_errorMemory && device == nullptr, "refused");
     CHECK(told.part == part && told.size == s_size && told.nativeResult == E_OUTOFMEMORY,
           "which part, how much of it and Windows' answer");
     CHECK((told.size > 0) == (part != mrhi_refusedQueue), "a size where the part has one");

@@ -361,7 +361,7 @@ static void TestRetired(void)
     s_createResult = VK_ERROR_OUT_OF_HOST_MEMORY;
     handle = 1;
     CHECK(mrhiVulkanConfigure(&swapchains, VK_NULL_HANDLE, &config, old, &handle) ==
-                  mrhi_errorCapacity &&
+                  mrhi_errorMemory &&
               handle == 0 && s_created == 1 && s_destroyed == 1,
           "retired by a failed creation");
     mrhiVulkanSwapchainsDestroy(&swapchains);
@@ -369,7 +369,7 @@ static void TestRetired(void)
     s_imagesResult = VK_ERROR_OUT_OF_DEVICE_MEMORY;
     handle = 1;
     CHECK(mrhiVulkanConfigure(&swapchains, VK_NULL_HANDLE, &config, old, &handle) ==
-                  mrhi_errorCapacity &&
+                  mrhi_errorMemory &&
               handle == 0 && s_created == 1 && s_destroyed == 2,
           "retired, the new one's images failing");
     mrhiVulkanSwapchainsDestroy(&swapchains);

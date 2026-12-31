@@ -446,7 +446,7 @@ static void CheckFailedBegins(mrhiDevice* device, bool timestamps)
         s_failAt = n;
         s_failed = VK_NULL_HANDLE;
         s_misuses = 0;
-        CHECK(SubmitFrame(device, times) == mrhi_errorCapacity, "a failed begin refused");
+        CHECK(SubmitFrame(device, times) == mrhi_errorMemory, "a failed begin refused");
         CHECK(s_failed != VK_NULL_HANDLE, "the begin failed");
         CHECK(LastDiagnostic(device) == mrhi_diagnosticSubmitCommandLists,
               "the command lists budget named");
@@ -460,7 +460,7 @@ static void CheckFailedBegins(mrhiDevice* device, bool timestamps)
         CHECK(SubmitFrame(device, times) == mrhi_success, "the next frame runs");
     }
     s_failReset = true;
-    CHECK(SubmitFrame(device, times) == mrhi_errorCapacity &&
+    CHECK(SubmitFrame(device, times) == mrhi_errorMemory &&
               LastDiagnostic(device) == mrhi_diagnosticSubmitCommandLists,
           "a failed reset refused under the command lists budget");
     CHECK(SubmitFrame(device, times) == mrhi_success, "the next frame runs");
@@ -589,7 +589,7 @@ static void CheckTimedRuns(mrhiDevice* device, VkInstance made)
     {
         s_submits = 0;
         s_failSubmitAt = n;
-        CHECK(SubmitTimed(device, times) == mrhi_errorCapacity, "a refused run refuses the frame");
+        CHECK(SubmitTimed(device, times) == mrhi_errorMemory, "a refused run refuses the frame");
         CHECK(LastDiagnostic(device) == mrhi_diagnosticSubmitMemory, "the memory budget named");
         s_failSubmitAt = 0;
         CHECK(SubmitTimed(device, times) == mrhi_success, "the next frame runs");
@@ -637,7 +637,7 @@ static void CheckQueues(mrhiDevice* device, VkInstance made)
     {
         s_submits = 0;
         s_failSubmitAt = n;
-        CHECK(SubmitFrame(device, (mrhiQuerySetId){0}) == mrhi_errorCapacity,
+        CHECK(SubmitFrame(device, (mrhiQuerySetId){0}) == mrhi_errorMemory,
               "a refused submission refuses the frame");
         CHECK(LastDiagnostic(device) == mrhi_diagnosticSubmitMemory, "the memory budget named");
         s_failSubmitAt = 0;
@@ -688,7 +688,7 @@ static void CheckMetWaits(mrhiDevice* device, VkInstance made)
         {
             s_submits = 0;
             s_failSubmitAt = 1;
-            CHECK(SubmitFrame(device, (mrhiQuerySetId){0}) == mrhi_errorCapacity,
+            CHECK(SubmitFrame(device, (mrhiQuerySetId){0}) == mrhi_errorMemory,
                   "a frame refused between");
             s_failSubmitAt = 0;
         }

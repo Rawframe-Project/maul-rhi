@@ -18,6 +18,7 @@
 #include "vulkan_lanes.h"
 #include "vulkan_pass.h"
 #include "vulkan_query.h"
+#include "vulkan_refusal.h"
 
 #include "maul-rhi/encoder.h"
 
@@ -762,7 +763,7 @@ static void RunNative(mrhiVulkanRecording* recording)
     mrhiVulkanSlot* slot = recording->slot;
     if (!mrhiVulkanNextPart(recording, recording->pass->nativeCommands))
     {
-        recording->status = mrhi_errorCapacity;
+        recording->status = mrhiVulkanStatus(recording->result);
         recording->budget = mrhi_diagnosticSubmitCommandLists;
         return;
     }

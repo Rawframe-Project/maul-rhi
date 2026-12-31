@@ -152,14 +152,14 @@ mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames, mrhiDeviceRefusal* refus
         if (!Reserve(frames->device, &frames->slots[i].staging, frames->uploadBytes))
         {
             mrhiRefusePart(refusal, mrhi_refusedMemory, frames->uploadBytes, 0);
-            return mrhi_errorPlatform;
+            return mrhi_errorMemory;
         }
     }
     if (frames->zeros == nil)
     {
         mrhiRefusePart(refusal, mrhi_refusedMemory,
                        (uint64_t)MRHI_METAL_ZERO_BYTES * (frames->fills ? 2 : 1), 0);
-        return mrhi_errorPlatform;
+        return mrhi_errorMemory;
     }
     return mrhi_success;
 }
@@ -476,7 +476,7 @@ mrhiResult mrhiMetalSubmitFrame(mrhiMetalFrames* frames, const mrhiDriverFrame* 
     if (!made)
     {
         mrhiMetalDropSet(slot->commits.transients);
-        return mrhi_errorCapacity;
+        return mrhi_errorMemory;
     }
     slot->tag = tag;
     ++frames->submitted;

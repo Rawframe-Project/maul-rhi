@@ -507,7 +507,7 @@ static void Run(mrhiInstance* instance, mrhiAdapterId adapter)
         device = Open(instance, adapter, kind == 0 ? 0 : UINT64_MAX, kind == 1 ? 0 : UINT64_MAX,
                       &status);
         mrhiDeviceRefusal told;
-        CHECK(device == nullptr && status == mrhi_errorCapacity, "no device");
+        CHECK(device == nullptr && status == mrhi_errorMemory, "no device");
         CHECK(mrhiInstance_GetDeviceRefusal(instance, &told) == mrhi_success &&
                   told.part == mrhi_refusedDescriptors && told.size == s_refused &&
                   told.nativeResult == E_OUTOFMEMORY,

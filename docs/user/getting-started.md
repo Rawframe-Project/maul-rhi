@@ -119,9 +119,10 @@ static bool OpenDevice(mrhiInstance** instanceOut, mrhiDevice** deviceOut)
 | `mrhi_errorVersion` | The program was built against other headers, a container has another format version, or a pipeline cache another ABI or envelope version. |
 | `mrhi_errorOutOfDate` | A surface must be configured again. |
 | `mrhi_errorPlatform` | The platform refused, for a reason the library cannot name. |
+| `mrhi_errorMemory` | The system, the graphics card or its driver had no memory for it ([when something is not made](devices.md#when-something-is-not-made)). |
 | `mrhi_errorDeviceLost` | The device is lost; see [devices](devices.md#device-loss). |
 
-The values follow the Maul family's numbering, so a raw value logged by a program reads the same in every Maul library: the shared errors are -1 to -10, and Maul RHI's own, `mrhi_errorOutOfDate` and `mrhi_errorDeviceLost`, are -32 and -33. `mrhiGetResultName` names any value. [Troubleshooting](troubleshooting.md) shows how to learn which check refused a call.
+The values follow the Maul family's numbering, so a raw value logged by a program reads the same in every Maul library: the shared errors are -1 to -10, and Maul RHI's own, `mrhi_errorOutOfDate`, `mrhi_errorDeviceLost` and `mrhi_errorMemory`, are -32 to -34. `mrhiGetResultName` names any value. [Troubleshooting](troubleshooting.md) shows how to learn which check refused a call.
 
 **Ids.** The instance and devices are pointers. Everything they own is an id with a generation: an id outlives its object harmlessly, and using it afterwards answers `mrhi_errorStale`. A call that gives a pointer or an id (a creation, a frame's resource or pass, a request) sets it to NULL or the null id first, so after any failure it holds nothing to destroy, wait on or use. A call that fills a struct (adapter info, limits, caps, plans, a notification, a diagnostic) writes every byte of it when it succeeds, its padding as zeros, so equal results compare equal with `memcmp` whatever the struct held before.
 

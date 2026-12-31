@@ -428,7 +428,7 @@ static void TestRefusalsKeep(void)
     CHECK(mrhiSurface_Unconfigure(device, surface) == mrhi_success, "and the old one works");
     CHECK(mrhiDevice_ConfigureSurface(device, &config) == mrhi_success, "configured again");
     refuse = true;
-    CHECK(mrhiDevice_ConfigureSurface(device, &config) == mrhi_errorCapacity &&
+    CHECK(mrhiDevice_ConfigureSurface(device, &config) == mrhi_errorMemory &&
               !IsConfigured(second, surface),
           "the platform out of memory retires it");
     refuse = false;

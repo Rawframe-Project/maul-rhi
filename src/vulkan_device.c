@@ -79,22 +79,6 @@ typedef struct VulkanDevice
     mrhiVulkanTiming timing;
 } VulkanDevice;
 
-static mrhiResult StatusOf(VkResult result)
-{
-    switch (result)
-    {
-    case VK_SUCCESS:
-        return mrhi_success;
-    case VK_ERROR_OUT_OF_HOST_MEMORY:
-    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
-        return mrhi_errorCapacity;
-    case VK_ERROR_DEVICE_LOST:
-        return mrhi_errorDeviceLost;
-    default:
-        return mrhi_errorPlatform;
-    }
-}
-
 static void Destroy(void* self)
 {
     VulkanDevice* device = self;
@@ -893,8 +877,11 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
     if (result != VK_SUCCESS)
     {
         mrhiRelease(allocator, device, at.layout.size, alignof(VulkanDevice));
-        mrhiResult status = StatusOf(result);
-        return status == mrhi_errorDeviceLost ? mrhi_errorPlatform : status;
+        mrhiResult status = mrhiVulkanStatus(result);
+        // The program's allocator failing is not the system's memory.
+        return refusalOut->part == mrhi_refusedHostMemory ? mrhi_errorCapacity
+               : status == mrhi_errorDeviceLost           ? mrhi_errorPlatform
+                                                          : status;
     }
     PlaceTables(device, &at, &def->budgets, &properties);
     mrhiVulkanReadKept(&device->objects, device->vulkan, allocator, device->physical);

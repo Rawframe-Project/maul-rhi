@@ -93,13 +93,13 @@ static bool LoadAhead(mrhiDevice* device)
     {
         return false;
     }
-    if (reserved == mrhi_errorCapacity)
+    if (reserved == mrhi_errorMemory)
     {
         // What could be made stays, so the rest is made as it is needed.
         printf("%llu MiB of %llu in use\n", (unsigned long long)(memory.usedBytes >> 20),
                (unsigned long long)(memory.budgetBytes >> 20));
     }
-    return reserved == mrhi_success || reserved == mrhi_errorCapacity;
+    return reserved == mrhi_success || reserved == mrhi_errorMemory;
 }
 ```
 
@@ -111,6 +111,21 @@ static bool LoadAhead(mrhiDevice* device)
 - Metal and WebGPU place each resource themselves. There a reservation succeeds and does nothing, and the blocks are 0. Metal tells a budget, but not on iOS before 16, and WebGPU tells none.
 
 A resource's first use costs too: the first frame that uses it clears it on the card. Use large ones once before the player sees anything.
+
+### When something is not made
+
+Making an object, a pipeline or a frame can fail for reasons that ask different things of the program and of the player:
+
+| Result | What happened | What helps |
+|---|---|---|
+| `mrhi_errorMemory` | The system, the card or its driver had no memory for it. | Let go of what is needed least and try again, use smaller textures, or tell the player to close other programs. |
+| `mrhi_errorCapacity` | A budget or a limit the program gave the device is full, or its allocator gave nothing. | Open the device with a larger number. The player can do nothing. |
+| `mrhi_errorPlatform` | The driver refused it for another reason, as a shader it cannot compile. | Log it and go on without. A newer graphics driver may take it. |
+| `mrhi_errorDeviceLost` | The device is gone, and with it everything on it. | Open another ([device loss](#device-loss)). |
+
+- **A pipeline can run out of memory too.** A graphics driver's compiler may take gigabytes of the computer's memory for one very large shader, and then a pipeline's answer is `mrhi_errorMemory` though the card has plenty free. A smaller shader is what helps.
+- **A frame names what it found no memory for** with a diagnostic, `mrhi_diagnosticSubmitMemory` or `mrhi_diagnosticSubmitCommandLists`, and is dropped.
+- **Not every system says why.** Metal tells nothing of a failed pipeline, and a browser calls it internal: both are `mrhi_errorPlatform`. In a browser a buffer or a texture that found no memory still seems to be made; the browser says so in its console only.
 
 ## Device loss
 

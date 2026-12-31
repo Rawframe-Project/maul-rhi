@@ -821,7 +821,7 @@ static void CheckFailed(mrhiDevice* device)
     }
     s_failBind = true;
     mrhiRequestId token = {0};
-    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_errorCapacity && !s_failBind,
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_errorMemory && !s_failBind,
           "a frame whose image has no memory refused");
     (void)RunSome(device, &one, SLOTS);
     CHECK(RunSome(device, &one, SLOTS) == 0, "the next frames run, and keep theirs");

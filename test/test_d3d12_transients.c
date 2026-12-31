@@ -827,7 +827,7 @@ static void CheckRefused(mrhiDevice* device)
     mrhiResult refused = WriteFirst(device, buffer, true);
     s_refusing = false;
     // Resource heap tier 1 commits a frame's buffers, which goes on.
-    CHECK(refused == mrhi_errorCapacity || refused == mrhi_success, "no room for its copy");
+    CHECK(refused == mrhi_errorMemory || refused == mrhi_success, "no room for its copy");
     s_aliased = 0;
     CHECK(WriteFirst(device, buffer, false) == mrhi_success &&
               s_aliased == (refused == mrhi_success ? 0 : 1),

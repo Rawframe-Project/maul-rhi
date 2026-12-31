@@ -7,8 +7,8 @@
 // Each failure answers mrhi_errorCapacity, changes nothing a program can
 // see, leaks nothing and leaves the objects usable: the call run again
 // answers as a clean run does. A call that absorbs the failure answers
-// as a clean run does. A driver refusing an object for memory changes
-// nothing either: the next one made takes the id a clean run gives it.
+// as a clean run does. A driver refusing an object for memory answers
+// mrhi_errorMemory and changes nothing either: the next one made takes the id a clean run gives it.
 // Only a reconfiguration whose platform call ran, retiring the old
 // swapchain, leaves the surface unconfigured.
 
@@ -536,7 +536,8 @@ static bool Fail(const Step* step, uint64_t failAt, bool failFrom, uint64_t done
     // Refused and unchanged, then done as a clean run does it; or an
     // allocation's failure absorbed with the clean run's outcome. A driver
     // refuses a surface as the platform, and its objects for memory.
-    bool refused = failAt == 0 ? result != mrhi_success : result == mrhi_errorCapacity;
+    bool refused = failAt == 0 ? result == mrhi_errorMemory || result == mrhi_errorPlatform
+                               : result == mrhi_errorCapacity;
     bool good = refused ? after == before && again == mrhi_success && last == done
                         : failAt != 0 && result == mrhi_success && last == done;
     if (!good || world.memory.live != 0)

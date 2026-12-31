@@ -650,7 +650,8 @@ static void TestDeviceAnswers(void)
               mrhiInstance_GetDriverFaultCount(instance) == 2 &&
               Recorded(instance) == mrhi_diagnosticDriverFrameWalk,
           "a frame walked and found wanting");
-    // A refusal for capacity names a submit budget, and only it does.
+    // A refusal for capacity names a submit budget, as only one for memory
+    // does beside it.
     mrhiDriverFrame empty = {0};
     s_submitStatus = mrhi_errorCapacity;
     s_submitBudget = mrhi_diagnosticSubmitScratch;
@@ -672,10 +673,17 @@ static void TestDeviceAnswers(void)
               mrhiInstance_GetDriverFaultCount(instance) == 4 &&
               Recorded(instance) == mrhi_diagnosticDriverSubmitBudget,
           "a code that is no submit budget");
-    s_submitStatus = mrhi_success;
+    // One for memory names what found none, too.
+    s_submitStatus = mrhi_errorMemory;
     s_submitBudget = mrhi_diagnosticSubmitMemory;
-    budget = 0;
     CHECK(device->driver.vtable->submitFrame(device->driver.self, &empty, 5, &budget) ==
+                  mrhi_errorMemory &&
+              budget == mrhi_diagnosticSubmitMemory &&
+              mrhiInstance_GetDriverFaultCount(instance) == 4,
+          "memory named");
+    s_submitStatus = mrhi_success;
+    budget = 0;
+    CHECK(device->driver.vtable->submitFrame(device->driver.self, &empty, 6, &budget) ==
                   mrhi_success &&
               mrhiInstance_GetDriverFaultCount(instance) == 5 &&
               Recorded(instance) == mrhi_diagnosticDriverSubmitBudget,

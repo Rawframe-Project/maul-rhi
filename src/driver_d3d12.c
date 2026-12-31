@@ -28,6 +28,7 @@
 
 #include "allocator.h"
 #include "d3d12_device.h"
+#include "d3d12_refusal.h"
 #include "d3d12_surface.h"
 #include "d3d12_visible.h"
 #include "format_caps.h"
@@ -549,7 +550,7 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
     if (device == nullptr)
     {
         mrhiRefusePart(refusalOut, mrhi_refusedOpen, 0, refused);
-        return mrhi_errorPlatform;
+        return mrhiD3d12Refused(refused);
     }
     mrhiResult status = mrhiCreateD3d12Device(&def->allocator, &driver->api, driver->factory,
                                               device, def, deviceOut, refusalOut);
