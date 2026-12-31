@@ -398,7 +398,8 @@ typedef struct mrhiDeviceDriverVtable
     size_t (*exportPipelineCache)(void* self, void* bytes, size_t capacity);
     // The bytes a declared texture with its derived usages takes, and
     // their alignment, a power of two; 0 bytes when the GPU keeps it on
-    // chip.
+    // chip. The answer rests on the def alone: the core keeps it and may
+    // never ask for a like def again.
     void (*textureMemory)(const void* self, const mrhiTextureDef* def, uint64_t* bytesOut,
                           uint64_t* alignmentOut);
     // The bytes a declared buffer with its derived usages takes, and their

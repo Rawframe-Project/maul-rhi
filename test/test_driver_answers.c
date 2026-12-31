@@ -49,6 +49,10 @@ static size_t s_cacheBytes;
 static bool s_giveAlignment;
 static uint64_t s_alignment;
 static bool s_onChip;
+// Whether a texture takes bytes that tell every field of its def, and how
+// often the driver was asked.
+static bool s_telling;
+static uint32_t s_asked;
 // The code a refused submission names; 0 to submit.
 static mrhiDiagnosticCode s_budget;
 // The caps the driver gives for its one surface of its own source.
@@ -107,10 +111,30 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     }
 }
 
+// Bytes that differ between any two of a test's defs.
+static uint64_t Tell(const mrhiTextureDef* def)
+{
+    const uint32_t fields[] = {def->kind,           def->format,         def->width,
+                               def->height,         def->depthOrLayers,  def->mipLevels,
+                               def->sampleCount,    def->usage,          def->viewFormats[0],
+                               def->viewFormats[1], def->viewFormats[2], def->viewFormats[3]};
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
+    {
+        hash = (hash ^ fields[i]) * 16777619u;
+    }
+    return (uint64_t)256 * (1 + hash % (1u << 20));
+}
+
 static void TextureMemory(const void* self, const mrhiTextureDef* def, uint64_t* bytesOut,
                           uint64_t* alignmentOut)
 {
     s_deviceInner->textureMemory(self, def, bytesOut, alignmentOut);
+    ++s_asked;
+    if (s_telling)
+    {
+        *bytesOut = Tell(def);
+    }
     if (s_onChip)
     {
         *bytesOut = 0;
@@ -690,11 +714,120 @@ static void TestAnotherAdapter(void)
     mrhiDestroyInstance(instance);
 }
 
+// A declared texture of a test, and the one use a pass makes of it.
+typedef struct Declared
+{
+    mrhiTextureDef def;
+    mrhiTextureUsage usage;
+} Declared;
+
+#define MOST_DECLARED 80
+
+// Adds a pass that writes a declared texture's first mip as its usage says.
+static void Write(mrhiDevice* device, mrhiResourceId resource, mrhiTextureUsage usage)
+{
+    const mrhiAccess write = {
+        .resource = resource,
+        .kind = usage == mrhi_textureStorage ? mrhi_accessStorageWrite : mrhi_accessCopyDestination,
+        .range = {.mipCount = 1, .layerCount = MRHI_REMAINING},
+    };
+    mrhiPassDef pass = mrhiDefaultPassDef();
+    pass.neverCull = true;
+    if (usage == mrhi_textureRenderTarget)
+    {
+        pass.colorTargets[0] = (mrhiColorTarget){.resource = resource, .load = mrhi_loadClear};
+        pass.colorTargetCount = 1;
+    }
+    else
+    {
+        pass.accesses = &write;
+        pass.accessCount = 1;
+    }
+    mrhiPassId id = {0};
+    CHECK(mrhiAddPass(device, &pass, &id) == mrhi_success, "a pass");
+}
+
+// Compiles a frame that declares textures, the last first where asked, and
+// checks what each takes: how often the driver was asked.
+static uint32_t AskedFor(mrhiDevice* device, const Declared* declared, uint32_t count, bool back)
+{
+    mrhiResourceId resources[MOST_DECLARED] = {{0}};
+    const mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "a frame");
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        uint32_t at = back ? count - 1 - i : i;
+        CHECK(mrhiDeclareTexture(device, &declared[at].def, &resources[at]) == mrhi_success,
+              "a texture");
+        Write(device, resources[at], declared[at].usage);
+    }
+    s_asked = 0;
+    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        mrhiResourcePlan plan = {0};
+        mrhiTextureDef used = declared[i].def;
+        // One that a single pass renders to is transient.
+        used.usage = declared[i].usage |
+                     (declared[i].usage == mrhi_textureRenderTarget ? mrhi_textureTransient : 0);
+        CHECK(mrhiResource_GetPlan(device, resources[i], &plan) == mrhi_success &&
+                  plan.memoryBytes == Tell(&used),
+              "the bytes of its own def");
+    }
+    CHECK(mrhiDevice_DropFrame(device) == mrhi_success, "dropped");
+    return s_asked;
+}
+
+// The driver is asked once for what a declared texture takes, however many
+// frames declare a like one and in whatever order, and once for each that
+// differs in anything; also past the most the core keeps.
+static void TestMeasuredTextures(void)
+{
+    s_telling = true;
+    mrhiInstance* instance = Start();
+    mrhiDevice* device = Open(instance);
+    Declared declared[MOST_DECLARED];
+    for (uint32_t i = 0; i < MOST_DECLARED; ++i)
+    {
+        declared[i] = (Declared){.def = mrhiDefaultTextureDef(), .usage = mrhi_textureStorage};
+        declared[i].def.format = mrhi_formatRgba8Unorm;
+        declared[i].def.width = i < 12 ? 64 : 100 + i;
+        declared[i].def.height = 64;
+    }
+    declared[1].def.width = 65;
+    declared[2].def.height = 65;
+    declared[3].def.kind = mrhi_texture2dArray;
+    declared[3].def.depthOrLayers = 6;
+    declared[4].def.kind = mrhi_textureCube;
+    declared[4].def.depthOrLayers = 6;
+    declared[5].def.kind = mrhi_texture2dArray;
+    declared[5].def.depthOrLayers = 7;
+    declared[6].def.mipLevels = 2;
+    declared[7].def.format = mrhi_formatRgba16Float;
+    declared[8].def.viewFormats[0] = mrhi_formatRgba8UnormSrgb;
+    declared[9].usage = mrhi_textureCopyDestination;
+    declared[10].usage = mrhi_textureRenderTarget;
+    declared[11].usage = mrhi_textureRenderTarget;
+    declared[11].def.sampleCount = 4;
+    CHECK(AskedFor(device, declared, 12, false) == 12, "asked for each");
+    CHECK(AskedFor(device, declared, 12, false) == 0 && AskedFor(device, declared, 12, true) == 0 &&
+              AskedFor(device, declared + 3, 5, false) == 0,
+          "and not again, in the same order, another, or without some");
+    CHECK(AskedFor(device, declared, MOST_DECLARED, false) >= MOST_DECLARED - 12,
+          "for more than are kept");
+    CHECK(AskedFor(device, declared + 20, MOST_DECLARED - 20, false) == 0,
+          "of which the last stay");
+    mrhiDestroyDevice(device);
+    mrhiDestroyInstance(instance);
+    s_telling = false;
+}
+
 int main(void)
 {
     TestPollClaims();
     TestCacheSize();
     TestAlignments();
+    TestMeasuredTextures();
     TestSubmitBudget();
     TestAdapterInfo();
     TestLeftOutAnswers();

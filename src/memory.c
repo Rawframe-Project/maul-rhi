@@ -34,16 +34,59 @@ MRHI_NODISCARD static bool AlignUp(uint64_t offset, uint64_t alignment, uint64_t
     return true;
 }
 
+// Whether two declared textures are of one shape, format and usage, and so
+// take the same memory.
+MRHI_NODISCARD static bool IsAlike(const mrhiTextureDef* a, const mrhiTextureDef* b)
+{
+    bool same = a->kind == b->kind && a->format == b->format && a->width == b->width &&
+                a->height == b->height && a->depthOrLayers == b->depthOrLayers &&
+                a->mipLevels == b->mipLevels && a->sampleCount == b->sampleCount &&
+                a->usage == b->usage;
+    for (uint32_t i = 0; same && i < MRHI_VIEW_FORMATS; ++i)
+    {
+        same = a->viewFormats[i] == b->viewFormats[i];
+    }
+    return same;
+}
+
+// What a declared texture takes. Asking costs a driver much, and frames
+// declare the same textures in the same order, so the answers are kept and
+// each is looked for from the one after the last. The driver is asked for
+// what is not among them, which takes the place of the oldest.
+static const mrhiMeasuredTexture* MeasureTexture(mrhiDevice* device, const mrhiTextureDef* def)
+{
+    uint32_t held = device->measuredCount < MRHI_MEASURED_TEXTURES ? device->measuredCount
+                                                                   : MRHI_MEASURED_TEXTURES;
+    uint32_t at = device->measuredAt;
+    for (uint32_t i = 0; i < held; ++i)
+    {
+        at = at + 1 < held ? at + 1 : 0;
+        if (IsAlike(&device->measured[at].def, def))
+        {
+            device->measuredAt = at;
+            return &device->measured[at];
+        }
+    }
+    at = device->measuredCount++ % MRHI_MEASURED_TEXTURES;
+    device->measuredAt = at;
+    mrhiMeasuredTexture* made = &device->measured[at];
+    *made = (mrhiMeasuredTexture){.def = *def};
+    device->driver.vtable->textureMemory(device->driver.self, def, &made->bytes, &made->alignment);
+    return made;
+}
+
 // The bytes a declared resource takes with its derived usages, and their
 // alignment.
-static void Measure(const mrhiDevice* device, const mrhiFrameResource* resource, uint64_t* bytesOut,
+static void Measure(mrhiDevice* device, const mrhiFrameResource* resource, uint64_t* bytesOut,
                     uint64_t* alignmentOut)
 {
     if (resource->kind == mrhiFrameTexture)
     {
         mrhiTextureDef def = resource->texture;
         def.usage = resource->usage;
-        device->driver.vtable->textureMemory(device->driver.self, &def, bytesOut, alignmentOut);
+        const mrhiMeasuredTexture* measured = MeasureTexture(device, &def);
+        *bytesOut = measured->bytes;
+        *alignmentOut = measured->alignment;
         return;
     }
     mrhiBufferDef def = mrhiDefaultBufferDef();

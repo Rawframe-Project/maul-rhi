@@ -353,6 +353,18 @@ typedef struct mrhiFrameUse
     uint32_t layerCount;
 } mrhiFrameUse;
 
+// The bytes a declared texture takes with its derived usages, and their
+// alignment, as the driver said: they rest on nothing but its def.
+typedef struct mrhiMeasuredTexture
+{
+    mrhiTextureDef def;
+    uint64_t bytes;
+    uint64_t alignment;
+} mrhiMeasuredTexture;
+
+// Several times the textures a game's frame declares.
+#define MRHI_MEASURED_TEXTURES 64
+
 // A use's place among its pass's by resource: the resource, and the use's
 // index in the pass.
 typedef struct mrhiUsePlace
@@ -696,6 +708,12 @@ struct mrhiDevice
     // the placed resources a new one meets.
     uint64_t frameMemory;
     uint32_t* frameOrder;
+    // What the driver said that declared textures take (memory.c): those it
+    // was asked for last, in a ring, how many there have been, and where in
+    // it the last one looked for was.
+    mrhiMeasuredTexture measured[MRHI_MEASURED_TEXTURES];
+    uint32_t measuredCount;
+    uint32_t measuredAt;
     // The first declared resource a kept pass uses, by first pass and then
     // by slot, which begins the list placement follows (0 for none).
     uint32_t framePlaced;
