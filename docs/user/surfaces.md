@@ -50,7 +50,7 @@ In a frame, `mrhiAcquireSurfaceImage` gives the next image as a frame resource. 
 - `mrhi_errorOutOfDate` without one: configure again before the next frame;
 - `mrhi_errorDeviceLost`.
 
-An occluded surface paces nothing. The answer mostly comes at once, so a loop that draws only to that window would run as fast as the processor lets it: give the thread a rest, or wait for the window's next event, before the next frame. Do not acquire again and again in a loop: after a second without an image, each acquire may take another.
+An occluded surface paces nothing. The answer mostly comes at once, so a loop that draws only to that window would run as fast as the processor lets it: let the thread rest some milliseconds before the next frame. An event of the window may end the rest early, but do not wait for one alone. After a second without an image none need come, and the window would stand still in full view.
 
 The same answer holds for the rest of the frame. The image begins undefined, so the frame writes it before reading it; a pass that writes it is never culled, and the frame leaves it ready to present. Submitting the frame presents every image it acquired, after its work. A dropped frame, or one whose submission fails, gives its images back. A device presents to any number of surfaces in one frame, each with its own present mode.
 
