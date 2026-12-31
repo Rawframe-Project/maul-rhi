@@ -42,6 +42,8 @@ typedef struct mrhiD3d12Slot
     uint64_t tag;
     // The frame's serial, the fence value its end signals.
     uint64_t serial;
+    // The uploads of the core's region of the slot's number, which another
+    // slot's frame may read, and past them words of the slot's own.
     ID3D12Resource* staging;
     uint8_t* stagingBytes;
     ID3D12DescriptorHeap* targetHeap;

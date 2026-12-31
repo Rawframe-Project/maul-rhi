@@ -823,7 +823,7 @@ static void TestWalkEdges(void)
 }
 
 // The walk stops where a fault leaves later reads unsafe: an upload
-// whose source lies past the frame's staging, whose bytes the walk would
+// whose source lies past the frame's staging, whose bytes the walk may
 // sum, and a pass of more color targets than their array holds.
 static void TestWalkStops(void)
 {
@@ -850,6 +850,13 @@ static void TestWalkStops(void)
     };
     CHECK(mrhiWalkFrame(&frame, AnyHandle, nullptr, nullptr) == 1,
           "an upload from past the staging");
+    // Without a log the staging's bytes are not read, as they may lie in a
+    // driver's memory that is slow to read: here they cannot be.
+    memcpy(&chunk.commands[1], &(mrhiCommandBufferSide){0}, sizeof(from));
+    frame.staging = nullptr;
+    frame.stagingBytes = 64;
+    CHECK(mrhiWalkFrame(&frame, AnyHandle, nullptr, nullptr) == 0,
+          "an upload whose bytes nobody may read");
     pass = (mrhiDriverPass){.id = {1, 1}, .colorTargetCount = MRHI_MAX_COLOR_TARGETS + 1};
     frame.chunkCount = 0;
     CHECK(mrhiWalkFrame(&frame, AnyHandle, nullptr, nullptr) == 1,

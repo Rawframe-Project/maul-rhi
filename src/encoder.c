@@ -283,6 +283,21 @@ mrhiResult mrhiPass_Begin(mrhiDevice* device, mrhiPassId id)
     return mrhi_success;
 }
 
+// Makes the bytes a pass uploaded leave this processor. An x86 one gathers
+// writes to write-combined memory in buffers of its own, which the release
+// store that ends the pass does not empty: a pass recorded on another thread
+// than the one that submits could have the GPU copy what was there before.
+// Anything that locks empties them as well, so a program that hands its
+// passes over with a mutex never shows this missing, and no test does.
+static void PushUploads(void)
+{
+#if defined(__SSE__)
+    __builtin_ia32_sfence();
+#else
+    atomic_thread_fence(memory_order_seq_cst);
+#endif
+}
+
 mrhiResult mrhiPass_End(mrhiDevice* device, mrhiPassId id)
 {
     if (device == nullptr)
@@ -298,6 +313,11 @@ mrhiResult mrhiPass_End(mrhiDevice* device, mrhiPassId id)
     if (pass->debugDepth > 0 || pass->occlusionOpen || pass->statisticsOpen)
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticPassEndOpen);
+    }
+    if ((pass->commandTypes & (MRHI_COMMAND_BIT(mrhiCommandWriteBuffer) |
+                               MRHI_COMMAND_BIT(mrhiCommandWriteTexture))) != 0)
+    {
+        PushUploads();
     }
     atomic_store_explicit(&pass->recording, mrhiRecordingEnded, memory_order_release);
     return mrhi_success;

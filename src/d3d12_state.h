@@ -181,7 +181,10 @@ typedef struct mrhiD3d12Recorder
     // The frame's objects by slot less one; a null resource for one no
     // pass uses.
     mrhiD3d12Object* table;
+    // The buffer the frame's uploads are in, its region's, and the slot's
+    // own, which has the records its single draws are written to.
     ID3D12Resource* staging;
+    ID3D12Resource* words;
     ID3D12Resource* readback;
     mrhiD3d12Ring targets;
     mrhiD3d12Ring depths;
@@ -267,7 +270,7 @@ typedef struct mrhiD3d12Recorder
     D3D12_RESOURCE_STATES scratchState;
     uint64_t argumentsAt;
     // Where the frame's single draws of that kind have their records: in
-    // the staging buffer from a byte on, past the core's part of it.
+    // the slot's own buffer from a byte on, past the room for uploads.
     uint32_t* places;
     uint64_t placesAt;
     uint32_t placeCount;

@@ -39,6 +39,8 @@ static mrhiDeviceDriverVtable s_deviceVtable;
 // SIZE_MAX of them when s_claimAll is set, one past the room otherwise.
 static bool s_claiming;
 static bool s_claimAll;
+// Set to have no frame finish.
+static bool s_holding;
 // Set to make the next device poll report s_injected alone, once.
 static bool s_injecting;
 static mrhiDriverEvent s_injected;
@@ -57,6 +59,23 @@ static uint32_t s_asked;
 // that is no power of two.
 static bool s_failing;
 static bool s_huge;
+// Whether the driver says that it has memory for uploads, and what it then
+// gives: a region each, a function that gives none, or no function.
+typedef enum Uploads
+{
+    uploadsTheCore,
+    uploadsGiven,
+    uploadsWithheld,
+    uploadsNoFunction,
+} Uploads;
+#define UPLOAD_BYTES  2048
+#define UPLOAD_FRAMES 3
+static Uploads s_uploads;
+static uint8_t s_regions[UPLOAD_FRAMES][UPLOAD_BYTES];
+// The region of the last frame submitted, and whether its bytes were said
+// to be there.
+static uint32_t s_submittedRegion;
+static bool s_submittedThere;
 // The code a refused submission names; 0 to submit.
 static mrhiDiagnosticCode s_budget;
 // The caps the driver gives for its one surface of its own source.
@@ -86,6 +105,10 @@ static size_t PollInstance(void* self, mrhiDriverEvent* events, size_t capacity)
 // Device tags at most UINT32_MAX are frames; none has that token.
 static size_t PollDevice(void* self, mrhiDriverEvent* events, size_t capacity)
 {
+    if (s_holding)
+    {
+        return 0;
+    }
     if (s_injecting && capacity > 0)
     {
         s_injecting = false;
@@ -152,9 +175,18 @@ static void TextureMemory(const void* self, const mrhiTextureDef* def, uint64_t*
     }
 }
 
+static uint8_t* UploadRegion(void* self, uint32_t region)
+{
+    (void)self;
+    return s_uploads == uploadsGiven && region < UPLOAD_FRAMES ? s_regions[region] : nullptr;
+}
+
 static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t tag,
                               mrhiDiagnosticCode* budgetOut)
 {
+    s_submittedRegion = frame->stagingRegion;
+    s_submittedThere =
+        frame->stagingRegion < UPLOAD_FRAMES && frame->staging == s_regions[frame->stagingRegion];
     if (s_budget != 0)
     {
         *budgetOut = s_budget;
@@ -200,6 +232,7 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
         s_deviceVtable.bufferMemory = BufferMemory;
         s_deviceVtable.textureMemory = TextureMemory;
         s_deviceVtable.submitFrame = SubmitFrame;
+        s_deviceVtable.uploadRegion = s_uploads == uploadsNoFunction ? nullptr : UploadRegion;
         deviceOut->vtable = &s_deviceVtable;
     }
     return status;
@@ -221,6 +254,10 @@ static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriver
     {
         adapters[0].handle = s_handle;
     }
+    for (size_t i = 0; i < total && i < capacity; ++i)
+    {
+        adapters[i].mapsUploads = s_uploads != uploadsTheCore;
+    }
     return total;
 }
 
@@ -239,6 +276,7 @@ static mrhiInstance* Start(void)
         .info = s_info,
         .limits = mrhiDefaultLimits(),
     };
+    s_adapter.limits.framesInFlight = UPLOAD_FRAMES;
     mrhiTestDriverDef test = {
         .chain = {.next = nullptr, .type = mrhi_structTestDriver},
         .adapters = &s_adapter,
@@ -864,6 +902,124 @@ static void TestMeasuredTextures(void)
     s_telling = false;
 }
 
+// Begins a frame that writes a buffer full of a value.
+static void Upload(mrhiDevice* device, mrhiBufferId buffer, uint8_t value)
+{
+    uint8_t bytes[UPLOAD_BYTES];
+    memset(bytes, value, sizeof(bytes));
+    const mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+    mrhiResourceId resource = {0};
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success &&
+              mrhiImportBuffer(device, buffer, &resource) == mrhi_success,
+          "a frame");
+    const mrhiAccess access = {.resource = resource, .kind = mrhi_accessCopyDestination};
+    mrhiPassDef passDef = mrhiDefaultPassDef();
+    passDef.neverCull = true;
+    passDef.accesses = &access;
+    passDef.accessCount = 1;
+    mrhiPassId pass = {0};
+    CHECK(mrhiAddPass(device, &passDef, &pass) == mrhi_success &&
+              mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, pass) == mrhi_success &&
+              mrhiPass_WriteBuffer(device, pass, resource, 0, bytes, sizeof(bytes)) ==
+                  mrhi_success &&
+              mrhiPass_End(device, pass) == mrhi_success,
+          "an upload");
+}
+
+// Submits the open frame, whose region must be the driver's: which it is.
+static uint32_t SubmitUpload(mrhiDevice* device)
+{
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success && s_submittedThere,
+          "handed over where it was written");
+    return s_submittedRegion;
+}
+
+MRHI_NODISCARD static bool RegionHolds(uint32_t region, uint8_t value)
+{
+    bool same = true;
+    for (uint32_t i = 0; same && i < UPLOAD_BYTES; ++i)
+    {
+        same = s_regions[region][i] == value;
+    }
+    return same;
+}
+
+// Uploads are written into the memory a driver gives. While a frame runs,
+// nothing else is written to its region; one that was dropped or has
+// finished gives its region back.
+static void TestUploadRegions(void)
+{
+    s_uploads = uploadsGiven;
+    mrhiInstance* instance = Start();
+    mrhiDeviceDef def = mrhiDefaultDeviceDef();
+    def.adapter = FindAdapter(instance);
+    def.budgets.frameUploadBytes = UPLOAD_BYTES;
+    def.limits.framesInFlight = UPLOAD_FRAMES;
+    mrhiDevice* device = nullptr;
+    mrhiRequestId request = {0};
+    mrhiInstanceNotification opened;
+    CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_success &&
+              mrhiInstance_TakeNotification(instance, &opened) == mrhi_success &&
+              opened.outcome == mrhi_success,
+          "a device");
+    mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+    bufferDef.size = UPLOAD_BYTES;
+    bufferDef.usage = mrhi_bufferCopyDestination;
+    mrhiBufferId buffer = {0};
+    CHECK(mrhiCreateBuffer(device, &bufferDef, &buffer) == mrhi_success, "a buffer");
+    uint32_t regions[UPLOAD_FRAMES];
+    s_holding = true;
+    for (uint32_t i = 0; i < UPLOAD_FRAMES; ++i)
+    {
+        Upload(device, buffer, (uint8_t)(100 + i));
+        CHECK(mrhiDevice_DropFrame(device) == mrhi_success, "dropped");
+        Upload(device, buffer, (uint8_t)(1 + i));
+        regions[i] = SubmitUpload(device);
+        for (uint32_t j = 0; j <= i; ++j)
+        {
+            CHECK(RegionHolds(regions[j], (uint8_t)(1 + j)), "each running frame's own bytes");
+        }
+    }
+    const mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_errorCapacity,
+          "no region while all frames run");
+    s_holding = false;
+    mrhiDeviceNotification record;
+    while (mrhiDevice_TakeNotification(device, &record) == mrhi_success)
+    {
+    }
+    Upload(device, buffer, 9);
+    CHECK(RegionHolds(SubmitUpload(device), 9), "a finished frame's region again");
+    mrhiDestroyDevice(device);
+    mrhiDestroyInstance(instance);
+    s_uploads = uploadsTheCore;
+}
+
+// A driver that says it has memory for uploads and gives none is refused.
+static void TestUploadsWithheld(void)
+{
+    for (int no = 0; no < 2; ++no)
+    {
+        s_uploads = no == 0 ? uploadsWithheld : uploadsNoFunction;
+        mrhiInstance* instance = Start();
+        mrhiDeviceDef def = mrhiDefaultDeviceDef();
+        def.adapter = FindAdapter(instance);
+        mrhiDevice* device = nullptr;
+        mrhiRequestId request = {0};
+        CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_errorPlatform &&
+                  device == nullptr,
+              "refused");
+        def.budgets.frameUploadBytes = 0;
+        CHECK(mrhiCreateDevice(instance, &def, &device, &request) == mrhi_success,
+              "but for a device that uploads nothing, which is not asked");
+        mrhiDestroyDevice(device);
+        mrhiDestroyInstance(instance);
+    }
+    s_uploads = uploadsTheCore;
+}
+
 int main(void)
 {
     TestPollClaims();
@@ -871,6 +1027,8 @@ int main(void)
     TestAlignments();
     TestMeasuredTextures();
     TestMeasuredFailure();
+    TestUploadRegions();
+    TestUploadsWithheld();
     TestSubmitBudget();
     TestAdapterInfo();
     TestLeftOutAnswers();

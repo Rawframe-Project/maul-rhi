@@ -641,7 +641,8 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
         .frame = frame,
         .recording = ++frames->recordings,
         .table = frames->table,
-        .staging = slot->staging,
+        .staging = frames->slots[frame->stagingRegion].staging,
+        .words = slot->staging,
         .readback = frames->readback,
         .targets = RingOf(frames->device, slot->targetHeap, D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
                           frames->targetLimit),
@@ -777,11 +778,8 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
     }
     mrhiD3d12Slot* slot = &frames->slots[frames->submitted % frames->slotCount];
     MRHI_ASSERT(slot->tag == 0 && tag != 0);
-    if (frame->stagingBytes > 0)
-    {
-        MRHI_ASSERT(frame->stagingBytes <= frames->uploadBytes);
-        memcpy(slot->stagingBytes, frame->staging, frame->stagingBytes);
-    }
+    MRHI_ASSERT(frame->stagingBytes <= frames->uploadBytes &&
+                frame->stagingRegion < frames->slotCount);
     // A frame that finds too few places left in the visible heaps, which it
     // shares with those before it, waits until no frame reads them and is
     // recorded again into the emptied heaps.

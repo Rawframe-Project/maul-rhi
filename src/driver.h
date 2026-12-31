@@ -23,7 +23,7 @@
 #define MRHI_SPI_VERSION 36
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: 676e2ac211e7ce0bd16a56f9006c88e44adbc994cb7448b1d0e1e8c2ccceac12
+// SPI digest: 558084d76cb37fcad00759efd3c777a0a5e75ca24373ee4b05c70ed52405f6c5
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -47,6 +47,9 @@ typedef struct mrhiDriverAdapter
     mrhiAdapterInfo info;
     mrhiFeatures features;
     mrhiLimits limits;
+    // Whether its devices have memory of their own that the core writes
+    // uploads to (uploadRegion).
+    bool mapsUploads;
 } mrhiDriverAdapter;
 
 // The adapters a search saw and left out, as a driver and then the core
@@ -276,7 +279,8 @@ typedef struct mrhiDriverHeapEntry
 // order they run, each before a pass or, with a null pass id, at the
 // frame's end; its command chunks; its upload bytes, which copies from
 // staging read at the offsets they name, valid until the frame
-// finishes; the readback ring, which the driver fills at the offsets
+// finishes, and the region they are in, whose memory is the driver's where
+// it gave some (uploadRegion); the readback ring, which the driver fills at the offsets
 // readbacks name before it reports the frame finished; and the bytes
 // its transients take together. Everything else is valid during the
 // call.
@@ -292,6 +296,7 @@ typedef struct mrhiDriverFrame
     uint32_t chunkCount;
     const uint8_t* staging;
     uint64_t stagingBytes;
+    uint32_t stagingRegion;
     uint8_t* readbackRing;
     uint64_t readbackBytes;
     uint64_t memoryBytes;
@@ -406,6 +411,15 @@ typedef struct mrhiDeviceDriverVtable
     // alignment, a power of two.
     void (*bufferMemory)(const void* self, const mrhiBufferDef* def, uint64_t* bytesOut,
                          uint64_t* alignmentOut);
+    // The memory of a region of uploads, below the device's framesInFlight,
+    // of frameUploadBytes and aligned to 512, the same until the device is
+    // destroyed; no function where the adapter does not say mapsUploads. The
+    // core asks for each region once, when a device that uploads is made,
+    // and writes there what a frame stages, forward and never reading it, so
+    // write-combined memory serves; what a pass wrote has left the
+    // processor's own buffers once the pass has ended. A region belongs to
+    // one frame until that has finished or was dropped.
+    uint8_t* (*uploadRegion)(void* self, uint32_t region);
     // Has the blocks that buffers and textures are placed in hold at least
     // these bytes, those in use included, until the next call. A kind asked
     // for less than before frees its empty blocks past that first, then what
