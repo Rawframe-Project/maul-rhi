@@ -5,6 +5,38 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.53.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.52.1...v0.53.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **metal:** a CAMetalLayer without area, or whose bounds were never set, gives `mrhi_occluded` and no image. A view has no area before its first layout, so a program that does not draw in a loop has to draw again once the view is laid out. A program that draws to a layer outside any window has to set its bounds as well as its drawables' size.
+* **surface:** a minimized window on Vulkan, and a window of size 0 on Vulkan and Direct3D 12, now gives `mrhi_occluded` and no image, as does a window no image comes for within a second. A program that draws in a loop with nothing else to wait for has to rest some milliseconds on that answer.
+* **contract:** a call that finds no memory answers the new `mrhi_errorMemory`, where it answered `mrhi_errorCapacity` or, for a pipeline on Direct3D 12, `mrhi_errorPlatform`. A program that compares with `mrhi_errorCapacity` to learn that memory ran out, as after `mrhiDevice_ReserveMemory`, compares with `mrhi_errorMemory` instead. A refusal for another reason that answered `mrhi_errorCapacity` is now `mrhi_errorPlatform`: of a buffer, a texture, a query set, a frame or a device on Direct3D 12, and of a view, a sampler or a timestamp query set on Metal. A frame that finds no memory to begin or end a command list on Direct3D 12 answers `mrhi_errorMemory`, where the device was told as lost.
+* **device:** `textureBlockBytes` and `textureUsedBytes` of `mrhiDeviceMemory` no longer count what frames declare, as they did in 0.52.1 alone. A program that wants both adds `frameBlockBytes` and `frameUsedBytes`, and one that raised a limit of its own for 0.52.1 sets it back. Every program is built again with the new header, since the struct is larger. The driver interface is version 36: a driver built outside the tree is refused until it is built against this release, and reports frames' blocks in the new members or leaves them 0.
+
+### Added
+
+* **contract:** tell a program that memory ran out ([#914](https://github.com/Rawframe-Project/maul-rhi/issues/914)) ([c277e06](https://github.com/Rawframe-Project/maul-rhi/commit/c277e061d45c71f417d26a87917bfc31b9118261)), refs [#912](https://github.com/Rawframe-Project/maul-rhi/issues/912)
+* **device:** tell the frames' memory apart from the textures' ([#902](https://github.com/Rawframe-Project/maul-rhi/issues/902)) ([2726a27](https://github.com/Rawframe-Project/maul-rhi/commit/2726a2704914de13f834a0c1e8389324525228e4)), refs [#901](https://github.com/Rawframe-Project/maul-rhi/issues/901)
+
+
+### Fixed
+
+* **d3d12:** find a card again after its driver was updated ([#919](https://github.com/Rawframe-Project/maul-rhi/issues/919)) ([a02599a](https://github.com/Rawframe-Project/maul-rhi/commit/a02599a1dcf53e9236bffbb71f40625ba81a30f3))
+* **metal:** answer occluded for a layer without area ([#920](https://github.com/Rawframe-Project/maul-rhi/issues/920)) ([5f953e3](https://github.com/Rawframe-Project/maul-rhi/commit/5f953e310e3f3bb0dcd2d0b67b5640676a41bfa5))
+* **surface:** answer occluded for a window without area ([#918](https://github.com/Rawframe-Project/maul-rhi/issues/918)) ([2d33a78](https://github.com/Rawframe-Project/maul-rhi/commit/2d33a78dc1c2ad65b8104576ba5d0bd9273fb6d7))
+* **vulkan:** keep the transients' memory type while a frame takes it ([#900](https://github.com/Rawframe-Project/maul-rhi/issues/900)) ([db4ade3](https://github.com/Rawframe-Project/maul-rhi/commit/db4ade3e973dd6f4cc43be36685d99c564ca1c7e)), refs [#898](https://github.com/Rawframe-Project/maul-rhi/issues/898)
+
+
+### Changed
+
+* **binding:** take over what a table has in common with the last ([#908](https://github.com/Rawframe-Project/maul-rhi/issues/908)) ([87d263f](https://github.com/Rawframe-Project/maul-rhi/commit/87d263f1da07684982226dca3d0c884cf875df90))
+* **encoder:** ask what a draw needs only once something changed ([#906](https://github.com/Rawframe-Project/maul-rhi/issues/906)) ([b9358a0](https://github.com/Rawframe-Project/maul-rhi/commit/b9358a07933affa2db3ec4c3eebf965c52c6b3e6))
+* **graph:** ask a driver once what a frame's texture takes ([#907](https://github.com/Rawframe-Project/maul-rhi/issues/907)) ([fcef297](https://github.com/Rawframe-Project/maul-rhi/commit/fcef297f2cd90fea69b08c71d3efa33c61f48d1b))
+* **graph:** plan the use of a whole resource where it stands ([#910](https://github.com/Rawframe-Project/maul-rhi/issues/910)) ([f0b7b5d](https://github.com/Rawframe-Project/maul-rhi/commit/f0b7b5dba6b175c6eaaa9c25525710cf741a496a))
+* **spi:** write uploads once, where the card reads them ([#911](https://github.com/Rawframe-Project/maul-rhi/issues/911)) ([7c7b429](https://github.com/Rawframe-Project/maul-rhi/commit/7c7b4294ec2849cfdedb95893f73e76ed268fe67)), refs [#909](https://github.com/Rawframe-Project/maul-rhi/issues/909)
+
 ## [0.52.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.52.0...v0.52.1) (2026-12-29)
 
 A game no longer stutters while its frames need a little more memory each time. Nothing in
