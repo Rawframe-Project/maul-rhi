@@ -9,7 +9,8 @@
 // and the surface's transform. A reconfiguration retires the old
 // swapchain only once vkCreateSwapchainKHR has been called with it,
 // whatever it answers; a refusal before that keeps the old one. An
-// acquired index past the swapchain's images loses the device.
+// acquired index past the swapchain's images loses the device. A window
+// without area is occluded, and so is one no image comes for in a second.
 
 #include "test_harness.h"
 #include "vulkan_swapchain.h"
@@ -93,6 +94,11 @@ static VkResult s_imagesResult;
 static uint32_t s_created;
 static uint32_t s_destroyed;
 static uint32_t s_acquiredIndex;
+static VkResult s_acquireResult;
+static uint64_t s_acquireWait;
+static uint32_t s_acquires;
+static VkExtent2D s_extent;
+static uint32_t s_asked;
 static uint64_t s_nextHandle;
 
 static uint64_t NextHandle(void)
@@ -105,10 +111,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL Caps(VkPhysicalDevice physical, VkSurfaceK
 {
     (void)physical;
     (void)surface;
+    ++s_asked;
     *caps = (VkSurfaceCapabilitiesKHR){
         .minImageCount = 2,
         .maxImageCount = 8,
-        .currentExtent = {UINT32_MAX, UINT32_MAX},
+        .currentExtent = s_extent,
         .minImageExtent = {1, 1},
         .maxImageExtent = {4096, 4096},
         .supportedCompositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
@@ -203,11 +210,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL Acquire(VkDevice device, VkSwapchainKHR sw
 {
     (void)device;
     (void)swapchain;
-    (void)timeout;
     (void)semaphore;
     (void)fence;
+    ++s_acquires;
+    s_acquireWait = timeout;
     *index = s_acquiredIndex;
-    return VK_SUCCESS;
+    return s_acquireResult;
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL WaitIdle(VkQueue queue)
@@ -287,6 +295,8 @@ static uint64_t Configured(mrhiVulkanSwapchains* swapchains, uint32_t capacity)
         .capacity = capacity,
     };
     s_capsResult = VK_SUCCESS;
+    s_extent = (VkExtent2D){UINT32_MAX, UINT32_MAX};
+    s_acquireResult = VK_SUCCESS;
     s_formatCount = 1;
     s_createResult = VK_SUCCESS;
     s_imagesResult = VK_SUCCESS;
@@ -393,6 +403,63 @@ static void TestAcquired(void)
     mrhiVulkanSwapchainsDestroy(&swapchains);
 }
 
+// A window that lost its area is occluded where the driver only calls it
+// suboptimal, at an acquire or at a present, also for an image given back;
+// it gives images again once it has an area. While nothing is suboptimal the
+// window is not asked.
+static void TestEmpty(void)
+{
+    mrhiVulkanSwapchains swapchains;
+    uint64_t handle = Configured(&swapchains, 1);
+    uint64_t image = 0;
+    s_acquiredIndex = 0;
+    s_asked = 0;
+    CHECK(mrhiVulkanAcquire(&swapchains, handle, &image) == mrhi_success && s_asked == 0,
+          "a window that fits, not asked");
+    mrhiVulkanGiveBack(&swapchains, handle, image);
+    s_slots[0].presented = VK_SUBOPTIMAL_KHR;
+    s_extent = (VkExtent2D){0, 64};
+    s_acquires = 0;
+    CHECK(mrhiVulkanAcquire(&swapchains, handle, &image) == mrhi_occluded && s_acquires == 0,
+          "no area after a present, with an image given back");
+    s_extent = (VkExtent2D){64, 64};
+    CHECK(mrhiVulkanAcquire(&swapchains, handle, &image) == mrhi_success && image == 1,
+          "the image given back, with an area again");
+    s_slots[0].presented = VK_SUCCESS;
+    s_acquiredIndex = 1;
+    s_acquireResult = VK_SUBOPTIMAL_KHR;
+    CHECK(mrhiVulkanAcquire(&swapchains, handle, &image) == mrhi_suboptimal && image == 2,
+          "suboptimal, with an image");
+    s_extent = (VkExtent2D){64, 0};
+    s_acquires = 0;
+    CHECK(mrhiVulkanAcquire(&swapchains, handle, &image) == mrhi_occluded && s_acquires == 0,
+          "no area after an acquire");
+    s_extent = (VkExtent2D){64, 64};
+    s_acquiredIndex = 2;
+    s_acquireResult = VK_SUCCESS;
+    CHECK(mrhiVulkanAcquire(&swapchains, handle, &image) == mrhi_success && image == 3,
+          "an area again");
+    mrhiVulkanSwapchainsDestroy(&swapchains);
+}
+
+// An acquire waits a second at most and is occluded then, and the next one
+// takes the image that came meanwhile.
+static void TestNoImage(void)
+{
+    mrhiVulkanSwapchains swapchains;
+    uint64_t handle = Configured(&swapchains, 1);
+    uint64_t image = 0;
+    s_acquiredIndex = 0;
+    s_acquireResult = VK_TIMEOUT;
+    CHECK(mrhiVulkanAcquire(&swapchains, handle, &image) == mrhi_occluded && image == 0 &&
+              s_acquireWait == UINT64_C(1000000000),
+          "no image in a second");
+    s_acquireResult = VK_SUCCESS;
+    CHECK(mrhiVulkanAcquire(&swapchains, handle, &image) == mrhi_success && image == 1,
+          "an image after it");
+    mrhiVulkanSwapchainsDestroy(&swapchains);
+}
+
 // The views of a swapchain's images go with it, before their handles may
 // name the next one's.
 static void TestViews(void)
@@ -420,6 +487,8 @@ int main(void)
     TestRefusalsKeep();
     TestRetired();
     TestAcquired();
+    TestEmpty();
+    TestNoImage();
     TestViews();
     return s_failures == 0 ? 0 : 1;
 }
