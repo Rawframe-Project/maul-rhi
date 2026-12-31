@@ -416,8 +416,9 @@ typedef struct mrhiDeviceDriverVtable
     // destroyed; no function where the adapter does not say mapsUploads. The
     // core asks for each region once, when a device that uploads is made,
     // and writes there what a frame stages, forward and never reading it, so
-    // write-combined memory serves. A region belongs to one frame until that
-    // has finished or was dropped.
+    // write-combined memory serves; what a pass wrote has left the
+    // processor's own buffers once the pass has ended. A region belongs to
+    // one frame until that has finished or was dropped.
     uint8_t* (*uploadRegion)(void* self, uint32_t region);
     // Has the blocks that buffers and textures are placed in hold at least
     // these bytes, those in use included, until the next call. A kind asked

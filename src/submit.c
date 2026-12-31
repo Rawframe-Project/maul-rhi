@@ -122,10 +122,9 @@ void mrhiViewFrame(mrhiDevice* device, mrhiDriverFrame* frameOut)
     }
     // A pass that found the arena or the staging full refused the frame
     // before this, so neither counter is past its room.
-    uint64_t room = device->budgets.frameUploadBytes;
     uint64_t staged = atomic_load_explicit(&device->stagingTaken, memory_order_relaxed);
     uint32_t chunks = atomic_load_explicit(&device->frameChunksTaken, memory_order_relaxed);
-    MRHI_ASSERT(staged <= room && chunks <= device->frameChunkCount);
+    MRHI_ASSERT(staged <= device->budgets.frameUploadBytes && chunks <= device->frameChunkCount);
     *frameOut = (mrhiDriverFrame){
         .resources = device->driverResources,
         .resourceCount = device->frameResourceCount,

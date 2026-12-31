@@ -319,7 +319,6 @@ mrhiLeftOutReason mrhiDescribeVulkanAdapter(const mrhiVulkan* vulkan,
                                                 Rg11b10Renderable(vulkan, device));
     adapterOut->limits = mrhiVulkanLimitsOf(&facts);
     adapterOut->mapsUploads = true;
-    adapterOut->mapsUploads = true;
     return 0;
 }
 
