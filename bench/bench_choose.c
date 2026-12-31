@@ -23,6 +23,8 @@
 // with one frame running at a time. Before that it checks that all four draw
 // the same picture. The kernel may be off by a last bit where the processor
 // is not, so a few pixels in ten thousand are let pass.
+// The models and the rule are made up after rawframe-engine's pieces; no
+// frame of a game was counted for them, so the times are not the engine's.
 // Skipped where there is no adapter.
 //
 // Arguments: how many views (all three in turn), how many groups a view has
