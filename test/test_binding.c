@@ -352,6 +352,189 @@ static void TestTables(void)
     CloseDevice();
 }
 
+// How many records the pass has.
+static uint32_t End(void)
+{
+    uint32_t end = 0;
+    while (Nth(s_pass, end) != nullptr)
+    {
+        ++end;
+    }
+    return end;
+}
+
+// Whether the pass's last table of a count of bindings is recorded as the
+// one before it, which was of the same count.
+static bool IsRecordedAgain(uint32_t count)
+{
+    uint32_t end = End();
+    uint32_t last = end - (1 + count);
+    bool same = end >= 2 * (1 + count);
+    for (uint32_t i = 0; same && i < 1 + count; ++i)
+    {
+        same = memcmp(Nth(s_pass, last + i), Nth(s_pass, last + i - (1 + count)),
+                      sizeof(mrhiCommand)) == 0;
+    }
+    return same;
+}
+
+// A table set again as the pass has it is recorded as it was, whether what
+// it leaves open is given or not, and one that differs in anything is
+// checked anew.
+static void TestSetAgain(void)
+{
+    Open();
+    Frame();
+    mrhiBinding buffers[4];
+    mrhiBinding textures[2];
+    Table0(buffers);
+    Table1(textures);
+    CHECK(With0(0, buffers[0]) == mrhi_success && With0(0, buffers[0]) == mrhi_success &&
+              IsRecordedAgain(4),
+          "the buffers again");
+    mrhiBinding written = buffers[1];
+    written.size = 1024;
+    CHECK(With0(1, written) == mrhi_success && IsRecordedAgain(4) &&
+              With0(1, buffers[1]) == mrhi_success && IsRecordedAgain(4),
+          "the whole buffer, by its size and without");
+    written.offset = 256;
+    CHECK(With0(1, written) == mrhi_errorInvalid, "past its end from another offset");
+    written.offset = 0;
+    written.resource = s_u;
+    CHECK(With0(1, written) == mrhi_errorInvalid, "another buffer, which the pass only reads");
+    written = buffers[1];
+    written.slot = 2;
+    CHECK(With0(1, written) == mrhi_errorInvalid, "another slot's");
+    mrhiBinding read = buffers[2];
+    read.size = MRHI_WHOLE_SIZE;
+    CHECK(With0(2, read) == mrhi_success && NthBinding(End() - 2)->size == 768,
+          "the rest of the buffer, of which a part was set");
+    CHECK(With1(0, textures[0]) == mrhi_success && With1(0, textures[0]) == mrhi_success &&
+              IsRecordedAgain(2),
+          "the textures again");
+    mrhiBinding cube = textures[0];
+    cube.viewFormat = mrhi_formatRgba8Unorm;
+    cube.range.mipCount = 2;
+    cube.range.layerCount = 6;
+    CHECK(With1(0, cube) == mrhi_success && IsRecordedAgain(2), "a view given whole");
+    mrhiBinding wrong[8];
+    for (uint32_t i = 0; i < 8; ++i)
+    {
+        wrong[i] = cube;
+    }
+    wrong[0].viewFormat = mrhi_formatRgba16Float;
+    wrong[1].viewKind = mrhi_textureCubeArray;
+    wrong[2].range.aspect = mrhi_aspectDepthOnly;
+    wrong[3].range.baseMip = 1;
+    wrong[4].range.mipCount = 3;
+    wrong[5].range.baseLayer = 1;
+    wrong[6].range.layerCount = 5;
+    wrong[7].range.baseMip = 256;
+    for (uint32_t i = 0; i < 8; ++i)
+    {
+        CHECK(With1(0, wrong[i]) == mrhi_errorInvalid, "a view that differs in one thing");
+    }
+    CHECK(With1(0, cube) == mrhi_success && IsRecordedAgain(2), "and the right one still");
+    cube.viewFormat = mrhi_formatRgba8UnormSrgb;
+    CHECK(With1(0, cube) == mrhi_success && !IsRecordedAgain(2), "in another format it has");
+    Drop();
+    CloseDevice();
+}
+
+// One buffer in two slots, given in the other order: each place asks for
+// the buffer it has, but in another slot, and one for another range.
+static void TestSetInAnotherOrder(void)
+{
+    Open();
+    BeginFrame();
+    mrhiAccess accesses[6];
+    uint32_t count = DefaultAccesses(accesses);
+    accesses[count] = Access(s_r, mrhi_accessUniform);
+    Passes(accesses, count + 1);
+    mrhiBinding bindings[4];
+    Table0(bindings);
+    bindings[0] = (mrhiBinding){.slot = 0, .resource = s_r, .size = 256};
+    bindings[2] = (mrhiBinding){.slot = 2, .resource = s_r, .size = 256};
+    CHECK(mrhiPass_SetBindings(s_device, s_pass, 0, bindings, 4) == mrhi_success, "in two slots");
+    bindings[0].slot = 2;
+    bindings[2].slot = 0;
+    bindings[2].offset = 256;
+    CHECK(mrhiPass_SetBindings(s_device, s_pass, 0, bindings, 4) == mrhi_success,
+          "in the other order");
+    const mrhiCommandBinding* first = NthBinding(End() - 4);
+    const mrhiCommandBinding* third = NthBinding(End() - 2);
+    CHECK(first->slot == 2 && first->kind == mrhi_bindingReadOnlyStorageBuffer &&
+              first->offset == 0 && third->slot == 0 && third->kind == mrhi_bindingUniformBuffer &&
+              third->offset == 256,
+          "each in its slot");
+    Drop();
+    CloseDevice();
+}
+
+// What makes a table that the pass has no longer right: another
+// container's pipeline, whose slots ask for something else, and an object
+// destroyed, also with another made in its place. And no pass knows what
+// another has.
+static void TestSetAgainStale(void)
+{
+    Open();
+    Reset();
+    Put64(s_sections[BINDINGS].bytes + 16, 512);
+    mrhiComputePipelineId larger = MakePipeline();
+    Frame();
+    mrhiBinding buffers[4];
+    mrhiBinding textures[2];
+    Table0(buffers);
+    Table1(textures);
+    CHECK(With0(0, buffers[0]) == mrhi_success && With1(0, textures[0]) == mrhi_success, "set");
+    CHECK(mrhiPass_SetComputePipeline(s_device, s_pass, larger) == mrhi_success &&
+              With0(0, buffers[0]) == mrhi_errorInvalid,
+          "too little for another container's slot");
+    CHECK(mrhiPass_SetComputePipeline(s_device, s_pass, s_pipeline) == mrhi_success &&
+              With0(0, buffers[0]) == mrhi_success,
+          "enough for its own");
+    CHECK(mrhiDestroySampler(s_device, s_linear) == mrhi_success &&
+              With0(0, buffers[0]) == mrhi_errorStale,
+          "its sampler destroyed");
+    const mrhiSamplerId old = s_linear;
+    s_linear = MakeSampler(mrhi_filterNearest, mrhi_compareLess);
+    CHECK(s_linear.index1 == old.index1, "another in its place");
+    buffers[3].sampler = old;
+    CHECK(With0(3, buffers[3]) == mrhi_errorStale, "is not the one it names");
+    CHECK(With0(0, buffers[0]) == mrhi_errorInvalid, "nor of the slot's kind");
+    s_linear = MakeSampler(mrhi_filterLinear, mrhi_compareNone);
+    CHECK(With0(0, buffers[0]) == mrhi_success, "a right one");
+    CHECK(mrhiDestroyBuffer(s_device, s_read) == mrhi_success &&
+              With0(0, buffers[0]) == mrhi_errorStale,
+          "a buffer destroyed");
+    s_read = MakeBuffer(1024);
+    CHECK(With0(0, buffers[0]) == mrhi_errorStale, "and another in its place");
+    CHECK(mrhiDestroyTexture(s_device, s_cube) == mrhi_success &&
+              With1(0, textures[0]) == mrhi_errorStale,
+          "a texture destroyed");
+    s_cube = MakeTexture(mrhi_textureCube, mrhi_formatRgba8Unorm, 6, 1, mrhi_textureSampled);
+    CHECK(With1(0, textures[0]) == mrhi_errorStale, "and another in its place");
+    Drop();
+    // Two passes, of which one declares nothing of the tables.
+    BeginFrame();
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.neverCull = true;
+    mrhiPassId bare = {0};
+    CHECK(mrhiAddPass(s_device, &def, &bare) == mrhi_success, "a pass");
+    mrhiAccess accesses[5];
+    Passes(accesses, DefaultAccesses(accesses));
+    const mrhiBinding last = textures[0];
+    Table1(textures);
+    CHECK(With1(0, last) == mrhi_errorStale, "a texture of the frame before");
+    CHECK(With1(0, textures[0]) == mrhi_success, "this frame's");
+    CHECK(mrhiPass_Begin(s_device, bare) == mrhi_success &&
+              mrhiPass_SetComputePipeline(s_device, bare, s_pipeline) == mrhi_success &&
+              mrhiPass_SetBindings(s_device, bare, 1, textures, 2) == mrhi_errorInvalid,
+          "in a pass that does not declare them");
+    Drop();
+    CloseDevice();
+}
+
 static void TestPipeline(void)
 {
     Open();
@@ -1052,6 +1235,9 @@ int main(void)
 {
     ResetAdapter();
     TestTables();
+    TestSetAgain();
+    TestSetInAnotherOrder();
+    TestSetAgainStale();
     TestPipeline();
     TestBuffers();
     TestPastDeviceLimits();

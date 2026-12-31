@@ -20,8 +20,8 @@
 // pass set for its container set again. A pipeline reading heaps points
 // its heap tables at the pass's heap's regions, its shader resource and
 // unordered access tables at the same descriptors. Each bind point keeps
-// the buffers its tables use, moved at each draw or dispatch to the states
-// they need.
+// the buffers its tables use, moved to the states they need at the first
+// draw or dispatch after the pipeline, a table or a buffer was set.
 
 #include "d3d12_bind.h"
 
@@ -589,6 +589,7 @@ void mrhiD3d12Ready(mrhiD3d12Recorder* recorder)
         }
     }
     // What was set since would have to be brought there first.
+    MRHI_ASSERT(recorder->pipeline->compute || !recorder->verticesChanged);
     MRHI_ASSERT(ForEachBuffer(recorder, IsThere));
     mrhiD3d12FlushBarriers(recorder);
 }

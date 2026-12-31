@@ -33,6 +33,31 @@ A vertex or index buffer set as the pass already has it, the same resource, rang
 
 An empty copy, write or read records nothing: WebGPU allows them, while Vulkan refuses a zero-size copy. A read is still answered, with no bytes.
 
+## What a draw takes over from the last
+
+Programs draw many times with much the same pipeline, tables and buffers, so what was found right once is not asked again until something it rests on changes. Each such answer lies in the pass, which one thread records, or in the recorder of one list, so none is shared between threads.
+
+- **The core** keeps that the pipeline's tables are all set and agree (`tablesReady`), and takes a vertex or index buffer that the pass has set in the same place for declared. That the pipeline and the buffer still live is asked at every call.
+- **The Direct3D 12 driver** keeps that the buffers set are in the states the pipeline needs, and that the list has the vertex buffers (`buffersReady`). Debug builds check at each draw that asking again would change nothing.
+
+- **A table** is most often the one before it but for a few bindings. A binding that asks for what the pass's table of the same container has in its place, the same slot, resource and range or view, is recorded as it was once its resource is found to live (`IsThere`, `src/binding.c`). A sampler is checked each time, since another may have come back under its handle.
+
+| Between two draws or dispatches | Why the answer is right |
+|---|---|
+| Another pipeline, or another table | Both answers end. |
+| Another vertex or index buffer | The driver's answer ends. The core asks whether the pass declares it. |
+| A pipeline, buffer, texture or sampler destroyed, also with another made in its place | Ids carry a generation, which is asked at every call. |
+| The pass's end, another frame, another list or lane | Neither answer outlives its pass. |
+| A copy, a clear or a query resolve | What it writes, the pass uses in no other way, so it is bound nowhere in the pass. What it reads is only read, and such states gather. |
+| An indirect draw or dispatch, counted or not | No pass writes a buffer it reads arguments from, and the state gathers. |
+| Arguments written again for the vertex information, and the guard of dispatch counts | Both run before the pass's first command, on the driver's own buffer. |
+| One of several ranges or offsets | A range is part of a table, and comes with setting it. |
+| A table set again after another container's | It is held only against a table of the same container, whose slots are the same. |
+| A table that was refused | The pass keeps the one before it. |
+| A table without bindings | No pipeline that reads it can be set with it: the pipeline's container has the bindings, and another pipeline ends the answer. |
+| A command that finds the frame's memory full | The pass refuses everything after it. |
+| A root block, a viewport, a label, a query | None touches a table or a buffer's state. |
+
 ## Which dispatches may overlap
 
 For storage, each dispatch of a pass is a usage scope of its own, as in WebGPU: one sees all that those before it wrote. What the pass writes is storage throughout, so no dispatch samples it or takes arguments or uniforms from it ([conformance.md](conformance.md#the-webgpu-cts-as-reference-cases)). A GPU that finishes each before it starts the next loses much time where they have nothing to do with one another, so the core tells the driver which need not wait (`src/overlap.c`). A dispatch's record says 0 when it waits for all before it in its pass, as the first does, or 1 when it may overlap those since the last that said 0, its group.
