@@ -569,6 +569,62 @@ static void TestViewport(void)
     Close2();
 }
 
+// A pass's id names it in its own frame alone, also where a later frame
+// records a pass in the same place.
+static void TestOldPass(void)
+{
+    const mrhiScissorRect rect = {.width = 1, .height = 1};
+    Open(4);
+    Frame(false);
+    CHECK(mrhiPass_Begin(s_device, s_render) == mrhi_success &&
+              mrhiPass_SetScissor(s_device, s_render, &rect) == mrhi_success,
+          "recorded in its frame");
+    const mrhiPassId old = s_render;
+    CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+    CHECK(mrhiPass_SetScissor(s_device, old, &rect) == mrhi_errorState, "no frame is open");
+    Frame(false);
+    CHECK(s_render.index1 == old.index1, "a pass in the same place");
+    CHECK(mrhiPass_Begin(s_device, s_render) == mrhi_success, "begun");
+    mrhiPassId none = {0};
+    mrhiPassId past = {.index1 = UINT32_MAX, .generation = s_render.generation};
+    CHECK(mrhiPass_SetScissor(s_device, old, &rect) == mrhi_errorStale &&
+              mrhiPass_SetScissor(s_device, none, &rect) == mrhi_errorStale &&
+              mrhiPass_SetScissor(s_device, past, &rect) == mrhi_errorStale,
+          "the old one, none, and one past the passes");
+    CHECK(Nth(s_render, 0) == nullptr, "nothing recorded");
+    CHECK(mrhiPass_SetScissor(s_device, s_render, &rect) == mrhi_success &&
+              mrhiPass_End(s_device, s_render) == mrhi_success &&
+              mrhiPass_SetScissor(s_device, s_render, &rect) == mrhi_errorState,
+          "this one until it ends");
+    CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+    Close2();
+}
+
+// A native pass is begun and ended like another, but takes no command.
+static void TestNativePass(void)
+{
+    const mrhiScissorRect rect = {.width = 1, .height = 1};
+    s_adapter.info.driver = mrhi_driverVulkan;
+    Open(4);
+    const mrhiFrameDef frame = mrhiDefaultFrameDef();
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.native = true;
+    def.neverCull = true;
+    mrhiPassId native = {0};
+    CHECK(mrhiDevice_BeginFrame(s_device, &frame) == mrhi_success &&
+              mrhiAddPass(s_device, &def, &native) == mrhi_success &&
+              mrhiDevice_CompileFrame(s_device) == mrhi_success &&
+              mrhiPass_Begin(s_device, native) == mrhi_success,
+          "a native pass begun");
+    CHECK(mrhiPass_SetScissor(s_device, native, &rect) == mrhi_errorInvalid &&
+              mrhiPass_Dispatch(s_device, native, 1, 1, 1) == mrhi_errorInvalid,
+          "no command");
+    CHECK(mrhiDevice_GetMisuse(s_device) == 2, "each counted");
+    CHECK(mrhiDevice_DropFrame(s_device) == mrhi_success, "dropped");
+    Close2();
+    ResetAdapter();
+}
+
 static void TestScissorAndState(void)
 {
     Open(4);
@@ -985,6 +1041,8 @@ int main(void)
     TestViews();
     TestViewport();
     ResetAdapter();
+    TestOldPass();
+    TestNativePass();
     TestScissorAndState();
     TestRootBlock();
     ResetAdapter();

@@ -129,6 +129,20 @@ mrhiResult mrhiSetNativeCommands(mrhiDevice* device, mrhiPassId id, void* comman
 
 mrhiFramePass* mrhiRecordingPass(mrhiDevice* device, mrhiPassId id, mrhiResult* statusOut)
 {
+    // Every recorded call comes through here, so one that is right is known in
+    // one look; what is wrong with another is found below. The library's own
+    // pass is never begun.
+    uint32_t at = id.index1 - 1;
+    if (device->frameOpen && device->frameCompiled && id.generation == device->frameSerial &&
+        at < device->framePassCount)
+    {
+        mrhiFramePass* named = &device->framePasses[at];
+        if (!named->native &&
+            atomic_load_explicit(&named->recording, memory_order_relaxed) == mrhiRecordingOpen)
+        {
+            return named;
+        }
+    }
     mrhiFramePass* pass = mrhiOpenPass(device, id, statusOut);
     // A native pass's commands are the program's own.
     if (pass != nullptr && pass->native)
@@ -356,7 +370,7 @@ mrhiResult mrhiPass_SetGraphicsPipeline(mrhiDevice* device, mrhiPassId id,
     }
     pass->pipeline = pipeline.index1;
     pass->pipelineGeneration = pipeline.generation;
-    pass->tablesAgree = false;
+    pass->tablesReady = false;
     mrhiCommand command = {.type = mrhiCommandGraphicsPipeline, .b = slot->handle};
     return Record(device, pass, command, nullptr, 0);
 }
@@ -391,7 +405,7 @@ mrhiResult mrhiPass_SetComputePipeline(mrhiDevice* device, mrhiPassId id,
     }
     pass->pipeline = pipeline.index1;
     pass->pipelineGeneration = pipeline.generation;
-    pass->tablesAgree = false;
+    pass->tablesReady = false;
     mrhiCommand command = {.type = mrhiCommandComputePipeline, .b = slot->handle};
     return Record(device, pass, command, nullptr, 0);
 }
