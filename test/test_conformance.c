@@ -9816,7 +9816,8 @@ static void CheckCanvasSurface(mrhiInstance* instance, const mrhiAdapterId* ids,
 
 #ifdef MAUL_RHI_METAL_DRIVER
 // A CAMetalLayer, which every adapter presents to; drawables a view
-// resizes leave the layer out of date until it is configured again.
+// resizes leave the layer out of date until it is configured again, and
+// one without area is occluded.
 static void CheckMetalSurface(mrhiInstance* instance, const mrhiAdapterId* ids, size_t count)
 {
     void* layer = mrhiTestNewMetalLayer(64, 48);
@@ -9852,6 +9853,11 @@ static void CheckMetalSurface(mrhiInstance* instance, const mrhiAdapterId* ids, 
         CHECK(Configure(device, surface, &caps, 20, 48) == mrhi_success &&
                   IsAcquired(PresentRed(device, surface, false, pixel)),
               "configured at the new size");
+        mrhiTestBoundMetalLayer(layer, 20, 0);
+        CHECK(PresentRed(device, surface, false, pixel) == mrhi_occluded,
+              "occluded while the layer has no area");
+        mrhiTestBoundMetalLayer(layer, 20, 48);
+        CHECK(IsAcquired(PresentRed(device, surface, false, pixel)), "shown again");
         mrhiDestroyDevice(device);
         mrhiTestResizeMetalLayer(layer, 64, 48);
     }

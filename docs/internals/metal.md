@@ -100,7 +100,7 @@ Shaders reach heap entries through no binding Metal sees, so Metal neither keeps
 
 ## Surfaces
 
-A surface is a retained `CAMetalLayer`, and every adapter presents to it: 8-bit sRGB in Rec. 709 and Display P3, and linear half floats of standard or extended range in both; fifo, and immediate on macOS; opaque or premultiplied alpha. Configuring sets the layer's device, pixel format, color space, extended range, drawable size, synchronization and opacity. The program's size is its own, since the layer scales drawables to its bounds. An acquire takes the next drawable: out of date when something else resized the drawables, suboptimal while the layer's bounds in pixels differ. A frame presents each image it acquired after its work.
+A surface is a retained `CAMetalLayer`, and every adapter presents to it: 8-bit sRGB in Rec. 709 and Display P3, and linear half floats of standard or extended range in both; fifo, and immediate on macOS; opaque or premultiplied alpha. Configuring sets the layer's device, pixel format, color space, extended range, drawable size, synchronization and opacity. The program's size is its own, since the layer scales drawables to its bounds. An acquire takes the next drawable: occluded for a layer without area, which would give one, and when none comes within a second; out of date when something else resized the drawables, suboptimal while the layer's bounds in pixels differ. A frame presents each image it acquired after its work.
 
 ## Queues
 
