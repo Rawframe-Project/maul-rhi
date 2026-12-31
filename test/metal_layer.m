@@ -30,6 +30,14 @@ void mrhiTestResizeMetalLayer(void* layer, uint32_t width, uint32_t height)
     }
 }
 
+void mrhiTestBoundMetalLayer(void* layer, uint32_t width, uint32_t height)
+{
+    @autoreleasepool
+    {
+        ((CAMetalLayer*)layer).bounds = CGRectMake(0, 0, width, height);
+    }
+}
+
 void mrhiTestReleaseMetalLayer(void* layer)
 {
     [(CAMetalLayer*)layer release];

@@ -52,6 +52,8 @@ In a frame, `mrhiAcquireSurfaceImage` gives the next image as a frame resource. 
 
 An occluded surface paces nothing. The answer mostly comes at once, so a loop that draws only to that window would run as fast as the processor lets it: let the thread rest some milliseconds before the next frame. An event of the window may end the rest early, but do not wait for one alone. After a second without an image none need come, and the window would stand still in full view.
 
+A window may be occluded at the very start: on Apple systems a view has no area until its first layout, as with Auto Layout or SwiftUI. That is no failure. A program that draws only when something changes draws again once the view is laid out, or its first picture never comes.
+
 The same answer holds for the rest of the frame. The image begins undefined, so the frame writes it before reading it; a pass that writes it is never culled, and the frame leaves it ready to present. Submitting the frame presents every image it acquired, after its work. A dropped frame, or one whose submission fails, gives its images back. A device presents to any number of surfaces in one frame, each with its own present mode.
 
 ## Present times
