@@ -293,12 +293,12 @@ extern "C"
     /// @param imageOut  Receives the frame's id for the image, or a null id
     ///                  without one or on any failure.
     /// @return `mrhi_success` or `mrhi_suboptimal` with an image;
-    /// `mrhi_occluded` without one, the window hidden or without size;
-    /// `mrhi_errorOutOfDate` without one, the surface to be configured again
-    /// first; `mrhi_errorDeviceLost`; `mrhi_errorInvalid` for a NULL argument;
-    /// `mrhi_errorStale` for a surface the instance no longer has;
-    /// `mrhi_errorState` for a device without an open frame, a frame already
-    /// compiled, or a surface not configured on the device;
+    /// `mrhi_occluded` without one, the window minimized or without size, or no
+    /// image within a second; `mrhi_errorOutOfDate` without one, the surface to
+    /// be configured again first; `mrhi_errorDeviceLost`; `mrhi_errorInvalid`
+    /// for a NULL argument; `mrhi_errorStale` for a surface the instance no
+    /// longer has; `mrhi_errorState` for a device without an open frame, a
+    /// frame already compiled, or a surface not configured on the device;
     /// `mrhi_errorCapacity` when the device's frameResources budget is reached;
     /// `mrhi_errorBusy` for a call from inside the device's allocator.
     /// @par Thread safety

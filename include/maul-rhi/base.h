@@ -99,8 +99,9 @@ extern "C"
         // A surface image was acquired and is usable, but the surface no longer
         // matches its window as it could: configure it again soon.
         mrhi_suboptimal = 3,
-        // No surface image, since its window is hidden or has no size; the
-        // frame goes on without it.
+        // No surface image, since its window is minimized or has no size, or
+        // since none came within a second, as while a screen is off; the frame
+        // goes on without it.
         mrhi_occluded = 4,
         // An argument is invalid: a null pointer where one is required, a value
         // out of range, a def without its cookie.
