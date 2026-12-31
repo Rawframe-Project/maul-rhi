@@ -42,8 +42,10 @@ typedef struct mrhiVulkanSwapchain
     uint32_t waitOf[MRHI_VULKAN_SWAPCHAIN_IMAGES];
     // The image a frame gave back, plus one; 0 for none.
     uint32_t kept;
-    // The last present's result, reported at the next acquire.
+    // The last present's result, reported at the next acquire, and the
+    // last acquire's.
     VkResult presented;
+    VkResult taken;
     // Whether it reports present times, the stage they are asked for, the
     // time domain they are asked in, and the last present's id; the
     // presents that asked their time and whose reports are not read yet,

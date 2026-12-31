@@ -46,9 +46,11 @@ Every presenting adapter offers fifo, opaque alpha, the render target usage, 8-b
 In a frame, `mrhiAcquireSurfaceImage` gives the next image as a frame resource. It answers:
 
 - `mrhi_success` or `mrhi_suboptimal` (the window changed; configure again soon) with an image;
-- `mrhi_occluded` without one, while the window is hidden or has no area;
+- `mrhi_occluded` without one, while the window is minimized or has no area, or when no image came within a second, as while a screen is off: go on without it, and acquire again in a later frame;
 - `mrhi_errorOutOfDate` without one: configure again before the next frame;
 - `mrhi_errorDeviceLost`.
+
+An occluded surface paces nothing. The answer mostly comes at once, so a loop that draws only to that window would run as fast as the processor lets it: let the thread rest some milliseconds before the next frame. An event of the window may end the rest early, but do not wait for one alone. After a second without an image none need come, and the window would stand still in full view.
 
 The same answer holds for the rest of the frame. The image begins undefined, so the frame writes it before reading it; a pass that writes it is never culled, and the frame leaves it ready to present. Submitting the frame presents every image it acquired, after its work. A dropped frame, or one whose submission fails, gives its images back. A device presents to any number of surfaces in one frame, each with its own present mode.
 

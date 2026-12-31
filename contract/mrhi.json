@@ -42,7 +42,7 @@
             {
               "name": "occluded",
               "value": 4,
-              "doc": "No surface image, since its window is hidden or has no size; the frame goes on without it."
+              "doc": "No surface image, since its window is minimized or has no size, or since none came within a second, as while a screen is off; the frame goes on without it."
             },
             {
               "name": "error_invalid",
@@ -13410,7 +13410,7 @@
           "doc": "Acquires the next image of a surface configured on the device into the open frame, as a texture of the configured format, size, usages and view formats that begins undefined and is presented when the frame is submitted. Acquiring it again in the frame gives the same answer and image.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` or `mrhi_suboptimal` with an image; `mrhi_occluded` without one, the window hidden or without size; `mrhi_errorOutOfDate` without one, the surface to be configured again first; `mrhi_errorDeviceLost`; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorStale` for a surface the instance no longer has; `mrhi_errorState` for a device without an open frame, a frame already compiled, or a surface not configured on the device; `mrhi_errorCapacity` when the device's frameResources budget is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success` or `mrhi_suboptimal` with an image; `mrhi_occluded` without one, the window minimized or without size, or no image within a second; `mrhi_errorOutOfDate` without one, the surface to be configured again first; `mrhi_errorDeviceLost`; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorStale` for a surface the instance no longer has; `mrhi_errorState` for a device without an open frame, a frame already compiled, or a surface not configured on the device; `mrhi_errorCapacity` when the device's frameResources budget is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -13442,7 +13442,7 @@
             },
             "d3d12": {
               "class": "direct",
-              "note": "the frame latency waitable object, then GetCurrentBackBufferIndex; a minimized window is occluded, and one whose size is no longer the swapchain's suboptimal"
+              "note": "the frame latency waitable object, then GetCurrentBackBufferIndex; a window minimized or without size is occluded, as is one with no room for a present within a second, and one whose size is no longer the swapchain's suboptimal"
             },
             "metal": {
               "class": "direct",

@@ -171,13 +171,20 @@ mrhiResult mrhiD3d12Acquire(mrhiD3d12Swapchains* swapchains, uint64_t handle, ui
 {
     *imageOut = 0;
     mrhiD3d12Swapchain* swapchain = At(swapchains, handle);
-    if (IsIconic(swapchain->window))
+    RECT client = {0};
+    bool known = GetClientRect(swapchain->window, &client);
+    if (IsIconic(swapchain->window) || (known && (client.right == 0 || client.bottom == 0)))
     {
         return mrhi_occluded;
     }
     if (!swapchain->waited)
     {
-        (void)WaitForSingleObjectEx(swapchain->waitable, WAIT_MS, FALSE);
+        // DXGI takes no present: the wait stays unspent, for the next
+        // acquire.
+        if (WaitForSingleObjectEx(swapchain->waitable, WAIT_MS, FALSE) == WAIT_TIMEOUT)
+        {
+            return mrhi_occluded;
+        }
         swapchain->waited = true;
     }
     UINT index = IDXGISwapChain3_GetCurrentBackBufferIndex(swapchain->swapchain);
@@ -188,10 +195,9 @@ mrhiResult mrhiD3d12Acquire(mrhiD3d12Swapchains* swapchains, uint64_t handle, ui
         return mrhi_errorDeviceLost;
     }
     *imageOut = (uint64_t)index + 1;
-    RECT client = {0};
-    bool fits = GetClientRect(swapchain->window, &client) &&
-                (uint32_t)(client.right - client.left) == swapchain->width &&
-                (uint32_t)(client.bottom - client.top) == swapchain->height;
+    // A client area begins at 0, 0.
+    bool fits = known && (uint32_t)client.right == swapchain->width &&
+                (uint32_t)client.bottom == swapchain->height;
     return fits ? mrhi_success : mrhi_suboptimal;
 }
 
