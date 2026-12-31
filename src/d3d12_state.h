@@ -239,8 +239,9 @@ typedef struct mrhiD3d12Recorder
     uint32_t indexObject;
     // Whether every buffer the pass has set is in the state its use needs:
     // until a pipeline, a table or a buffer is set. Nothing else within a
-    // pass takes one out of it, since a pass uses a buffer in read-only
-    // ways, whose states gather, or in one writable way.
+    // pass takes one out of it: read-only uses gather their states, and a
+    // buffer that a pass both writes and reads as storage changes between
+    // the two with a table.
     bool buffersReady;
     // The queries the pass has open, by set, 0 for none, and index: the list
     // does not close with one open.
