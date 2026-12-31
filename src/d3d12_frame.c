@@ -596,6 +596,14 @@ static mrhiResult TakeObjects(const mrhiD3d12Frames* frames, mrhiD3d12Slot* slot
         }
         found = found && object->resource != nullptr;
     }
+    slot->transients.blocks.waits = false;
+    for (uint32_t i = 0; i < frames->slotCount; ++i)
+    {
+        const mrhiD3d12Slot* other = &frames->slots[i];
+        slot->transients.blocks.waits =
+            slot->transients.blocks.waits ||
+            (other != slot && mrhiLeavesBlocks(&other->transients.blocks));
+    }
     return found ? mrhiD3d12TakeTransients(&slot->transients, frames->objects, frame,
                                            frames->placing, frames->table)
                  : mrhi_errorPlatform;

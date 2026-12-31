@@ -673,6 +673,18 @@ static VkResult Run(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot, const mrhiDr
     return SubmitBatches(frames, slot, frame);
 }
 
+// Whether a slot but this one is leaving blocks of its transients.
+MRHI_NODISCARD static bool AnotherLeaves(const mrhiVulkanFrames* frames, const mrhiVulkanSlot* slot)
+{
+    bool leaving = false;
+    for (uint32_t i = 0; i < frames->slotCount; ++i)
+    {
+        const mrhiVulkanSlot* other = &frames->slots[i];
+        leaving = leaving || (other != slot && mrhiLeavesBlocks(&other->transients.blocks));
+    }
+    return leaving;
+}
+
 mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* frame, uint64_t tag,
                             mrhiDiagnosticCode* budgetOut)
 {
@@ -685,6 +697,7 @@ mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* fra
     MRHI_ASSERT(slot->tag == 0 && tag != 0);
     const mrhiVulkanMaker maker = MakerOf(frames);
     mrhiVulkanPlacePasses(frames, frame);
+    slot->transients.blocks.waits = AnotherLeaves(frames, slot);
     VkResult result = mrhiVulkanTakeTransients(&slot->transients, &maker, frame);
     MRHI_ASSERT(frame->stagingRegion < frames->slotCount);
     mrhiResult status = mrhi_success;
