@@ -5,7 +5,7 @@
 // from test/shaders/relay.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:0325dc5d79ac7d4a475053ddb682d16f06b5be802d3fa780b12c6123906f5f68
+// inputs sha256:c13ab24afd1fe62cc1a8ba39a22a49d08cdc7d594af55c7ab4f50b0e1df338de
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

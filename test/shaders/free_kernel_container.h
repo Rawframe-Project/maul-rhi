@@ -5,7 +5,7 @@
 // from test/shaders/free_kernel.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:d7b1040f6d967fbdc478901ccc76c79f4ebf3cae2decd76fddb925c3eaa32a10
+// inputs sha256:6619b3933d878ef02487fe3602266fcd5294637989528ad30b950c137e6ac0e8
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

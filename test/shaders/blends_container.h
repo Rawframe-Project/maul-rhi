@@ -6,7 +6,7 @@
 // from test/shaders/blends.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:802e78a7a89566a68da6a3a1decda07bf59a41bbaef09e90b2ee5daec2114542
+// inputs sha256:7df6d32c5dafba28f50c7c710dee6096bdc261908079785a20af95a4ed8655c7
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

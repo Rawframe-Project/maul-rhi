@@ -100,6 +100,7 @@ source_checks() {
     # each check proven on a copy of the tree.
     python3 tools/gen_test_shaders.py --check
     python3 tools/gen_test_shaders.py --self-test
+    python3 bench/gen_bench_shaders.py --check
     python3 tools/gen_kernels.py --check
     python3 tools/gen_kernels.py --self-test
     python3 tools/spirv_loads.py --self-test

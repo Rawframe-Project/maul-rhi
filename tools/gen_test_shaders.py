@@ -27,7 +27,6 @@
 # test/shaders/depth_heap.*, the same through a heap,
 # test/shaders/sized.*, a storage buffer's length in a vertex entry,
 # test/shaders/scene.*, a table of 29 bindings for the frame benchmark,
-# test/shaders/choose.* and chosen.*, the choosing benchmark's,
 # and each sample's samples/shaders/NAME.*. glslangValidator compiles each stage
 # under its entry name, spirv-link joins them into one module, spirv-val
 # checks it for Vulkan 1.3, tools/mrhi_msl.py crosses each entry to MSL
@@ -144,8 +143,6 @@ CONTAINERS = (
     ("test/shaders", "storage_rw_float_uint", (("vert", "vs"), ("frag", "fs")), True),
     ("test/shaders", "storage_rw_sint", (("vert", "vs"), ("frag", "fs")), True),
     ("test/shaders", "scene", (("vert", "vs"), ("frag", "fs")), True),
-    ("test/shaders", "choose", (("comp", "choose"),), True),
-    ("test/shaders", "chosen", (("vert", "vs"), ("frag", "fs")), True),
     ("samples/shaders", "triangle", (("vert", "vs"), ("frag", "fs")), True),
     ("samples/shaders", "textured", (("vert", "vs"), ("frag", "fs")), True),
     ("samples/shaders", "compute_plan", (("comp", "plan"),), True),
