@@ -229,14 +229,14 @@ mrhiResult mrhiPlace(mrhiDevice* device)
         uint64_t alignment = 1;
         Measure(device, resource, &bytes, &alignment);
         // An alignment of zero, or one not a power of two, would place
-        // resources over each other: the driver has failed.
-        if (bytes > 0 && (alignment == 0 || (alignment & (alignment - 1)) != 0))
+        // resources over each other, and a size of all ones is how D3D12
+        // tells of an error: the driver has failed.
+        bool good = bytes != UINT64_MAX && alignment != 0 && (alignment & (alignment - 1)) == 0;
+        if (bytes > 0 && (!good || !PlaceOne(device, resource, bytes, alignment)))
         {
-            return mrhi_errorPlatform;
-        }
-        if (bytes > 0 && !PlaceOne(device, resource, bytes, alignment))
-        {
-            return mrhi_errorCapacity;
+            // It is asked again for the next frame, as it may fail once.
+            device->measuredCount = 0;
+            return good ? mrhi_errorCapacity : mrhi_errorPlatform;
         }
     }
     return mrhi_success;

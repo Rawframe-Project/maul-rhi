@@ -54,6 +54,9 @@ Programs draw many times with much the same pipeline, tables and buffers, so wha
 | One of several ranges or offsets | A range is part of a table, and comes with setting it. |
 | A table set again after another container's | It is held only against a table of the same container, whose slots are the same. |
 | A table that was refused | The pass keeps the one before it. |
+| A place whose table was set without bindings, under another container, since | The digest is that container's, which has no slots there, so the records before are never read. |
+| A transient texture whose memory another takes later | A record names the resource, not its memory. |
+| One slot asked for twice in one table | Refused before the table before is looked at. |
 | A table without bindings | No pipeline that reads it can be set with it: the pipeline's container has the bindings, and another pipeline ends the answer. |
 | A command that finds the frame's memory full | The pass refuses everything after it. |
 | A root block, a viewport, a label, a query | None touches a table or a buffer's state. |

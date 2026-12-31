@@ -53,6 +53,10 @@ static bool s_onChip;
 // often the driver was asked.
 static bool s_telling;
 static uint32_t s_asked;
+// Whether its next answer is a failure: a size of all ones, or an alignment
+// that is no power of two.
+static bool s_failing;
+static bool s_huge;
 // The code a refused submission names; 0 to submit.
 static mrhiDiagnosticCode s_budget;
 // The caps the driver gives for its one surface of its own source.
@@ -134,6 +138,12 @@ static void TextureMemory(const void* self, const mrhiTextureDef* def, uint64_t*
     if (s_telling)
     {
         *bytesOut = Tell(def);
+    }
+    if (s_failing)
+    {
+        s_failing = false;
+        *bytesOut = s_huge ? UINT64_MAX : *bytesOut;
+        *alignmentOut = s_huge ? *alignmentOut : 3;
     }
     if (s_onChip)
     {
@@ -778,6 +788,38 @@ static uint32_t AskedFor(mrhiDevice* device, const Declared* declared, uint32_t 
     return s_asked;
 }
 
+// A driver that fails once is asked again for the next frame.
+static void TestMeasuredFailure(void)
+{
+    s_telling = true;
+    mrhiInstance* instance = Start();
+    mrhiDevice* device = Open(instance);
+    Declared texture = {.def = mrhiDefaultTextureDef(), .usage = mrhi_textureStorage};
+    texture.def.format = mrhi_formatRgba8Unorm;
+    texture.def.width = 64;
+    texture.def.height = 64;
+    for (int huge = 0; huge < 2; ++huge)
+    {
+        s_failing = true;
+        s_huge = huge == 1;
+        const mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+        mrhiResourceId resource = {0};
+        CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success &&
+                  mrhiDeclareTexture(device, &texture.def, &resource) == mrhi_success,
+              "a frame");
+        Write(device, resource, texture.usage);
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_errorPlatform, "a failure");
+        CHECK(mrhiDevice_DropFrame(device) == mrhi_success, "dropped");
+        CHECK(AskedFor(device, &texture, 1, false) == 1, "asked again");
+        CHECK(AskedFor(device, &texture, 1, false) == 0, "and kept once it is right");
+        // Another, which the driver has not been asked for.
+        ++texture.def.width;
+    }
+    mrhiDestroyDevice(device);
+    mrhiDestroyInstance(instance);
+    s_telling = false;
+}
+
 // The driver is asked once for what a declared texture takes, however many
 // frames declare a like one and in whatever order, and once for each that
 // differs in anything; also past the most the core keeps.
@@ -828,6 +870,7 @@ int main(void)
     TestCacheSize();
     TestAlignments();
     TestMeasuredTextures();
+    TestMeasuredFailure();
     TestSubmitBudget();
     TestAdapterInfo();
     TestLeftOutAnswers();

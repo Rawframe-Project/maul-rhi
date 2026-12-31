@@ -790,6 +790,170 @@ static void TestGrid(void)
     s_instance = instance;
 }
 
+// The parts of a texture the replay follows, its mips by its layers, and
+// the state each is in.
+#define REPLAY_MIPS   3
+#define REPLAY_LAYERS 2
+#define REPLAY_PASSES 12
+#define REPLAY_FRAMES 400
+typedef struct Parts
+{
+    mrhiResourceState states[REPLAY_MIPS][REPLAY_LAYERS];
+} Parts;
+
+static uint32_t Random(uint32_t below)
+{
+    static uint32_t state = 0x2545F491u;
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return state % below;
+}
+
+MRHI_NODISCARD static bool Writes(mrhiResourceState state)
+{
+    return state == mrhi_stateStorageWrite || state == mrhi_stateStorageReadWrite ||
+           state == mrhi_stateCopyDestination;
+}
+
+MRHI_NODISCARD static bool Covers(const mrhiTextureRange* range, uint32_t mip, uint32_t layer)
+{
+    return mip - range->baseMip < range->mipCount && layer - range->baseLayer < range->layerCount;
+}
+
+// Takes the barriers of a pass, 0 for the frame's end, of which there are
+// none past the pass's use (NULL for the end): how many are wrong. A
+// barrier leaves the state its parts are in, and changes it or lies between
+// two writes.
+static uint32_t Take(Parts* parts, uint32_t pass, const mrhiAccess* use,
+                     const mrhiBarrier* barriers, size_t count)
+{
+    uint32_t wrong = 0;
+    bool taken[REPLAY_MIPS][REPLAY_LAYERS] = {0};
+    for (size_t i = 0; i < count; ++i)
+    {
+        const mrhiBarrier* barrier = &barriers[i];
+        for (uint32_t part = 0; part < REPLAY_MIPS * REPLAY_LAYERS; ++part)
+        {
+            uint32_t mip = part / REPLAY_LAYERS;
+            uint32_t layer = part % REPLAY_LAYERS;
+            if (barrier->pass.index1 != pass || !Covers(&barrier->range, mip, layer))
+            {
+                continue;
+            }
+            mrhiResourceState* state = &parts->states[mip][layer];
+            wrong += taken[mip][layer] || barrier->before != *state ||
+                             (barrier->after == *state && !Writes(*state)) ||
+                             (use != nullptr && !Covers(&use->range, mip, layer))
+                         ? 1
+                         : 0;
+            taken[mip][layer] = true;
+            *state = barrier->after;
+        }
+    }
+    // The states follow the access kinds.
+    for (uint32_t part = 0; use != nullptr && part < REPLAY_MIPS * REPLAY_LAYERS; ++part)
+    {
+        uint32_t mip = part / REPLAY_LAYERS;
+        uint32_t layer = part % REPLAY_LAYERS;
+        mrhiResourceState wanted = (mrhiResourceState)(use->kind + 1);
+        if (Covers(&use->range, mip, layer))
+        {
+            wrong += parts->states[mip][layer] != wanted || (Writes(wanted) && !taken[mip][layer])
+                         ? 1
+                         : 0;
+        }
+    }
+    return wrong;
+}
+
+// Frames chosen at random use a texture whole or a part of it: replayed
+// from the state each part is in, the barriers bring every part into the
+// state of each use, wait for each write, and are no more than that. The
+// frame's end leaves the whole in one state, which the next frame begins in.
+static void TestReplay(void)
+{
+    static const mrhiAccessKind kinds[] = {mrhi_accessSampled,      mrhi_accessStorageRead,
+                                           mrhi_accessStorageWrite, mrhi_accessStorageReadWrite,
+                                           mrhi_accessCopySource,   mrhi_accessCopyDestination};
+    mrhiTextureDef def = mrhiDefaultTextureDef();
+    def.kind = mrhi_texture2dArray;
+    def.format = mrhi_formatRgba8Unorm;
+    def.width = 64;
+    def.height = 64;
+    def.depthOrLayers = REPLAY_LAYERS;
+    def.mipLevels = REPLAY_MIPS;
+    def.usage = mrhi_textureSampled | mrhi_textureStorage | mrhi_textureCopySource |
+                mrhi_textureCopyDestination;
+    mrhiTextureId texture = {0};
+    CHECK(mrhiCreateTexture(s_device, &def, &texture) == mrhi_success, "a texture");
+    Parts parts = {0};
+    uint32_t wrong = 0;
+    uint32_t wholes = 0;
+    size_t planned = 0;
+    for (uint32_t f = 0; f < REPLAY_FRAMES && s_failures == 0; ++f)
+    {
+        Begin();
+        mrhiResourceId resource = {0};
+        CHECK(mrhiImportTexture(s_device, texture, &resource) == mrhi_success, "imported");
+        mrhiAccess uses[REPLAY_PASSES];
+        mrhiPassId passes[REPLAY_PASSES];
+        uint32_t count = 1 + Random(REPLAY_PASSES);
+        for (uint32_t p = 0; p < count; ++p)
+        {
+            uses[p] = (mrhiAccess){
+                .resource = resource,
+                .kind = kinds[Random(sizeof(kinds) / sizeof(kinds[0]))],
+                .range = {.mipCount = REPLAY_MIPS, .layerCount = REPLAY_LAYERS},
+            };
+            if (Random(3) == 0)
+            {
+                uses[p].range.baseMip = Random(REPLAY_MIPS);
+                uses[p].range.mipCount = 1 + Random(REPLAY_MIPS - uses[p].range.baseMip);
+                uses[p].range.baseLayer = Random(REPLAY_LAYERS);
+                uses[p].range.layerCount = 1 + Random(REPLAY_LAYERS - uses[p].range.baseLayer);
+            }
+            bool whole =
+                uses[p].range.mipCount == REPLAY_MIPS && uses[p].range.layerCount == REPLAY_LAYERS;
+            wholes += whole ? 1 : 0;
+            passes[p] = Compute(&uses[p], 1, true);
+        }
+        CHECK(mrhiDevice_CompileFrame(s_device) == mrhi_success, "compiled");
+        static mrhiBarrier barriers[REPLAY_PASSES * REPLAY_MIPS * REPLAY_LAYERS * 2];
+        size_t barrierCount = 0;
+        CHECK(mrhiDevice_GetFrameBarriers(s_device, barriers,
+                                          sizeof(barriers) / sizeof(barriers[0]),
+                                          &barrierCount) == mrhi_success &&
+                  barrierCount <= sizeof(barriers) / sizeof(barriers[0]),
+              "its barriers");
+        planned += barrierCount;
+        // The library's pass, which zeroes a new texture, comes first.
+        for (uint32_t p = 1; p < passes[0].index1; ++p)
+        {
+            wrong += Take(&parts, p, nullptr, barriers, barrierCount);
+        }
+        for (uint32_t p = 0; p < count; ++p)
+        {
+            wrong += Take(&parts, passes[p].index1, &uses[p], barriers, barrierCount);
+        }
+        wrong += Take(&parts, 0, nullptr, barriers, barrierCount);
+        for (uint32_t part = 1; part < REPLAY_MIPS * REPLAY_LAYERS; ++part)
+        {
+            wrong += parts.states[part / REPLAY_LAYERS][part % REPLAY_LAYERS] != parts.states[0][0]
+                         ? 1
+                         : 0;
+        }
+        Submit();
+        mrhiDeviceNotification record;
+        while (mrhiDevice_TakeNotification(s_device, &record) == mrhi_success)
+        {
+        }
+    }
+    CHECK(wrong == 0, "every part in the state of each use, by no barrier too many");
+    CHECK(wholes > REPLAY_FRAMES && planned > REPLAY_FRAMES, "of both sorts");
+    CHECK(mrhiDestroyTexture(s_device, texture) == mrhi_success, "destroyed");
+}
+
 int main(void)
 {
     ResetAdapter();
@@ -805,6 +969,7 @@ int main(void)
     TestDepthReads();
     TestTransient();
     TestUnified();
+    TestReplay();
     TestRefusals();
     TestFailureClears();
     TestBarrierLimit();

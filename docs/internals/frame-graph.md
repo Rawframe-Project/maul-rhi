@@ -32,7 +32,7 @@ The program's passes take ids from 2, every second one on a device that fills. `
 
 ## Compiling
 
-`mrhiDevice_CompileFrame` does four things, in `src/compile.c` and `src/plan.c`:
+`mrhiDevice_CompileFrame` does four things, in `src/compile.c`, `src/plan.c` and `src/plan_map.c`:
 
 1. **Culling**, from the last pass back, at the granularity of whole resources: a pass is kept when it sets `neverCull`, or writes an imported resource, a surface image or a resource a kept later pass reads. Culled passes are never recorded and write no timestamps.
 2. **Stores.** A target's store is kept only when a later kept pass reads it or the texture outlives the frame; otherwise it is discarded, which lets tile GPUs keep it on chip.
