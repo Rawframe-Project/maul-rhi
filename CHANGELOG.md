@@ -5,37 +5,104 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
-## [0.53.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.52.1...v0.53.0) (2026-12-31)
+## [0.53.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.52.1...v0.53.0) (2027-01-01)
 
+A frame costs the processor less, and the library tells you when memory ran out, when a window
+shows nothing, and how much memory your frames hold. Build your program again with the new
+header; your cooked containers stay as they are.
 
 ### ⚠ BREAKING CHANGES
 
-* **metal:** a CAMetalLayer without area, or whose bounds were never set, gives `mrhi_occluded` and no image. A view has no area before its first layout, so a program that does not draw in a loop has to draw again once the view is laid out. A program that draws to a layer outside any window has to set its bounds as well as its drawables' size.
-* **surface:** a minimized window on Vulkan, and a window of size 0 on Vulkan and Direct3D 12, now gives `mrhi_occluded` and no image, as does a window no image comes for within a second. A program that draws in a loop with nothing else to wait for has to rest some milliseconds on that answer.
-* **contract:** a call that finds no memory answers the new `mrhi_errorMemory`, where it answered `mrhi_errorCapacity` or, for a pipeline on Direct3D 12, `mrhi_errorPlatform`. A program that compares with `mrhi_errorCapacity` to learn that memory ran out, as after `mrhiDevice_ReserveMemory`, compares with `mrhi_errorMemory` instead. A refusal for another reason that answered `mrhi_errorCapacity` is now `mrhi_errorPlatform`: of a buffer, a texture, a query set, a frame or a device on Direct3D 12, and of a view, a sampler or a timestamp query set on Metal. A frame that finds no memory to begin or end a command list on Direct3D 12 answers `mrhi_errorMemory`, where the device was told as lost.
-* **device:** `textureBlockBytes` and `textureUsedBytes` of `mrhiDeviceMemory` no longer count what frames declare, as they did in 0.52.1 alone. A program that wants both adds `frameBlockBytes` and `frameUsedBytes`, and one that raised a limit of its own for 0.52.1 sets it back. Every program is built again with the new header, since the struct is larger. The driver interface is version 36: a driver built outside the tree is refused until it is built against this release, and reports frames' blocks in the new members or leaves them 0.
+* **`textureBlockBytes` and `textureUsedBytes` of `mrhiDeviceMemory` mean the memory for
+  textures alone again**, as in 0.52.0
+  ([#902](https://github.com/Rawframe-Project/maul-rhi/issues/902)). In 0.52.1 they also
+  counted what frames declare.
+  * If you want both, add the two new members, `frameBlockBytes` and `frameUsedBytes`.
+  * If you raised a limit of your own for 0.52.1, set it back.
+  * The struct is larger, so a program built with the old header has to be built again.
+* **Memory that runs out has a result of its own, `mrhi_errorMemory`**
+  ([#912](https://github.com/Rawframe-Project/maul-rhi/issues/912)). It was
+  `mrhi_errorCapacity`, like a full limit, or for a pipeline on Direct3D 12
+  `mrhi_errorPlatform`, like a refused shader.
+  * If your program compares with `mrhi_errorCapacity` to learn that memory ran out, as after
+    `mrhiDevice_ReserveMemory`, compare with `mrhi_errorMemory` instead.
+  * What is refused for another reason is now `mrhi_errorPlatform` where it was
+    `mrhi_errorCapacity`: a buffer, texture, query set, frame or device on Direct3D 12, and a
+    view, sampler or timestamp query set on Metal.
+  * Metal's pipelines and browsers do not say why something failed, so there nothing changes
+    for those.
+  * The [devices page](docs/user/devices.md#when-something-is-not-made) says what helps for
+    each result, and what you can tell a player.
+* **A window without area is now `mrhi_occluded` everywhere, and an acquire waits a second at
+  most** ([#915](https://github.com/Rawframe-Project/maul-rhi/issues/915)). A minimized window on
+  Vulkan, and a window of size 0 on Vulkan and Direct3D 12, used to give images nobody saw. On
+  Vulkan an acquire could wait without end for a screen that is off.
+  * If your loop waits for nothing but the screen, let it rest some milliseconds on
+    `mrhi_occluded`, or it runs as fast as the processor lets it. Do not wait for an event of
+    the window alone: after a second without an image, none need come.
+  * On Metal a layer without area is occluded too
+    ([#920](https://github.com/Rawframe-Project/maul-rhi/issues/920)). A view has no area before
+    its first layout, as with Auto Layout or SwiftUI: if your program does not draw in a loop,
+    draw again once the view is laid out. If you draw to a layer outside any window, set its
+    bounds too.
+  * A window that is only hidden still gives images, so you can draw before you show it. The
+    guide used to say otherwise.
+* **A driver of your own has to be built again.** The driver interface is version 36, and the
+  library refuses a driver built for an older one. The driver may leave everything new unset:
+  `frameBlockBytes` and `frameUsedBytes` stay 0, and without `mapsUploads` the library keeps
+  uploads in its own memory, as before. The library now asks for the memory of a declared
+  texture once for each different texture, so your answer must depend on the texture's
+  definition alone.
 
 ### Added
 
-* **contract:** tell a program that memory ran out ([#914](https://github.com/Rawframe-Project/maul-rhi/issues/914)) ([c277e06](https://github.com/Rawframe-Project/maul-rhi/commit/c277e061d45c71f417d26a87917bfc31b9118261)), refs [#912](https://github.com/Rawframe-Project/maul-rhi/issues/912)
-* **device:** tell the frames' memory apart from the textures' ([#902](https://github.com/Rawframe-Project/maul-rhi/issues/902)) ([2726a27](https://github.com/Rawframe-Project/maul-rhi/commit/2726a2704914de13f834a0c1e8389324525228e4)), refs [#901](https://github.com/Rawframe-Project/maul-rhi/issues/901)
-
-
-### Fixed
-
-* **d3d12:** find a card again after its driver was updated ([#919](https://github.com/Rawframe-Project/maul-rhi/issues/919)) ([a02599a](https://github.com/Rawframe-Project/maul-rhi/commit/a02599a1dcf53e9236bffbb71f40625ba81a30f3))
-* **metal:** answer occluded for a layer without area ([#920](https://github.com/Rawframe-Project/maul-rhi/issues/920)) ([5f953e3](https://github.com/Rawframe-Project/maul-rhi/commit/5f953e310e3f3bb0dcd2d0b67b5640676a41bfa5))
-* **surface:** answer occluded for a window without area ([#918](https://github.com/Rawframe-Project/maul-rhi/issues/918)) ([2d33a78](https://github.com/Rawframe-Project/maul-rhi/commit/2d33a78dc1c2ad65b8104576ba5d0bd9273fb6d7))
-* **vulkan:** keep the transients' memory type while a frame takes it ([#900](https://github.com/Rawframe-Project/maul-rhi/issues/900)) ([db4ade3](https://github.com/Rawframe-Project/maul-rhi/commit/db4ade3e973dd6f4cc43be36685d99c564ca1c7e)), refs [#898](https://github.com/Rawframe-Project/maul-rhi/issues/898)
-
+* **How much memory frames hold**: `frameBlockBytes` of `mrhiDeviceMemory` has the blocks for
+  what frames declare, of every frame in flight, and `frameUsedBytes` what the last frame of
+  each needed. Metal and WebGPU have no such blocks and report 0.
 
 ### Changed
 
-* **binding:** take over what a table has in common with the last ([#908](https://github.com/Rawframe-Project/maul-rhi/issues/908)) ([87d263f](https://github.com/Rawframe-Project/maul-rhi/commit/87d263f1da07684982226dca3d0c884cf875df90))
-* **encoder:** ask what a draw needs only once something changed ([#906](https://github.com/Rawframe-Project/maul-rhi/issues/906)) ([b9358a0](https://github.com/Rawframe-Project/maul-rhi/commit/b9358a07933affa2db3ec4c3eebf965c52c6b3e6))
-* **graph:** ask a driver once what a frame's texture takes ([#907](https://github.com/Rawframe-Project/maul-rhi/issues/907)) ([fcef297](https://github.com/Rawframe-Project/maul-rhi/commit/fcef297f2cd90fea69b08c71d3efa33c61f48d1b))
-* **graph:** plan the use of a whole resource where it stands ([#910](https://github.com/Rawframe-Project/maul-rhi/issues/910)) ([f0b7b5d](https://github.com/Rawframe-Project/maul-rhi/commit/f0b7b5dba6b175c6eaaa9c25525710cf741a496a))
-* **spi:** write uploads once, where the card reads them ([#911](https://github.com/Rawframe-Project/maul-rhi/issues/911)) ([7c7b429](https://github.com/Rawframe-Project/maul-rhi/commit/7c7b4294ec2849cfdedb95893f73e76ed268fe67)), refs [#909](https://github.com/Rawframe-Project/maul-rhi/issues/909)
+* **A frame takes the processor less time**, on every driver. We timed a frame like a game's,
+  with 1,179 draws in 22 passes, from declaring it to its end, on Windows. The graphics card's
+  own time stays as it was, and we have not timed it on a Mac.
+
+  | Processor time a frame, in µs | 60 frames a second | Draws' tables much alike, no pause |
+  |---|---|---|
+  | Integrated Radeon, Direct3D 12 | 764 → 589 | 539 → 393 |
+  | Integrated Radeon, Vulkan | 706 → 589 | 500 → 392 |
+  | RTX 5080, Direct3D 12 | 733 → 683 | 512 → 417 |
+  | RTX 5080, Vulkan | 761 → 667 | 549 → 417 |
+
+  * Compiling a frame no longer asks the driver again what a texture takes that an earlier
+    frame declared too ([#907](https://github.com/Rawframe-Project/maul-rhi/issues/907)), and
+    no longer looks for parts of a texture that is used whole
+    ([#910](https://github.com/Rawframe-Project/maul-rhi/issues/910)).
+  * A table that differs from the last by a few bindings has only those checked. The more
+    your tables have in common, the more you gain
+    ([#908](https://github.com/Rawframe-Project/maul-rhi/issues/908)).
+  * Drawing again with the same pipeline, tables and buffers checks them once
+    ([#906](https://github.com/Rawframe-Project/maul-rhi/issues/906)).
+* **Uploads are written once, straight into memory the card reads**, on Direct3D 12, Vulkan
+  and Metal ([#909](https://github.com/Rawframe-Project/maul-rhi/issues/909)). They used to
+  be copied twice.
+  * The library sets `frameUploadBytes` less memory aside for each frame in flight: with 16 MB
+    and three frames, that is 48 MB.
+  * It saves about 13 µs for each megabyte a frame uploads, measured on an integrated Radeon.
+
+### Fixed
+
+* **Frames that ask for different kinds of memory in turn no longer make all their textures
+  again each time**, on Vulkan ([#898](https://github.com/Rawframe-Project/maul-rhi/issues/898)).
+  We know of no card on which a game met this.
+* **A Direct3D 12 frame that finds no memory for its command lists is refused alone**
+  ([#912](https://github.com/Rawframe-Project/maul-rhi/issues/912)). The device used to be
+  told as lost, so your program opened everything again just when memory was short.
+* **A graphics card is found again after its driver was updated while your program ran**, on
+  Direct3D 12 ([#916](https://github.com/Rawframe-Project/maul-rhi/issues/916)). A new search
+  found only the software adapter until the program was started again. The card may come back
+  as another adapter, so search again when the old one does not open.
+* **A Direct3D 12 driver that cannot say what a declared texture takes fails the compile**
+  with `mrhi_errorPlatform`. The frame used to fail later, when it was submitted.
 
 ## [0.52.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.52.0...v0.52.1) (2026-12-29)
 
