@@ -542,8 +542,8 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
            mrhi_diagnosticDriverFrameWalk);
     mrhiResult status =
         device->inner.vtable->submitFrame(device->inner.self, frame, tag, budgetOut);
-    Expect(&device->watch,
-           status == mrhi_errorCapacity ? IsSubmitBudget(*budgetOut) : *budgetOut == 0,
+    bool ranOut = status == mrhi_errorCapacity || status == mrhi_errorMemory;
+    Expect(&device->watch, ranOut ? IsSubmitBudget(*budgetOut) : *budgetOut == 0,
            mrhi_diagnosticDriverSubmitBudget);
     return status;
 }

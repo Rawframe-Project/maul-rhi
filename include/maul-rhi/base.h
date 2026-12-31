@@ -105,8 +105,8 @@ extern "C"
         // An argument is invalid: a null pointer where one is required, a value
         // out of range, a def without its cookie.
         mrhi_errorInvalid = -1,
-        // A caller buffer, a named limit or the allocator is too small for the
-        // result.
+        // A caller buffer, a named limit or the program's allocator is too
+        // small for the result.
         mrhi_errorCapacity = -2,
         // An id names an object that no longer exists.
         mrhi_errorStale = -3,
@@ -140,6 +140,11 @@ extern "C"
         mrhi_errorOutOfDate = -32,
         // The device is lost: the GPU was reset, removed or its driver failed.
         mrhi_errorDeviceLost = -33,
+        // The system, the GPU or its driver had no memory left for what was
+        // asked. Letting go of something may help, or asking for less; a larger
+        // limit does not. The program's own allocator failing is
+        // mrhi_errorCapacity.
+        mrhi_errorMemory = -34,
     };
 
     // A library version: major, minor and patch.

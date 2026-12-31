@@ -719,7 +719,7 @@ static void CheckFailedList(mrhiDevice* device, mrhiBufferId buffer, mrhiCompute
         {
             s_failCompute = true;
             mrhiRequestId token = {0};
-            CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_errorCapacity,
+            CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_errorMemory,
                   "no compute list, no frame");
             CHECK(s_callCount == 0, "nothing run");
         }

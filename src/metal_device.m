@@ -518,7 +518,7 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
     mrhiResult status = mrhiMetalSubmitFrame(&device->frames, frame, tag);
     // Metal runs out only of the memory a frame's buffers and transients
     // take.
-    if (status == mrhi_errorCapacity)
+    if (status == mrhi_errorMemory)
     {
         *budgetOut = mrhi_diagnosticSubmitMemory;
     }
@@ -746,25 +746,26 @@ static void Lay(MetalDevice* made, const Room* room, const mrhiDeviceBudgets* li
 }
 
 // Opens a placed device's queues, what its frames share and, for heaps, its
-// residency set: whether Metal made them all.
-static bool OpenParts(MetalDevice* device, bool heaps, mrhiDeviceRefusal* refusal)
+// residency set.
+static mrhiResult OpenParts(MetalDevice* device, bool heaps, mrhiDeviceRefusal* refusal)
 {
     if (!mrhiMetalOpenLanes(&device->frames.lanes, device->device, device->queue,
                             device->queue.label))
     {
         mrhiRefusePart(refusal, mrhi_refusedQueue, 0, 0);
-        return false;
+        return mrhi_errorPlatform;
     }
-    if (mrhiMetalOpenFrames(&device->frames, refusal) != mrhi_success)
+    mrhiResult status = mrhiMetalOpenFrames(&device->frames, refusal);
+    if (status != mrhi_success)
     {
-        return false;
+        return status;
     }
     if (heaps && !OpenResidency(device))
     {
         mrhiRefusePart(refusal, mrhi_refusedProgram, 0, 0);
-        return false;
+        return mrhi_errorPlatform;
     }
-    return true;
+    return mrhi_success;
 }
 
 mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> device,
@@ -826,10 +827,11 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
                                        ? (samplerBytes + METAL_OFFSET_ALIGNMENT - 1) /
                                              METAL_OFFSET_ALIGNMENT * METAL_OFFSET_ALIGNMENT
                                        : 0;
-    if (!OpenParts(made, def->features.bindlessSampling, refusalOut))
+    mrhiResult status = OpenParts(made, def->features.bindlessSampling, refusalOut);
+    if (status != mrhi_success)
     {
         Destroy(made);
-        return mrhi_errorPlatform;
+        return status;
     }
     *deviceOut = (mrhiDeviceDriver){.vtable = &s_vtable, .self = made};
     return mrhi_success;

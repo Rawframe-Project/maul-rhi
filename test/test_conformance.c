@@ -1252,7 +1252,7 @@ static void CheckMemory(mrhiDevice* device)
     mrhiDeviceMemory placed;
     CHECK(mrhiDevice_GetMemory(device, &before) == mrhi_success, "the memory told");
     mrhiResult status = mrhiDevice_ReserveMemory(device, asked, asked);
-    CHECK(status == mrhi_success || status == mrhi_errorCapacity, "made ahead");
+    CHECK(status == mrhi_success || status == mrhi_errorMemory, "made ahead");
     CHECK(mrhiDevice_GetMemory(device, &ahead) == mrhi_success, "told again");
     bool blocks = ahead.bufferBlockBytes != 0 || ahead.textureBlockBytes != 0;
     CHECK(!blocks || status != mrhi_success ||

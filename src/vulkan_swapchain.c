@@ -9,6 +9,7 @@
 #include "capabilities_core.h"
 #include "invariant.h"
 #include "vulkan_adapter.h"
+#include "vulkan_refusal.h"
 #include "vulkan_resource.h"
 #include "vulkan_surface.h"
 
@@ -66,17 +67,12 @@ static mrhiResult StatusOf(VkResult result)
 {
     switch (result)
     {
-    case VK_SUCCESS:
-        return mrhi_success;
     case VK_ERROR_OUT_OF_DATE_KHR:
     case VK_ERROR_SURFACE_LOST_KHR:
     case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR:
         return mrhi_errorOutOfDate;
-    case VK_ERROR_OUT_OF_HOST_MEMORY:
-    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
-        return mrhi_errorCapacity;
     default:
-        return mrhi_errorPlatform;
+        return mrhiVulkanStatus(result);
     }
 }
 

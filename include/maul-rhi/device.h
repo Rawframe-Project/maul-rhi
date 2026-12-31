@@ -213,8 +213,10 @@ extern "C"
     /// answer, when budgets and limits size the device's tables past what
     /// size_t counts or the most parts the planner may cut one resource into
     /// (from frameAccesses and the texture limits) past UINT32_MAX, or when an
-    /// allocator fails; `mrhi_errorBusy` for a call from inside the instance's
-    /// allocator.
+    /// allocator fails; `mrhi_errorMemory` when the system or the GPU has no
+    /// memory for it; `mrhi_errorPlatform` when the driver refuses it for
+    /// another reason, which mrhiInstance_GetDeviceRefusal tells;
+    /// `mrhi_errorBusy` for a call from inside the instance's allocator.
     /// @par Thread safety
     /// Safe from any thread; the instance is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiCreateDevice(mrhiInstance* instance,
@@ -367,13 +369,14 @@ extern "C"
     /// @param textureBytes  The bytes the blocks for textures hold at least; 0
     ///                      for none ahead.
     /// @return `mrhi_success`, also on a device whose driver has no blocks,
-    /// which does nothing; `mrhi_errorCapacity` when the system refuses memory,
-    /// its budget for this process is reached or the device can keep no more
-    /// blocks: those made until then stay, and mrhiDevice_GetMemory tells how
-    /// many bytes they hold; `mrhi_errorPlatform` when the system fails in
-    /// another way, which keeps them too; `mrhi_errorInvalid` for a NULL
-    /// device; `mrhi_errorBusy` from inside the allocator; `mrhi_errorState`
-    /// for a device that is not ready; `mrhi_errorDeviceLost`.
+    /// which does nothing; `mrhi_errorMemory` when the system refuses memory or
+    /// its budget for this process is reached, `mrhi_errorCapacity` when the
+    /// device can keep no more blocks: after either, those made until then
+    /// stay, and mrhiDevice_GetMemory tells how many bytes they hold;
+    /// `mrhi_errorPlatform` when the system fails in another way, which keeps
+    /// them too; `mrhi_errorInvalid` for a NULL device; `mrhi_errorBusy` from
+    /// inside the allocator; `mrhi_errorState` for a device that is not ready;
+    /// `mrhi_errorDeviceLost`.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_ReserveMemory(mrhiDevice* device,

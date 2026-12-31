@@ -261,7 +261,7 @@ static void TestKept(void)
           "told");
     mrhiD3d12GiveRange(&memory, range);
     CHECK(s_heaps == 2, "both stay when they are empty");
-    CHECK(Keep(&memory, 8 * HEAP, 2 * HEAP) == mrhi_errorCapacity && s_heaps == 4,
+    CHECK(Keep(&memory, 8 * HEAP, 2 * HEAP) == mrhi_errorMemory && s_heaps == 4,
           "up to the budget, and those stay");
     CHECK(Keep(&memory, HEAP, 3 * HEAP) == mrhi_success && s_heaps == 4, "moved to textures");
     CHECK(Keep(&memory, 3 * HEAP, HEAP) == mrhi_success && s_heaps == 4, "moved to buffers");
@@ -308,14 +308,14 @@ static void TestRefusedMidway(void)
 {
     mrhiD3d12Memory memory = Fresh();
     s_heapsLeft = 1;
-    CHECK(Keep(&memory, 3 * HEAP, HEAP) == mrhi_errorCapacity && s_heaps == 1, "one made");
+    CHECK(Keep(&memory, 3 * HEAP, HEAP) == mrhi_errorMemory && s_heaps == 1, "one made");
     mrhiDeviceMemory report;
     mrhiD3d12ReportMemory(&memory, &report);
     CHECK(report.bufferBlockBytes == HEAP && report.textureBlockBytes == 0, "for buffers");
     CHECK(memory.pools[mrhiD3d12PoolBuffers].keptHeaps == 1 &&
               memory.pools[mrhiD3d12PoolTextures].keptHeaps == 0,
           "and kept");
-    CHECK(Keep(&memory, 3 * HEAP, HEAP) == mrhi_errorCapacity && s_heaps == 1, "refused again");
+    CHECK(Keep(&memory, 3 * HEAP, HEAP) == mrhi_errorMemory && s_heaps == 1, "refused again");
     s_heapsLeft = UINT32_MAX;
     CHECK(Keep(&memory, 3 * HEAP, HEAP) == mrhi_success && s_heaps == 4 && s_heapsMade == 4,
           "the rest once the system gives again");

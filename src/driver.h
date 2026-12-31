@@ -23,7 +23,7 @@
 #define MRHI_SPI_VERSION 36
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: 558084d76cb37fcad00759efd3c777a0a5e75ca24373ee4b05c70ed52405f6c5
+// SPI digest: d998765c2a17c371973760380b2361bb79203995a52578c2ad204f558140e20a
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -424,9 +424,10 @@ typedef struct mrhiDeviceDriverVtable
     // these bytes, those in use included, until the next call. A kind asked
     // for less than before frees its empty blocks past that first, then what
     // is missing is made; blocks that are there count, and asking again
-    // changes nothing, a spare empty block included. mrhi_errorCapacity when
-    // memory, the system's budget for it or the driver's own room for blocks
-    // runs out, or mrhi_errorPlatform, with the blocks made until then kept.
+    // changes nothing, a spare empty block included. mrhi_errorMemory when
+    // memory or the system's budget for it runs out, mrhi_errorCapacity when
+    // the driver's own room for blocks does, or mrhi_errorPlatform, with the
+    // blocks made until then kept.
     // A resource made later is not held to the budget. A driver that places
     // nothing itself succeeds and does nothing.
     mrhiResult (*reserveMemory)(void* self, uint64_t bufferBytes, uint64_t textureBytes);
@@ -441,9 +442,9 @@ typedef struct mrhiDeviceDriverVtable
     // driver cannot tell stays 0. A frame may be open.
     void (*deviceMemory)(void* self, mrhiDeviceMemory* memoryOut);
     // Runs a frame on the GPU; finished, it is reported by poll with the
-    // tag. A refusal for capacity names the budget that ran out in
-    // budgetOut, one of the mrhi_diagnosticSubmit codes; any other
-    // answer leaves it 0.
+    // tag. A refusal with mrhi_errorCapacity or mrhi_errorMemory names
+    // what ran out in budgetOut, one of the mrhi_diagnosticSubmit codes; any
+    // other answer leaves it 0.
     mrhiResult (*submitFrame)(void* self, const mrhiDriverFrame* frame, uint64_t tag,
                               mrhiDiagnosticCode* budgetOut);
     // Moves up to capacity finished frames and pipelines into events and

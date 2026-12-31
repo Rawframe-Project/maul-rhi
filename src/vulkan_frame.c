@@ -699,7 +699,7 @@ mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* fra
         // A recording names what ran out; Vulkan itself runs out of
         // memory.
         status = status != mrhi_success ? status : mrhiVulkanStatus(result);
-        if (status == mrhi_errorCapacity)
+        if (status == mrhi_errorCapacity || status == mrhi_errorMemory)
         {
             *budgetOut = budget != 0 ? budget : mrhi_diagnosticSubmitMemory;
         }

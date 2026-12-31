@@ -75,13 +75,13 @@ static bool LoadAhead(mrhiDevice* device)
     {
         return false;
     }
-    if (reserved == mrhi_errorCapacity)
+    if (reserved == mrhi_errorMemory)
     {
         // What could be made stays, so the rest is made as it is needed.
         printf("%llu MiB of %llu in use\n", (unsigned long long)(memory.usedBytes >> 20),
                (unsigned long long)(memory.budgetBytes >> 20));
     }
-    return reserved == mrhi_success || reserved == mrhi_errorCapacity;
+    return reserved == mrhi_success || reserved == mrhi_errorMemory;
 }
 
 // Draws a triangle in a color its pipeline's root block takes into a

@@ -281,9 +281,9 @@ typedef struct mrhiD3d12Recorder
     // buffer, and the device's workgroupsPerDimension.
     const mrhiD3d12Kernel* guard;
     uint32_t workgroupsPerDimension;
-    // mrhi_errorCapacity once a descriptor ring, the scratch buffer or a
-    // command list runs out, which fails the frame, and the budget that
-    // ran out.
+    // mrhi_errorCapacity once a descriptor ring or the scratch buffer runs
+    // out, or what D3D12 says where it makes no command list, which fails
+    // the frame, and the budget that ran out.
     mrhiResult status;
     mrhiDiagnosticCode budget;
 } mrhiD3d12Recorder;

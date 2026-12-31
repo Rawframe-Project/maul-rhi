@@ -185,7 +185,7 @@ static void TestKept(void)
         mrhiVulkanRelease(&memory, &halves[i]);
     }
     CHECK(s_live == 2, "kept when they are empty");
-    CHECK(Keep(&memory, 2 * BLOCK, 8 * BLOCK) == mrhi_errorCapacity && s_live == 4,
+    CHECK(Keep(&memory, 2 * BLOCK, 8 * BLOCK) == mrhi_errorMemory && s_live == 4,
           "up to the budget, and those stay");
     CHECK(Keep(&memory, 3 * BLOCK, BLOCK) == mrhi_success && s_live == 4, "moved to buffers");
     CHECK(Keep(&memory, BLOCK, 3 * BLOCK) == mrhi_success && s_live == 4, "moved to textures");
@@ -262,7 +262,7 @@ int main(void)
 {
     TestDescribed();
     TestKept();
-    TestRefusedMidway(VK_ERROR_OUT_OF_DEVICE_MEMORY, mrhi_errorCapacity);
+    TestRefusedMidway(VK_ERROR_OUT_OF_DEVICE_MEMORY, mrhi_errorMemory);
     TestRefusedMidway(VK_ERROR_UNKNOWN, mrhi_errorPlatform);
     TestEdge();
     return s_failures == 0 ? 0 : 1;
