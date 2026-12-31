@@ -103,9 +103,10 @@ static bool LoadAhead(mrhiDevice* device)
 }
 ```
 
-- The bytes are what the blocks hold in all, with what is in use. Asking again for the same does nothing, asking for less gives empty blocks back, and memory can be moved from one kind to the other in one call.
+- The bytes are what the blocks hold in all, with what is in use. Asking again for the same does nothing, asking for less gives empty blocks back, and memory can be moved from one kind to the other in one call. A program that looks before it reserves compares the bytes it wants with `bufferBlockBytes` and `textureBlockBytes`, and what is missing with `budgetBytes` less `usedBytes`, which holds the frames' blocks already.
 - A buffer or texture over half a block, a render target, a storage texture, and a multisampled or shared texture has memory of its own. Make those while loading too.
 - The system gives each process a budget, which on Windows and on most Vulkan drivers shrinks when other programs need the card, and on Metal is a fixed recommendation. Past it a process may be slowed down at times, so a reservation stops there. Making a resource does not, also after a reservation that fell short: whether to go over is the program's to decide.
+- What frames declare lies in blocks of its own on Vulkan and Direct3D 12, which `frameBlockBytes` tells. No reservation makes or counts them: they come with the first frames, grow as frames do, and can hold a little over twice what a frame needs for each frame in flight.
 - `mrhiDevice_GetMemory` costs a microsecond or a few, so a program can look once in a second and let go of what it needs least when the budget comes near. The library itself moves nothing out.
 - Metal and WebGPU place each resource themselves. There a reservation succeeds and does nothing, and the blocks are 0. Metal tells a budget, but not on iOS before 16, and WebGPU tells none.
 

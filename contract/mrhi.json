@@ -7448,7 +7448,7 @@
         {
           "kind": "struct",
           "name": "device_memory",
-          "doc": "How the memory of a device's graphics card stands. Vulkan and Direct3D 12 place buffers and textures in blocks the library makes, where many share one; Metal and WebGPU place each themselves, and their devices report no blocks. A resource too large for a block, a render target or a storage texture may have memory of its own, which no block counts. The resources that frames declare lie in blocks of their own, one or a few for each frame in flight, which count as blocks for textures and are kept with some room for the frames after.",
+          "doc": "How the memory of a device's graphics card stands. Vulkan and Direct3D 12 place buffers and textures in blocks the library makes, where many share one; Metal and WebGPU place each themselves, and their devices report no blocks. A resource too large for a block, a render target or a storage texture may have memory of its own, which no block counts. The resources that frames declare lie in blocks of their own, a few for each frame in flight, which are kept with some room for the frames after and counted apart.",
           "members": [
             {
               "name": "budget_bytes",
@@ -7478,7 +7478,17 @@
             {
               "name": "texture_used_bytes",
               "type": "uint64",
-              "doc": "The bytes of those that textures take, and that the last frames' declared resources took."
+              "doc": "The bytes of those that textures take."
+            },
+            {
+              "name": "frame_block_bytes",
+              "type": "uint64",
+              "doc": "The bytes of the blocks for what frames declare, of every frame in flight. No reservation counts them."
+            },
+            {
+              "name": "frame_used_bytes",
+              "type": "uint64",
+              "doc": "The bytes of those that the last frame of each needed."
             }
           ],
           "mapping": {
@@ -24204,5 +24214,5 @@
       ]
     }
   ],
-  "contract_version": 68
+  "contract_version": 69
 }

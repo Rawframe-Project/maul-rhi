@@ -38,9 +38,10 @@ static uint64_t Held(void)
 {
     mrhiDeviceMemory memory = {0};
     mrhiCountBlocks(&s_slot.blocks, &memory);
-    CHECK(memory.textureUsedBytes <= memory.textureBlockBytes, "no more used than held");
-    CHECK(memory.bufferBlockBytes == 0 && memory.usedBytes == 0, "counted as textures' alone");
-    return memory.textureBlockBytes;
+    CHECK(memory.frameUsedBytes <= memory.frameBlockBytes, "no more used than held");
+    CHECK(memory.bufferBlockBytes == 0 && memory.textureBlockBytes == 0,
+          "counted as frames' alone");
+    return memory.frameBlockBytes;
 }
 
 // Runs a frame of so many transients of the given bytes, one behind the
