@@ -5,7 +5,7 @@
 // from test/shaders/exact_kernel.*: edit the sources and run the script,
 // not this file.
 //
-// inputs sha256:db79cd0cfbfc43c5c00ab027e7938f3b3eb0e421a217b69b098f61b4f052fa7c
+// inputs sha256:19ee63ba45c8d4b24bf1da68d2a88d271cf7f0eec09a5f1a06037f1608819b34
 // tool glslang 16.2.0
 // tool SPIRV-Tools v2026.1
 // tool spirv-cross vulkan-sdk-1.4.341.0

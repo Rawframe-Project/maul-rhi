@@ -47,6 +47,8 @@ The options a developer uses besides the user's: `MAUL_RHI_SANITIZE` (AddressSan
 
 `maul-rhi_bench_overlap` tells whether a picture's vertices run beside the pixels before them, and whether a small copy before each pass keeps them from it: its header says how to read what it prints. It is run by hand, after a change to how a driver orders passes, and builds as the other one does.
 
+`maul-rhi_bench_choose` tells what it is worth to let the card choose what is drawn: the same pictures of 800 models in pieces, chosen by the processor or by a kernel, in one, two and six views. It checks that every way draws the same picture, and prints the processor's time in each step and the card's. On Metal a draw that is only possible costs about as much as one that is made, so there the kernel's ways are by far the slowest.
+
 | Driver | How to build and run it |
 |---|---|
 | Direct3D 12, on Windows | `cmake -S . -B out/bench -T ClangCL -DMAUL_RHI_SEAM=OFF -DMAUL_RHI_BUILD_TESTS=OFF`, then `cmake --build out/bench --config Release --target maul-rhi_bench_frame` and `out/bench/Release/maul-rhi_bench_frame.exe` |
