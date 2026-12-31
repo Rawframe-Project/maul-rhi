@@ -2,9 +2,12 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // A game's frame, for comparing the library's releases by: its CPU cost
-// in each step and its time on the GPU, once with a frame right after the
-// other and once at 60 frames a second, where the GPU and its driver
-// rest between frames and some calls cost far more. What it holds is near
+// in each step and its time on the GPU, with a frame right after the
+// other and at 60 frames a second, where the GPU and its driver rest
+// between frames and some calls cost far more. All a scene's table
+// binds but its samplers differs from the one before, the most a table can
+// cost; a third run has tables that differ as the engine's do, by a
+// material's four textures and a buffer. What a frame holds is near
 // what a frame of rawframe-engine does, counted as it reaches the driver:
 //
 //                                      the engine's   here
@@ -51,6 +54,9 @@
 #define SAMPLERS   8
 #define TEXTURES   13
 #define SLOTS      (1 + DATA + SAMPLERS + TEXTURES)
+// What differs between two tables alike, of the data and of the textures.
+#define OWN_DATA     1
+#define OWN_TEXTURES 4
 
 #define SHADOW_SIZE   2048
 #define PICTURE_WIDTH 1920
@@ -98,6 +104,8 @@ typedef struct Bench
     mrhiSamplerId samplers[SAMPLERS];
     mrhiQuerySetId queries;
     double steps[stepCount][FRAMES];
+    // Whether a scene's tables differ only by what a material has.
+    bool alike;
 } Bench;
 
 // A frame's resources and passes.
@@ -390,15 +398,20 @@ static void BindPlacement(Bench* bench, const Frame* frame, mrhiPassId pass)
           "a placement bound");
 }
 
-// The scene's table, whose images are another draw's next time.
+// The scene's table, whose images are another draw's next time, all of them
+// or a material's.
 static void BindScene(Bench* bench, const Frame* frame, mrhiPassId pass, uint32_t turn)
 {
     mrhiBinding bindings[SLOTS] = {{.resource = frame->uniforms, .size = 16}};
     uint32_t slot = 1;
+    const uint32_t data = bench->alike ? OWN_DATA : DATA;
+    const uint32_t textures = bench->alike ? OWN_TEXTURES : TEXTURES;
     for (uint32_t i = 0; i < DATA; ++i, ++slot)
     {
-        bindings[slot] = (mrhiBinding){
-            .slot = slot, .resource = frame->own[(turn + i) % OWN_BUFFERS], .size = 256};
+        bindings[slot] =
+            (mrhiBinding){.slot = slot,
+                          .resource = frame->own[(i < data ? turn + i : i) % OWN_BUFFERS],
+                          .size = 256};
     }
     for (uint32_t i = 0; i < SAMPLERS; ++i, ++slot)
     {
@@ -406,9 +419,10 @@ static void BindScene(Bench* bench, const Frame* frame, mrhiPassId pass, uint32_
     }
     for (uint32_t i = 0; i < TEXTURES; ++i, ++slot)
     {
-        bindings[slot] = (mrhiBinding){.slot = slot,
-                                       .resource = frame->images[(turn * TEXTURES + i) % IMAGES],
-                                       .range = {.mipCount = 1, .layerCount = 1}};
+        bindings[slot] = (mrhiBinding){
+            .slot = slot,
+            .resource = frame->images[i < textures ? (turn * TEXTURES + i) % IMAGES : i],
+            .range = {.mipCount = 1, .layerCount = 1}};
     }
     Check(bench, mrhiPass_SetBindings(bench->sample.device, pass, 1, bindings, SLOTS),
           "a scene's table bound");
@@ -589,5 +603,7 @@ int main(void)
           "the timestamps' period");
     Time(bench, &s_frame, period, 0.0, "one after the other");
     Time(bench, &s_frame, period, RATE, "60 a second");
+    bench->alike = true;
+    Time(bench, &s_frame, period, 0.0, "one after the other, its tables alike");
     return SampleClose(&bench->sample);
 }

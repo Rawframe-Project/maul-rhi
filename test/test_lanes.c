@@ -307,10 +307,12 @@ static void TestReadAfterRead(void)
     mrhiPassId write =
         Pass(mrhi_passAsyncCompute, Access(buffer, mrhi_accessStorageWrite, 0), false);
     mrhiPassId read = Pass(mrhi_passGraphics, Access(buffer, mrhi_accessStorageRead, 0), true);
+    mrhiPassId again = Pass(mrhi_passGraphics, Access(buffer, mrhi_accessStorageRead, 0), true);
     mrhiPassId copy = Pass(mrhi_passTransfer, Access(buffer, mrhi_accessCopySource, 0), true);
     Submit();
     CHECK(Waits(read, kNone, write, kNone), "the first read follows the write");
-    CHECK(Waits(copy, kNone, kNone, kNone), "the second read follows the first by order alone");
+    CHECK(Waits(again, kNone, kNone, kNone), "one in the same state follows it by order alone");
+    CHECK(Waits(copy, kNone, kNone, kNone), "and so does one in another state");
     Close(s_device);
 }
 

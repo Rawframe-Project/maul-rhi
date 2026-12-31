@@ -123,7 +123,8 @@ heap_core: device_core
 pass: capabilities_core device_core heap_core label
 compile: capabilities_core device_core encoder_core invariant label outputs
 fill: capabilities_core device_core invariant label
-plan: device_core invariant outputs
+plan: device_core invariant outputs plan_map
+plan_map: device_core invariant
 memory: device_core invariant outputs
 gpu_memory: device_core outputs
 sha256:

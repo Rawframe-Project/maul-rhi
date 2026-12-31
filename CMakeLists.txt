@@ -148,6 +148,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/pipeline.c
     src/pipeline_build.c
     src/plan.c
+    src/plan_map.c
     src/pool.c
     src/present_time.c
     src/reflection.c
