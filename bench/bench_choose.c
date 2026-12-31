@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// Who chooses what is drawn, the processor or the card: 800 models, each a
+// Who chooses what is drawn, the processor or the card: some models, each a
 // tree of pieces of 2,048 triangles where a piece stands for the two under it
 // with half their triangles, in one, two and six views: the eye, a mirror and
 // four of the sun's cascades. A piece is drawn where it is in sight and is
@@ -25,8 +25,8 @@
 // is not, so a few pixels in ten thousand are let pass.
 // Skipped where there is no adapter.
 //
-// Arguments: how many views (all three in turn), and how many groups (390,
-// then 40).
+// Arguments: how many views (all three in turn), how many groups a view has
+// (40, then 390), and how many models there are (800; 3200 at most).
 
 #include "bench_clock.h"
 #include "harness.h"
@@ -40,9 +40,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MODELS    800
-#define VIEWS     6
-#define PIPELINES 4
+// The models at most, which keep the possible draws within a frame's budget of
+// them, and those there are where none are asked for.
+#define MODELS      3200
+#define SOME_MODELS 800
+#define VIEWS       6
+#define PIPELINES   4
 // A mesh is a strip of leaves, halved until one piece holds it all: the
 // larger one has 8 leaves and 15 pieces, the smaller 4 and 7.
 #define MESHES 2
@@ -53,10 +56,11 @@
 #define PIECE_VERTICES ((SQUARES + 1) * (SQUARES + 1))
 #define PIECE_INDICES  (SQUARES * SQUARES * 6)
 // Five models in eight are of the larger mesh.
-#define CANDIDATES (MODELS / 8 * (5 * 15 + 3 * 7))
-#define MOST_DRAWS (VIEWS * CANDIDATES)
-#define GROUPS     390
-#define DRAW_BYTES 20
+#define CANDIDATES_OF(models) ((models) / 8 * (5 * 15 + 3 * 7))
+#define CANDIDATES            CANDIDATES_OF(MODELS)
+#define MOST_DRAWS            (VIEWS * CANDIDATES)
+#define GROUPS                390
+#define DRAW_BYTES            20
 
 // The frames left out at each start, and those timed.
 #define WARM   30
@@ -156,6 +160,8 @@ typedef struct Turn
     Way way;
     uint32_t views;
     uint32_t groups;
+    uint32_t models;
+    uint32_t candidates;
 } Turn;
 
 // A frame's resources and passes.
@@ -210,9 +216,9 @@ static uint32_t MeshOf(uint32_t model)
     return model % 8 < 5 ? 0 : 1;
 }
 
-static uint32_t GroupOf(uint32_t model, uint32_t groups)
+static uint32_t GroupOf(const Turn* turn, uint32_t model)
 {
-    return model * groups / MODELS;
+    return model * turn->groups / turn->models;
 }
 
 // A number from 0 to 1 that a seed gives always.
@@ -299,15 +305,15 @@ static void MakeModels(void)
 }
 
 // Every piece of every model, a group's one after another.
-static void MakeCandidates(uint32_t groups)
+static void MakeCandidates(const Turn* turn)
 {
     uint32_t count = 0;
     uint32_t group = UINT32_MAX;
-    for (uint32_t i = 0; i < MODELS; ++i)
+    for (uint32_t i = 0; i < turn->models; ++i)
     {
-        if (GroupOf(i, groups) != group)
+        if (GroupOf(turn, i) != group)
         {
-            group = GroupOf(i, groups);
+            group = GroupOf(turn, i);
             s_groupAt[group] = count;
         }
         for (uint32_t p = kNodeAt[MeshOf(i)]; p < kNodeAt[MeshOf(i) + 1]; ++p)
@@ -316,7 +322,7 @@ static void MakeCandidates(uint32_t groups)
             memcpy(s_candidates[count++], candidate, sizeof(candidate));
         }
     }
-    s_groupAt[groups] = count;
+    s_groupAt[turn->groups] = count;
 }
 
 static mrhiAccess Use(mrhiResourceId resource, mrhiAccessKind kind)
@@ -515,7 +521,7 @@ static void MakeViews(const Turn* turn, uint32_t frame)
     }
     for (uint32_t v = 0; v < VIEWS; ++v)
     {
-        const uint32_t many[4] = {CANDIDATES, turn->groups, turn->way == wayCounted, 0};
+        const uint32_t many[4] = {turn->candidates, turn->groups, turn->way == wayCounted, 0};
         memcpy(s_views[v].many, many, sizeof(many));
     }
 }
@@ -590,11 +596,11 @@ static void Choose(const Turn* turn)
     for (uint32_t v = 0; v < turn->views; ++v)
     {
         uint32_t group = UINT32_MAX;
-        for (uint32_t i = 0; i < MODELS; ++i)
+        for (uint32_t i = 0; i < turn->models; ++i)
         {
-            if (GroupOf(i, turn->groups) != group)
+            if (GroupOf(turn, i) != group)
             {
-                group = GroupOf(i, turn->groups);
+                group = GroupOf(turn, i);
                 s_drawAt[v][group] = draws;
             }
             draws = ChooseModel(&s_views[v], i, draws);
@@ -669,7 +675,7 @@ static void Declare(Bench* bench, const Turn* turn, Frame* frame)
         .models = Imported(bench, bench->models),
         .colors = Imported(bench, bench->colors),
         .views = Declared(bench, sizeof(s_views)),
-        .draws = Declared(bench, sizeof(s_draws)),
+        .draws = Declared(bench, (uint64_t)turn->views * turn->candidates * DRAW_BYTES),
         .counts = Declared(bench, sizeof(uint32_t) * VIEWS * GROUPS),
         .times = Declared(bench, 256),
     };
@@ -722,7 +728,7 @@ static void RecordChoosing(Bench* bench, const Turn* turn, const Frame* frame)
     Check(bench, mrhiPass_Begin(device, pass), "a pass begun");
     Check(bench, mrhiPass_SetComputePipeline(device, pass, bench->kernel), "a kernel set");
     Check(bench, mrhiPass_SetBindings(device, pass, 0, bindings, 6), "a table bound");
-    Check(bench, mrhiPass_Dispatch(device, pass, (CANDIDATES + 63) / 64, turn->views, 1),
+    Check(bench, mrhiPass_Dispatch(device, pass, (turn->candidates + 63) / 64, turn->views, 1),
           "a dispatch");
     Check(bench, mrhiPass_End(device, pass), "a pass ended");
 }
@@ -736,7 +742,7 @@ static void RecordGroup(Bench* bench, const Turn* turn, const Frame* frame, uint
     const mrhiResourceId none = {0};
     if (IsByCard(turn))
     {
-        const uint64_t first = view * CANDIDATES + s_groupAt[group];
+        const uint64_t first = view * turn->candidates + s_groupAt[group];
         Check(bench,
               mrhiPass_DrawIndexedIndirectCount(device, pass, frame->draws, first * DRAW_BYTES,
                                                 turn->way == wayCounted ? frame->counts : none,
@@ -953,12 +959,13 @@ static void Time(Bench* bench, const Turn* turn)
 }
 
 // Draws some views of some groups in every way.
-static void Turns(Bench* bench, uint32_t views, uint32_t groups)
+static void Turns(Bench* bench, uint32_t views, uint32_t groups, uint32_t models)
 {
-    Turn turn = {.views = views, .groups = groups};
+    Turn turn = {
+        .views = views, .groups = groups, .models = models, .candidates = CANDIDATES_OF(models)};
     double steps[stepCount];
-    MakeCandidates(groups);
-    Fill(bench, bench->candidates, s_candidates, sizeof(s_candidates));
+    MakeCandidates(&turn);
+    Fill(bench, bench->candidates, s_candidates, turn.candidates * sizeof(s_candidates[0]));
     Run(bench, &turn, 40, steps, s_pictures[0]);
     uint64_t indices = 0;
     const uint32_t draws = s_drawAt[views - 1][groups];
@@ -966,8 +973,8 @@ static void Turns(Bench* bench, uint32_t views, uint32_t groups)
     {
         indices += s_draws[i].count;
     }
-    printf("%u views, %u groups: %u draws of %.2f million triangles, of %u possible\n", views,
-           groups, draws, (double)indices / 3e6, views * CANDIDATES);
+    printf("%u models, %u views, %u groups: %u draws of %.2f million triangles, of %u possible\n",
+           models, views, groups, draws, (double)indices / 3e6, views * turn.candidates);
     for (turn.way = wayGathered; turn.way < wayCount; ++turn.way)
     {
         Compare(bench, turn);
@@ -1006,14 +1013,17 @@ int main(int count, char** arguments)
     printf("# %.*s\n", (int)info.nameLength, info.name);
     Make(bench);
     static const uint32_t kViews[3] = {1, 2, VIEWS};
-    static const uint32_t kGroups[2] = {GROUPS, 40};
+    static const uint32_t kGroups[2] = {40, GROUPS};
     const uint32_t views = Argument(count, arguments, 1, VIEWS);
     const uint32_t groups = Argument(count, arguments, 2, GROUPS);
+    // By eights, as the two meshes are dealt out.
+    const uint32_t models = Argument(count, arguments, 3, MODELS) / 8 * 8;
     for (uint32_t g = 0; g < (groups != 0 ? 1 : 2); ++g)
     {
         for (uint32_t v = 0; v < (views != 0 ? 1 : 3) && bench->sample.failures == 0; ++v)
         {
-            Turns(bench, views != 0 ? views : kViews[v], groups != 0 ? groups : kGroups[g]);
+            Turns(bench, views != 0 ? views : kViews[v], groups != 0 ? groups : kGroups[g],
+                  models != 0 ? models : SOME_MODELS);
         }
     }
     return SampleClose(&bench->sample);
