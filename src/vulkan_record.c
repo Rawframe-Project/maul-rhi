@@ -363,7 +363,8 @@ static VkBuffer SideBuffer(const mrhiVulkanRecording* recording, const mrhiComma
     }
     bool upload =
         command->type == mrhiCommandWriteBuffer || command->type == mrhiCommandWriteTexture;
-    return upload ? recording->slot->staging : recording->frames->readback;
+    return upload ? recording->frames->slots[recording->frame->stagingRegion].staging
+                  : recording->frames->readback;
 }
 
 static void NoteReadback(const mrhiVulkanRecording* recording, uint64_t offset, uint64_t size)

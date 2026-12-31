@@ -467,6 +467,13 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     mrhiMetalBufferMemory(device->device, def, bytesOut, alignmentOut);
 }
 
+static uint8_t* UploadRegion(void* self, uint32_t region)
+{
+    const MetalDevice* device = self;
+    MRHI_ASSERT(region < device->frames.uploadRegions);
+    return device->frames.slots[region].staging.contents;
+}
+
 // Metal places each resource itself, so there is nothing to make ahead.
 static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
 {
@@ -597,6 +604,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .uploadRegion = UploadRegion,
     .reserveMemory = ReserveMemory,
     .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,
@@ -805,6 +813,8 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
     made->budgets[KIND_HEAP] = budgets->heaps;
     made->frames.counted = def->features.multiDrawIndirectCount;
     made->frames.fills = def->fillTransients;
+    made->frames.uploadBytes = budgets->frameUploadBytes;
+    made->frames.uploadRegions = def->limits.framesInFlight;
     if (def->features.timestampQuery)
     {
         [made->device sampleTimestamps:&made->cpuAt gpuTimestamp:&made->gpuAt];

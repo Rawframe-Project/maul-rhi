@@ -739,10 +739,11 @@ struct mrhiDevice
     // submitted and not yet answered, each with room for its answer.
     mrhiPresentTimeRecord* presentTimes;
     uint32_t presentTimesOwed;
-    // The frames' staging: framesInFlight regions of frameUploadBytes,
-    // the open frame's region, the bytes taken of it, and the region of
-    // each running frame, beside its token in running.
-    uint8_t* frameStaging;
+    // The frames' staging: framesInFlight regions of frameUploadBytes, the
+    // driver's or the core's own, only ever written here, as the driver's
+    // may be slow to read; the open frame's region, the bytes taken of it,
+    // and the region of each running frame, beside its token in running.
+    uint8_t** uploadRegions;
     uint32_t stagingRegion;
     _Atomic uint64_t stagingTaken;
     // The draws the open frame's counted multi-draws make at most, in

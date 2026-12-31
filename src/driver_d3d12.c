@@ -425,6 +425,7 @@ MRHI_NODISCARD static bool Describe(D3d12Driver* driver, IDXGIAdapter1* adapter,
         .info = InfoOf(adapter, &desc, device),
         .features = features,
         .limits = LimitsOf(&features),
+        .mapsUploads = true,
     };
     if (search->most > 0 && !held)
     {

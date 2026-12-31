@@ -152,8 +152,7 @@ static const mrhiCommand* Nth(uint32_t n)
 // The open frame's staging at an offset.
 static const uint8_t* Staged(uint64_t offset)
 {
-    return s_device->frameStaging +
-           (size_t)s_device->stagingRegion * s_device->budgets.frameUploadBytes + offset;
+    return s_device->uploadRegions[s_device->stagingRegion] + offset;
 }
 
 static void TestBuffers(void)

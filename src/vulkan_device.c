@@ -256,6 +256,13 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     *alignmentOut = alignment > device->granularity ? alignment : device->granularity;
 }
 
+static uint8_t* UploadRegion(void* self, uint32_t region)
+{
+    const VulkanDevice* device = self;
+    MRHI_ASSERT(region < device->frames.slotCount);
+    return device->frames.slots[region].stagingBytes;
+}
+
 static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
 {
     VulkanDevice* device = self;
@@ -485,6 +492,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .uploadRegion = UploadRegion,
     .reserveMemory = ReserveMemory,
     .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,

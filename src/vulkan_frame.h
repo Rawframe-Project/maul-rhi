@@ -123,6 +123,8 @@ typedef struct mrhiVulkanSlot
     // The frame's serial, the timeline value its end signals.
     uint64_t serial;
     mrhiVulkanTransients transients;
+    // The uploads of the core's region of the slot's number, which another
+    // slot's frame may read.
     VkDeviceMemory stagingMemory;
     VkBuffer staging;
     uint8_t* stagingBytes;

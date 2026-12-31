@@ -310,6 +310,13 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     mrhiD3d12BufferMemory(&device->objects, def, bytesOut, alignmentOut);
 }
 
+static uint8_t* UploadRegion(void* self, uint32_t region)
+{
+    const D3d12Device* device = self;
+    MRHI_ASSERT(region < device->frames.slotCount);
+    return device->frames.slots[region].stagingBytes;
+}
+
 static mrhiResult PrepareIndirect(void* self, bool dispatches, bool draws)
 {
     D3d12Device* device = self;
@@ -440,6 +447,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .uploadRegion = UploadRegion,
     .reserveMemory = ReserveMemory,
     .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,
