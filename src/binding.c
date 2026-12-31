@@ -377,7 +377,7 @@ mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId id, uint32_t tabl
             mrhiPutBinding(&records[1 + i], &recorded[i]);
         }
         pass->tables[table] = records;
-        pass->tablesAgree = false;
+        pass->tablesReady = false;
     }
     pass->tablesSet |= (uint8_t)(1u << table);
     memcpy(pass->tableDigests[table], reflection->digest, MRHI_DIGEST_BYTES);

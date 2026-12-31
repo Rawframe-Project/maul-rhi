@@ -426,6 +426,20 @@ static void TestSameBuffers(void)
     CHECK(mrhiPass_DrawIndexed(s_device, s_render, 14, 1, 0, 0, 0) == mrhi_success &&
               mrhiPass_DrawIndexed(s_device, s_render, 15, 1, 0, 0, 0) == mrhi_errorInvalid,
           "a draw reads the last set");
+    CHECK(mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_v, 124, 4) == mrhi_errorInvalid &&
+              mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_v, 0, 124) == mrhi_errorInvalid &&
+              mrhiPass_SetIndexBuffer(s_device, s_render, s_x, mrhi_indexUint16, 0, 66) ==
+                  mrhi_errorInvalid,
+          "a range past the buffer that is set");
+    CHECK(mrhiPass_SetIndexBuffer(s_device, s_render, s_v, mrhi_indexUint16, 0, 64) ==
+              mrhi_errorInvalid,
+          "one set for vertices is not declared for indices");
+    CHECK(mrhiDestroyBuffer(s_device, s_vertices) == mrhi_success &&
+              mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_v, 12, 96) == mrhi_errorStale,
+          "the one that is set, destroyed");
+    s_vertices = MakeBuffer(120, mrhi_bufferVertex);
+    CHECK(mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_v, 12, 96) == mrhi_errorStale,
+          "and made again");
     Drop();
     Frame();
     CHECK(Records(mrhiPass_SetVertexBuffer(s_device, s_render, 0, s_v, 12, 96), 0) &&
@@ -655,6 +669,11 @@ static void TestTables(void)
     CHECK(mrhiPass_Draw(s_device, s_render, 1, 1, 0, 0) == mrhi_errorStale &&
               mrhiPass_DrawIndexed(s_device, s_render, 1, 1, 0, 0, 0) == mrhi_errorStale,
           "a destroyed pipeline");
+    Unbound();
+    mrhiGraphicsPipelineId again = MakeGraphics();
+    CHECK(again.index1 == other.index1, "one of another container in its place");
+    CHECK(mrhiPass_Draw(s_device, s_render, 1, 1, 0, 0) == mrhi_errorStale,
+          "is not the one the pass has set");
     CHECK(mrhiPass_Draw(s_device, s_compute, 1, 1, 0, 0) == mrhi_errorInvalid &&
               mrhiPass_DrawIndexed(s_device, s_compute, 1, 1, 0, 0, 0) == mrhi_errorInvalid,
           "a pass without targets");

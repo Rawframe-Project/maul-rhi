@@ -5832,11 +5832,13 @@ static void CheckHeapDepth(mrhiInstance* instance, mrhiAdapterId adapter, bool n
 
 // Dispatches of one pass that hand words on: each lane has a range of two
 // buffers, and each step reads a lane's words from one and writes them plus
-// one to the other, or every other step adds one in place, where no change
+// one to the other, or every third step adds one in place, where no change
 // of a buffer's state orders it. So a step's dispatches may overlap one
 // another, all reading one buffer more, but none may start before the
-// lane's last step has ended. Every other dispatch takes its counts from a
-// buffer.
+// lane's last step has ended. The pipeline is set only where another is
+// needed, so between two steps from one buffer to the other the table alone
+// tells that both are used otherwise. Every other dispatch takes its counts
+// from a buffer.
 static void CheckRelay(mrhiDevice* device)
 {
     mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
@@ -5870,7 +5872,7 @@ static void CheckRelay(mrhiDevice* device)
         Whole(words[0], mrhi_accessStorageReadWrite), Whole(words[1], mrhi_accessStorageReadWrite),
         Whole(steps, mrhi_accessStorageRead), Whole(counts, mrhi_accessIndirect)};
     mrhiPassId relay = CopyPass(device, uses, 4);
-    mrhiResourceId last = words[RELAY_STEPS / 2 % 2];
+    mrhiResourceId last = words[(RELAY_STEPS - RELAY_STEPS / 3) % 2];
     const mrhiAccess source = Whole(last, mrhi_accessCopySource);
     mrhiPassId read = CopyPass(device, &source, 1);
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success, "compiled");
@@ -5890,14 +5892,20 @@ static void CheckRelay(mrhiDevice* device)
         uint32_t step = i / RELAY_LANES;
         // The lanes in another order each step.
         uint64_t at = (i * 3 + step) % RELAY_LANES * laneBytes;
+        // Which buffer the steps before left the words in, and which this
+        // one writes.
+        uint32_t held = (step - step / 3) % 2;
+        uint32_t written = step % 3 == 2 ? held : 1 - held;
+        bool changes = i % RELAY_LANES == 0 && step % 3 != 1;
         const mrhiBinding bindings[3] = {
-            {.slot = 0, .resource = words[step / 2 % 2], .offset = at, .size = laneBytes},
-            {.slot = 1, .resource = words[(step / 2 + 1) % 2], .offset = at, .size = laneBytes},
+            {.slot = 0, .resource = words[1 - written], .offset = at, .size = laneBytes},
+            {.slot = 1, .resource = words[written], .offset = at, .size = laneBytes},
             {.slot = 2, .resource = steps, .size = MRHI_WHOLE_SIZE},
         };
         dispatched =
             dispatched &&
-            mrhiPass_SetComputePipeline(device, relay, pipelines[step % 2]) == mrhi_success &&
+            (!changes || mrhiPass_SetComputePipeline(
+                             device, relay, pipelines[step % 3 == 2 ? 1 : 0]) == mrhi_success) &&
             mrhiPass_SetBindings(device, relay, 0, bindings, 3) == mrhi_success &&
             (i % 2 == 0 ? mrhiPass_Dispatch(device, relay, RELAY_GROUPS, 1, 1)
                         : mrhiPass_DispatchIndirect(device, relay, counts, 0)) == mrhi_success;
