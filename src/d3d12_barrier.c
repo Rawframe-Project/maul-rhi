@@ -192,6 +192,32 @@ static void CountMoved(mrhiD3d12Object* object, const mrhiBarrier* barrier, uint
     object->moved[barrier->after] += moved;
 }
 
+// Whether the pass that is recorded clears all of a texture as it starts.
+MRHI_NODISCARD static bool ClearsWhole(const mrhiD3d12Recorder* recorder,
+                                       const mrhiD3d12Object* object)
+{
+    const mrhiDriverPass* pass = recorder->pass;
+    const mrhiTextureDef* def = object->texture;
+    if (pass == nullptr || pass->native || def->kind == mrhi_texture3d || def->mipLevels != 1 ||
+        def->depthOrLayers != pass->viewCount)
+    {
+        return false;
+    }
+    for (uint32_t i = 0; i < pass->colorTargetCount; ++i)
+    {
+        const mrhiColorTarget* target = &pass->colorTargets[i];
+        if (target->resource.index1 != 0 && &recorder->table[target->resource.index1 - 1] == object)
+        {
+            return target->load == mrhi_loadClear;
+        }
+    }
+    const mrhiDepthTarget* target = &pass->depthTarget;
+    return target->resource.index1 != 0 &&
+           &recorder->table[target->resource.index1 - 1] == object && !target->readOnly &&
+           (!mrhiFormatHasDepth(def->format) || target->depthLoad == mrhi_loadClear) &&
+           (!mrhiFormatHasStencil(def->format) || target->stencilLoad == mrhi_loadClear);
+}
+
 // Queues a texture's transitions over a range, the whole texture at
 // once when the range covers it.
 static void TextureBarrier(mrhiD3d12Recorder* recorder, mrhiD3d12Object* object,
@@ -202,7 +228,14 @@ static void TextureBarrier(mrhiD3d12Recorder* recorder, mrhiD3d12Object* object,
     bool undefined = barrier->before == mrhi_stateUndefined;
     if (undefined && object->discard)
     {
-        Discard(recorder, object);
+        if (ClearsWhole(recorder, object))
+        {
+            object->discard = false;
+        }
+        else
+        {
+            Discard(recorder, object);
+        }
     }
     D3D12_RESOURCE_STATES before =
         undefined ? object->initial : mrhiD3d12TextureState(barrier->before);

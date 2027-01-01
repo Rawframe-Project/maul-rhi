@@ -19,9 +19,10 @@
 // transfer pass that writes a texture stays on the compute queue in
 // every frame, though the frame before left the texture to the pixel
 // shader. A pass's barriers go out in one call, its new targets' among
-// them, each of which is then discarded. Under the debug layer,
-// whose errors fail the suite. Skipped without it, as the lists' calls may
-// not be seen then; and where there is no D3D12 adapter, unless
+// them, each of which is then discarded, unless the pass clears all of
+// it. Under the debug layer, whose errors fail the suite. Skipped without
+// it, as the lists' calls may not be seen then; and where there is no
+// D3D12 adapter, unless
 // MAUL_RHI_REQUIRE_D3D12 is set.
 
 // getenv is standard C; MSVC's runtime deprecates it for its own.
@@ -770,6 +771,54 @@ static void CheckGathered(mrhiDevice* device, bool stores, bool counted)
     }
 }
 
+// The discards of a frame with one pass, which draws to a new target of
+// each kind: a color texture, whose load is given, of some mips, and a
+// depth texture with stencil, whose stencil's load is given.
+static uint32_t DiscardsOf(mrhiDevice* device, mrhiLoadOp color, uint32_t mips, mrhiLoadOp stencil)
+{
+    const Shape shape = {.targets = 1, .size = 64, .mips = mips};
+    mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success, "a frame");
+    mrhiTextureDef depthDef = mrhiDefaultTextureDef();
+    depthDef.format = mrhi_formatDepthStencil;
+    depthDef.width = shape.size;
+    depthDef.height = shape.size;
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.colorTargets[0] =
+        (mrhiColorTarget){.resource = DeclaredTarget(device, &shape, 0), .load = color};
+    def.colorTargetCount = 1;
+    def.depthTarget.depthLoad = mrhi_loadClear;
+    def.depthTarget.clearDepth = 1.0f;
+    def.depthTarget.stencilLoad = stencil;
+    def.neverCull = true;
+    mrhiPassId pass = {0};
+    CHECK(mrhiDeclareTexture(device, &depthDef, &def.depthTarget.resource) == mrhi_success &&
+              mrhiAddPass(device, &def, &pass) == mrhi_success &&
+              mrhiDevice_CompileFrame(device) == mrhi_success &&
+              mrhiPass_Begin(device, pass) == mrhi_success &&
+              mrhiPass_End(device, pass) == mrhi_success,
+          "a pass with both");
+    s_discarded = 0;
+    mrhiRequestId token = {0};
+    CHECK(mrhiDevice_SubmitFrame(device, &token) == mrhi_success, "submitted");
+    Finish(device, token);
+    return s_discarded;
+}
+
+// A clear of a whole target starts it, so nothing discards it too; a
+// target whose mips, stencil or contents the pass does not clear is
+// discarded.
+static void CheckStarts(mrhiDevice* device)
+{
+    for (uint32_t frame = 0; frame < 2 * SLOTS; ++frame)
+    {
+        CHECK(DiscardsOf(device, mrhi_loadClear, 1, mrhi_loadClear) == 0, "both cleared whole");
+        CHECK(DiscardsOf(device, mrhi_loadDiscard, 1, mrhi_loadClear) == 1, "the color drawn over");
+        CHECK(DiscardsOf(device, mrhi_loadClear, 2, mrhi_loadClear) == 1, "a mip not cleared");
+        CHECK(DiscardsOf(device, mrhi_loadClear, 1, mrhi_loadDiscard) == 1, "the stencil left");
+    }
+}
+
 // Submits a frame that writes a device's buffer, and with more, copies it
 // into a declared one: what the submission answers.
 static mrhiResult WriteFirst(mrhiDevice* device, mrhiBufferId buffer, bool more)
@@ -944,6 +993,7 @@ int main(void)
             CheckGathered(device, false, frame == 3);
         }
         CheckGathered(device, true, true);
+        CheckStarts(device);
         CheckAsyncStart(device, false, false);
         CheckAsyncStart(device, true, false);
         CheckAsyncStart(device, true, true);
