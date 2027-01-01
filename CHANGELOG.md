@@ -5,6 +5,21 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.53.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.53.0...v0.53.1) (2027-01-01)
+
+
+### Fixed
+
+* **metal:** keep a frame's textures through a glance at a wall ([#941](https://github.com/Rawframe-Project/maul-rhi/issues/941)) ([dc5986d](https://github.com/Rawframe-Project/maul-rhi/commit/dc5986d1253f563b2bf147277c76767903d3dddb)), refs [#940](https://github.com/Rawframe-Project/maul-rhi/issues/940)
+* **vulkan:** tell a lost device to a program that waits ([#924](https://github.com/Rawframe-Project/maul-rhi/issues/924)) ([719da75](https://github.com/Rawframe-Project/maul-rhi/commit/719da7529669c0cef7785cfee4c8a4d1825fd16d))
+
+
+### Changed
+
+* **d3d12:** start a target that is cleared with its clear alone ([#931](https://github.com/Rawframe-Project/maul-rhi/issues/931)) ([6cfda8e](https://github.com/Rawframe-Project/maul-rhi/commit/6cfda8ee4db70cfe5b3e337f49be6c9a717d9b7b))
+* **graph:** join a slot's spare memory once a program has loaded ([#921](https://github.com/Rawframe-Project/maul-rhi/issues/921)) ([e499c38](https://github.com/Rawframe-Project/maul-rhi/commit/e499c38716624fd16e409e09bdf50b87e68c84b8)), refs [#899](https://github.com/Rawframe-Project/maul-rhi/issues/899)
+* **vulkan:** give a target to the one queue family that uses it ([#935](https://github.com/Rawframe-Project/maul-rhi/issues/935)) ([77abb52](https://github.com/Rawframe-Project/maul-rhi/commit/77abb524c486724ea6a848ca6547171c7e1cd2e4))
+
 ## [0.53.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.52.1...v0.53.0) (2027-01-01)
 
 A frame costs the processor less, and the library tells you when memory ran out, when a window
