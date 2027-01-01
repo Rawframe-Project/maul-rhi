@@ -6987,14 +6987,15 @@ static void CheckFramePair(Scene* scene, mrhiQuerySetId times, const mrhiPassCla
 }
 
 // What a long pass works on: a pipeline that adds one to each word after as
-// many steps as a buffer says, the words, which frames hand on, and the words
-// in the open frame.
+// many steps as a buffer says, the words, which frames hand on, the words in
+// the open frame, and how often they were uploaded.
 typedef struct Long
 {
     mrhiDevice* device;
     mrhiComputePipelineId pipeline;
     mrhiBufferId words;
     mrhiResourceId w;
+    uint32_t uploads;
 } Long;
 
 static Long MakeLong(mrhiDevice* device)
@@ -7025,10 +7026,18 @@ static void BeginLong(Long* work)
 }
 
 // Submits a frame that uploads four words and adds to them in a long pass of
-// a class.
-static mrhiRequestId SubmitLong(Long* work, mrhiPassClass passClass, const uint32_t* values)
+// a class: what they are then. Each upload's words are its own, so that one
+// read too early is not taken for the sums of the try before.
+static mrhiRequestId SubmitLong(Long* work, mrhiPassClass passClass, uint32_t* sumsOut)
 {
     mrhiDevice* device = work->device;
+    uint32_t values[4];
+    ++work->uploads;
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        values[i] = work->uploads * 100 + i;
+        sumsOut[i] = values[i] + LONG_DISPATCHES;
+    }
     BeginLong(work);
     mrhiResourceId steps = Declared(device, 16);
     const mrhiAccess fills[2] = {Whole(work->w, mrhi_accessCopyDestination),
@@ -7066,22 +7075,20 @@ static mrhiRequestId SubmitLong(Long* work, mrhiPassClass passClass, const uint3
 static void CheckFrameRead(Long* work, mrhiPassClass passClass)
 {
     mrhiDevice* device = work->device;
-    const uint32_t values[4] = {1, 2, 3, 4};
-    mrhiRequestId tokens[2] = {SubmitLong(work, passClass, values)};
+    uint32_t expected[4];
+    mrhiRequestId tokens[2] = {SubmitLong(work, passClass, expected)};
     BeginLong(work);
     const mrhiAccess back = Whole(work->w, mrhi_accessCopySource);
     mrhiPassId read = ClassPass(device, mrhi_passTransfer, &back, 1);
     mrhiRequestId sums = {0};
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
               mrhiPass_Begin(device, read) == mrhi_success &&
-              mrhiPass_ReadBuffer(device, read, work->w, 0, sizeof(values), &sums) ==
+              mrhiPass_ReadBuffer(device, read, work->w, 0, sizeof(expected), &sums) ==
                   mrhi_success &&
               mrhiPass_End(device, read) == mrhi_success,
           "read in the next frame");
     tokens[1] = Submit(device);
     SettleTwo(device, tokens);
-    const uint32_t expected[4] = {1 + LONG_DISPATCHES, 2 + LONG_DISPATCHES, 3 + LONG_DISPATCHES,
-                                  4 + LONG_DISPATCHES};
     CHECK(Taken(device, sums, (const uint8_t*)expected, sizeof(expected)),
           "the sums of the frame before");
 }
@@ -7093,11 +7100,11 @@ static void CheckFrameRead(Long* work, mrhiPassClass passClass)
 static void CheckFrameHistory(Long* work, mrhiPassClass made, mrhiPassClass reads)
 {
     mrhiDevice* device = work->device;
-    const uint32_t values[4] = {5, 6, 7, 8};
-    mrhiRequestId tokens[2] = {SubmitLong(work, made, values)};
+    uint32_t expected[4];
+    mrhiRequestId tokens[2] = {SubmitLong(work, made, expected)};
     BeginLong(work);
     mrhiBufferDef def = mrhiDefaultBufferDef();
-    def.size = sizeof(values);
+    def.size = sizeof(expected);
     mrhiResourceId kept = {0};
     CHECK(mrhiDeclareBuffer(device, &def, &kept) == mrhi_success, "a declared buffer");
     const mrhiAccess copies[2] = {Whole(work->w, mrhi_accessCopySource),
@@ -7108,17 +7115,15 @@ static void CheckFrameHistory(Long* work, mrhiPassClass made, mrhiPassClass read
     mrhiRequestId sums = {0};
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
               mrhiPass_Begin(device, copy) == mrhi_success &&
-              mrhiPass_CopyBuffer(device, copy, work->w, 0, kept, 0, sizeof(values)) ==
+              mrhiPass_CopyBuffer(device, copy, work->w, 0, kept, 0, sizeof(expected)) ==
                   mrhi_success &&
               mrhiPass_End(device, copy) == mrhi_success &&
               mrhiPass_Begin(device, read) == mrhi_success &&
-              mrhiPass_ReadBuffer(device, read, kept, 0, sizeof(values), &sums) == mrhi_success &&
+              mrhiPass_ReadBuffer(device, read, kept, 0, sizeof(expected), &sums) == mrhi_success &&
               mrhiPass_End(device, read) == mrhi_success,
           "copied and read");
     tokens[1] = Submit(device);
     SettleTwo(device, tokens);
-    const uint32_t expected[4] = {5 + LONG_DISPATCHES, 6 + LONG_DISPATCHES, 7 + LONG_DISPATCHES,
-                                  8 + LONG_DISPATCHES};
     CHECK(Taken(device, sums, (const uint8_t*)expected, sizeof(expected)),
           "the whole of what the frame before made");
 }
