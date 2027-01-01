@@ -112,6 +112,34 @@ static bool LoadAhead(mrhiDevice* device)
 
 A resource's first use costs too: the first frame that uses it clears it on the card. Use large ones once before the player sees anything.
 
+### What is never given back
+
+A device destroys what it still holds when it ends, so a leak checker finds no texture or buffer a program forgot. `mrhiDevice_GetObjects` tells how many objects of each kind are alive, and the bytes of the buffers and textures:
+
+```c
+// Says what a level left behind: what the device holds more of than it did
+// before the level was loaded.
+static bool LeftBehind(mrhiDevice* device, const mrhiDeviceObjects* before)
+{
+    mrhiDeviceObjects now;
+    if (mrhiDevice_GetObjects(device, &now) != mrhi_success ||
+        (now.textures <= before->textures && now.buffers <= before->buffers))
+    {
+        return false;
+    }
+    printf("textures %u, %llu KiB; buffers %u, %llu KiB; before %u and %u\n", now.textures,
+           (unsigned long long)(now.textureBytes >> 10), now.buffers,
+           (unsigned long long)(now.bufferBytes >> 10), before->textures, before->buffers);
+    return true;
+}
+```
+
+- Ask before a level is loaded and again once it is left, and do it a few times over: what a program keeps on purpose, as a pool or a cache, stops growing after the first few.
+- At the program's end, after it destroyed what it knows of, every count should be 0. A lost device answers too.
+- What frames declare is not in the counts, nor is what the library makes for itself. The views of a destroyed texture go with it. An adopted image or an opened shared texture counts as any other.
+- The bytes come from the defs: a buffer's size, and a texture's texels with its mips, layers and samples. They are the same on every card, so a test can compare them. What the card holds is somewhat more, by its alignment and by what it keeps beside a texture, and `mrhiDevice_GetMemory` tells that for the whole process.
+- It walks the device's tables, whose length `mrhiDeviceBudgets` sets. Ask at a level's change or once a second, not for every draw.
+
 ### When something is not made
 
 Making an object, a pipeline or a frame can fail for reasons that ask different things of the program and of the player:

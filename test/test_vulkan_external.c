@@ -387,6 +387,10 @@ static void CheckImageAdoption(mrhiDevice* device, VkDevice made, VkPhysicalDevi
     CHECK(mrhiCreateTexture(device, &def, &texture) == mrhi_errorInvalid, "no image refused");
     adopt.image = (void*)image;
     CHECK(mrhiCreateTexture(device, &def, &texture) == mrhi_success, "the image adopted");
+    mrhiDeviceObjects objects = {0};
+    CHECK(mrhiDevice_GetObjects(device, &objects) == mrhi_success && objects.textures == 1 &&
+              objects.textureBytes == (uint64_t)16 * 16 * 4,
+          "one of the device's textures");
     mrhiFrameDef frame = mrhiDefaultFrameDef();
     mrhiResourceId resource = {0};
     mrhiRequestId token = {0};

@@ -7516,6 +7516,69 @@
           }
         },
         {
+          "kind": "struct",
+          "name": "device_objects",
+          "doc": "What a device holds for its program: how many objects of each kind are alive, and the bytes of the buffers and textures among them. Alive is what the program made, imported or adopted and has not destroyed, also while the device waits for a pipeline to be made. What a frame declares is not counted, nor what the library keeps for itself. A count that grows with every level of a game tells of something never given back.",
+          "members": [
+            {
+              "name": "buffers",
+              "type": "uint32",
+              "doc": "The buffers."
+            },
+            {
+              "name": "textures",
+              "type": "uint32",
+              "doc": "The textures, opened shared and adopted ones among them."
+            },
+            {
+              "name": "views",
+              "type": "uint32",
+              "doc": "The views of textures. Those of a destroyed texture are gone with it."
+            },
+            {
+              "name": "samplers",
+              "type": "uint32",
+              "doc": "The samplers."
+            },
+            {
+              "name": "query_sets",
+              "type": "uint32",
+              "doc": "The query sets."
+            },
+            {
+              "name": "heaps",
+              "type": "uint32",
+              "doc": "The bindless heaps."
+            },
+            {
+              "name": "shaders",
+              "type": "uint32",
+              "doc": "The shaders."
+            },
+            {
+              "name": "pipelines",
+              "type": "uint32",
+              "doc": "The graphics and compute pipelines."
+            },
+            {
+              "name": "surfaces",
+              "type": "uint32",
+              "doc": "The surfaces configured on the device."
+            },
+            {
+              "name": "buffer_bytes",
+              "type": "uint64",
+              "doc": "The bytes of the buffers, as their defs ask for them."
+            },
+            {
+              "name": "texture_bytes",
+              "type": "uint64",
+              "doc": "The bytes of the textures' texels, of every mip, layer and sample. Reckoned from their defs, so they are the same on every card; what the card holds is somewhat more (mrhiDeviceMemory). A texel with depth counts 4 bytes, and one more with stencil."
+            }
+          ],
+          "library": "counts the library's own tables"
+        },
+        {
           "kind": "function",
           "name": "device_prepare_indirect",
           "object": "device",
@@ -7660,6 +7723,35 @@
               "note": "zeros: a page is told nothing of the card's memory"
             }
           }
+        },
+        {
+          "kind": "function",
+          "name": "device_get_objects",
+          "object": "device",
+          "doc": "Counts what the program still holds of a device, as to find at a level's end or the program's what was never destroyed. It walks the device's tables and asks no driver, so call it when you want to know and not for every draw. It may be called while a frame is open.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`, in any device state; `mrhi_errorInvalid` for a NULL argument."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "objects_out",
+              "type": "struct.device_objects",
+              "pointer": "mutable",
+              "doc": "Receives the counts; zeros on any failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the device"
+          },
+          "library": "counts the library's own tables"
         },
         {
           "kind": "function",
@@ -24219,5 +24311,5 @@
       ]
     }
   ],
-  "contract_version": 69
+  "contract_version": 70
 }

@@ -209,6 +209,24 @@ static inline void mrhiOutDeviceMemory(
     out->frameUsedBytes = value.frameUsedBytes;
 }
 
+static inline void mrhiOutDeviceObjects(
+    mrhiDeviceObjects* out, const mrhiDeviceObjects* from)
+{
+    const mrhiDeviceObjects value = *from;
+    memset(out, 0, sizeof(*out));
+    out->buffers = value.buffers;
+    out->textures = value.textures;
+    out->views = value.views;
+    out->samplers = value.samplers;
+    out->querySets = value.querySets;
+    out->heaps = value.heaps;
+    out->shaders = value.shaders;
+    out->pipelines = value.pipelines;
+    out->surfaces = value.surfaces;
+    out->bufferBytes = value.bufferBytes;
+    out->textureBytes = value.textureBytes;
+}
+
 static inline void mrhiOutDeviceLossReport(
     mrhiDeviceLossReport* out, const mrhiDeviceLossReport* from)
 {

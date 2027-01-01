@@ -459,7 +459,12 @@ static void TestHostileDescriptions(void)
     def.cookie = 0;
     CHECK(mrhiImportSharedTexture(opener, &def, &opened) == mrhi_errorInvalid,
           "a def without its cookie");
+    mrhiDeviceObjects objects = {0};
+    CHECK(mrhiDevice_GetObjects(opener, &objects) == mrhi_success && objects.textures == 0,
+          "no refused one counts as the device's");
     opened = Opened(opener, &shared);
+    CHECK(mrhiDevice_GetObjects(opener, &objects) == mrhi_success && objects.textures == 1,
+          "the opened one does");
     mrhiTextureId twice = {0};
     misuse = mrhiDevice_GetMisuse(opener);
     CHECK(Import(opener, &shared, &twice) == mrhi_errorState &&

@@ -126,6 +126,7 @@ fill: capabilities_core device_core invariant label
 plan: device_core invariant outputs plan_map
 plan_map: device_core invariant
 memory: device_core invariant outputs
+device_objects: capabilities_core device_core outputs
 gpu_memory: device_core outputs
 sha256:
 spirv_caps: bytes

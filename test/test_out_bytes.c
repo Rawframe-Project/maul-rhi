@@ -81,6 +81,7 @@ typedef struct Filled
     mrhiLimits deviceLimits;
     mrhiDeviceBudgets budgets;
     mrhiDeviceMemory memory;
+    mrhiDeviceObjects objects;
     mrhiDiagnostic deviceDiagnostic;
     mrhiShaderInfo shader;
     mrhiBarrier barriers[4];
@@ -155,7 +156,8 @@ static mrhiDevice* Device(mrhiInstance* instance, mrhiAdapterId adapter, Filled*
     CHECK(OVER_PATTERN(mrhiDevice_GetFeatures(device, &filled->deviceFeatures)) &&
               OVER_PATTERN(mrhiDevice_GetLimits(device, &filled->deviceLimits)) &&
               OVER_PATTERN(mrhiDevice_GetBudgets(device, &filled->budgets)) &&
-              OVER_PATTERN(mrhiDevice_GetMemory(device, &filled->memory)),
+              OVER_PATTERN(mrhiDevice_GetMemory(device, &filled->memory)) &&
+              OVER_PATTERN(mrhiDevice_GetObjects(device, &filled->objects)),
           "the device's facts");
     CHECK(mrhiDevice_GetFeatures(device, nullptr) == mrhi_errorInvalid &&
               OVER_PATTERN(mrhiDevice_TakeDiagnostic(device, &filled->deviceDiagnostic)),
@@ -269,6 +271,7 @@ static void TestSameBytes(void)
     CHECK(SAME(adapterInfo), "the adapter's info");
     CHECK(SAME(adapterFeatures) && SAME(deviceFeatures), "the features");
     CHECK(SAME(adapterLimits) && SAME(deviceLimits) && SAME(budgets), "the limits and budgets");
+    CHECK(SAME(memory) && SAME(objects), "the device's memory and objects");
     CHECK(SAME(formatCaps), "a format's caps");
     CHECK(SAME(surfaceCaps) && SAME(suggested), "the surface's caps and its suggested color");
     CHECK(SAME(shader), "the shader's info");
