@@ -748,7 +748,7 @@ size_t mrhiVulkanPollFrames(mrhiVulkanFrames* frames, mrhiDriverEvent* events, s
     uint64_t done = 0;
     VkResult result =
         frames->api->vkGetSemaphoreCounterValue(frames->device, frames->timeline, &done);
-    if (result != VK_SUCCESS)
+    if (result != VK_SUCCESS || frames->lostInWait)
     {
         frames->lost = true;
         events[0] = (mrhiDriverEvent){.tag = 0, .outcome = mrhi_errorDeviceLost};
@@ -783,7 +783,9 @@ bool mrhiVulkanWaitFrame(mrhiVulkanFrames* frames, uint64_t tag, uint64_t timeou
                 .pSemaphores = &frames->timeline,
                 .pValues = &frames->slots[i].serial,
             };
-            return frames->api->vkWaitSemaphores(frames->device, &wait, timeoutNs) == VK_SUCCESS;
+            VkResult result = frames->api->vkWaitSemaphores(frames->device, &wait, timeoutNs);
+            frames->lostInWait = frames->lostInWait || result == VK_ERROR_DEVICE_LOST;
+            return result == VK_SUCCESS || frames->lostInWait;
         }
     }
     MRHI_ASSERT(false);
