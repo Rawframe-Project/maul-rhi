@@ -621,6 +621,7 @@ static mrhiD3d12Ring RingOf(ID3D12Device* device, ID3D12DescriptorHeap* heap,
 static void RunNative(mrhiD3d12Frames* frames, const mrhiDriverPass* pass)
 {
     mrhiD3d12Recorder* recorder = &frames->recorder;
+    recorder->pass = pass;
     mrhiD3d12QueuePlanned(recorder, pass->id);
     mrhiD3d12UseShared(recorder, pass);
     mrhiD3d12NextPart(&frames->lanes, pass->nativeCommands);

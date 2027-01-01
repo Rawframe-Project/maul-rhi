@@ -44,9 +44,10 @@ typedef enum mrhiD3d12Lane
 // or a buffer, and a buffer's D3D12 state on each lane. Every buffer
 // starts each lane's batch of work in the common state, since D3D12
 // decays buffers to it when a command list finishes. A texture's
-// undefined parts are in the initial state; a placed target is discarded
-// at its first use, which D3D12 asks of placed render target and depth
-// textures before anything else. The bytes of a device's zeros, which
+// undefined parts are in the initial state. D3D12 asks that a placed
+// render target or depth texture is cleared or discarded before anything
+// else, so one is discarded at its first use, unless that pass clears it
+// whole. The bytes of a device's zeros, which
 // resolves and clears copy in pieces: enough that a texture's clear by
 // copies is not slowed by their count, which made 64 KiB of them take
 // 2.5 times as long on WARP.
