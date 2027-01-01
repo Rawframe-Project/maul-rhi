@@ -57,7 +57,8 @@ static mrhiResult Open(mrhiInstance* instance, mrhiAdapterId adapter, mrhiDevice
     return result;
 }
 
-// Runs a frame without passes to its end.
+// Runs a frame without passes to its end: what the device then says of it. A
+// wait ends for a lost device too.
 static mrhiResult Frame(mrhiDevice* device)
 {
     const mrhiFrameDef frame = mrhiDefaultFrameDef();
@@ -65,7 +66,10 @@ static mrhiResult Frame(mrhiDevice* device)
     mrhiResult result = mrhiDevice_BeginFrame(device, &frame);
     result = result == mrhi_success ? mrhiDevice_CompileFrame(device) : result;
     result = result == mrhi_success ? mrhiDevice_SubmitFrame(device, &token) : result;
-    return result == mrhi_success ? mrhiRequest_WaitFrame(device, token, FRAME_NS) : result;
+    result = result == mrhi_success ? mrhiRequest_WaitFrame(device, token, FRAME_NS) : result;
+    mrhiDeviceNotification record = {0};
+    result = result == mrhi_success ? mrhiDevice_TakeNotification(device, &record) : result;
+    return result == mrhi_success ? record.outcome : result;
 }
 
 // Finds the adapters and draws on each.
@@ -80,8 +84,9 @@ static size_t DrawOnAll(mrhiInstance* instance, const char* when, mrhiAdapterId 
         mrhiDevice* device = nullptr;
         mrhiResult opened = Open(instance, adapters[i], &device);
         mrhiResult drawn = opened == mrhi_success ? Frame(device) : opened;
-        printf("  %u.%u %s: opened %s, drew %s\n", adapters[i].index1, adapters[i].generation,
-               info.name, mrhiGetResultName(opened), mrhiGetResultName(drawn));
+        printf("  %u.%u %.*s: opened %s, drew %s\n", adapters[i].index1, adapters[i].generation,
+               (int)info.nameLength, info.name, mrhiGetResultName(opened),
+               mrhiGetResultName(drawn));
         CHECK(opened == mrhi_success && drawn == mrhi_success, "a device that draws");
         mrhiDestroyDevice(device);
     }
