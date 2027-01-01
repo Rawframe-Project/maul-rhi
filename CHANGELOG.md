@@ -5,6 +5,13 @@ Added, Changed, Fixed, Removed and Security. The project uses
 [Semantic Versioning](https://semver.org/). Before 1.0.0, any release
 may change the API, the ABI and every data format.
 
+## [0.54.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.53.1...v0.54.0) (2027-01-01)
+
+
+### Added
+
+* **device:** tell a program what it still holds ([#943](https://github.com/Rawframe-Project/maul-rhi/issues/943)) ([434ba89](https://github.com/Rawframe-Project/maul-rhi/commit/434ba89ec4c5db1103f910ecd7ef045cc45bdd40)), refs [#942](https://github.com/Rawframe-Project/maul-rhi/issues/942)
+
 ## [0.53.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.53.0...v0.53.1) (2027-01-01)
 
 The graphics card spends less time on targets that a frame declares, and memory that a game took
