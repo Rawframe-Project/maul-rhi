@@ -54,19 +54,28 @@ typedef struct mrhiFrameBlock
     bool leaving;
 } mrhiFrameBlock;
 
+// The most bytes a frame of late needed: in the MRHI_REST_NS under way, in
+// those before, and when those under way began. Zeros before the first frame.
+typedef struct mrhiMostOfLate
+{
+    uint64_t bytes;
+    uint64_t before;
+    uint64_t sinceNs;
+} mrhiMostOfLate;
+
 // A slot's blocks, zeros before its first frame; the bytes its last frame
-// needed; the most a frame of late did, and when; since when its frames need
-// less than half of what they hold, if they do; when it last grew; the time and the number of its
-// last frame; how many more transients that one may make again to leave a block; and whether it
-// waits with leaving its blocks, as another slot does so now, which the driver sets before it fits
-// a frame. Each slot that leaves its blocks holds a frame's more until it has, so they do it one
-// after the other.
+// needed, and the most one of late did; since when its frames need
+// less than half of what they hold, if they do; when it last grew; the time
+// and the number of its last frame; how many more transients that one may
+// make again to leave a block; and whether it waits with leaving its blocks,
+// as another slot does so now, which the driver sets before it fits a frame.
+// Each slot that leaves its blocks holds a frame's more until it has, so they
+// do it one after the other.
 typedef struct mrhiFrameBlocks
 {
     mrhiFrameBlock at[MRHI_FRAME_BLOCKS];
     uint64_t neededBytes;
-    uint64_t mostBytes;
-    uint64_t mostNs;
+    mrhiMostOfLate most;
     bool loose;
     uint64_t looseNs;
     uint64_t grownNs;
@@ -94,6 +103,14 @@ MRHI_NODISCARD mrhiBlockChange mrhiFitBlocks(mrhiFrameBlocks* blocks, const mrhi
 
 // Whether a slot is leaving some of its blocks.
 MRHI_NODISCARD bool mrhiLeavesBlocks(const mrhiFrameBlocks* blocks);
+
+// Notes what a frame needed.
+void mrhiNoteMost(mrhiMostOfLate* most, uint64_t bytes, uint64_t nowNs);
+
+// The most a frame of the last MRHI_REST_NS at the least has needed: a small
+// one, as of a view turned to a wall, is not the largest just as an older one
+// goes out.
+uint64_t mrhiMostBytes(const mrhiMostOfLate* most);
 
 // Whether something last used at one time has rested long enough at another.
 MRHI_NODISCARD bool mrhiHasRested(uint64_t usedNs, uint64_t nowNs);

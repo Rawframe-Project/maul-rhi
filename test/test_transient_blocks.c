@@ -241,6 +241,31 @@ static void CheckSettling(void)
           "a small step finds room, and nothing moves again");
 }
 
+// A view turned to a wall for a second at any moment of a minute and a half,
+// after a frame a little larger than those around it, which did not come
+// again: whoever looks back finds everything as it was.
+static void CheckGlance(void)
+{
+    const uint64_t narrow[] = {MIB, MIB};
+    for (uint32_t before = 0; before < 90 * 60; before += 30)
+    {
+        s_slot = (Slot){0};
+        (void)RunLarge(150 * MIB, 60);
+        (void)RunLarge(154 * MIB, 1);
+        (void)RunLarge(150 * MIB, before);
+        const uint64_t held = Held();
+        for (uint32_t i = 0; i < 60; ++i)
+        {
+            (void)Run(narrow, 2);
+        }
+        CHECK(Held() == held && !mrhiLeavesBlocks(&s_slot.blocks), "nothing left for a wall");
+        // The test's slot keeps the last frame's transients alone, so what is
+        // made again says nothing here: the blocks do.
+        (void)RunLarge(150 * MIB, 1);
+        CHECK(Held() == held, "nor for the look back");
+    }
+}
+
 // A frame whose last transient begins in the first block and ends past it.
 static void CheckStraddling(void)
 {
@@ -334,6 +359,7 @@ int main(void)
     CheckAdding();
     CheckLoading();
     CheckSettling();
+    CheckGlance();
     CheckStraddling();
     CheckTurning();
     CheckRest();

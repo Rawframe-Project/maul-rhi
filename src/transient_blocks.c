@@ -113,6 +113,22 @@ bool mrhiHasRested(uint64_t usedNs, uint64_t nowNs)
     return nowNs > usedNs && nowNs - usedNs >= MRHI_REST_NS;
 }
 
+void mrhiNoteMost(mrhiMostOfLate* most, uint64_t bytes, uint64_t nowNs)
+{
+    if (mrhiHasRested(most->sinceNs, nowNs))
+    {
+        most->before = most->bytes;
+        most->bytes = 0;
+        most->sinceNs = nowNs;
+    }
+    most->bytes = bytes > most->bytes ? bytes : most->bytes;
+}
+
+uint64_t mrhiMostBytes(const mrhiMostOfLate* most)
+{
+    return most->bytes > most->before ? most->bytes : most->before;
+}
+
 bool mrhiIsPlaced(const mrhiDriverResource* resource)
 {
     return resource->needed && resource->memoryBytes > 0 &&
@@ -168,7 +184,7 @@ static void FindMissing(mrhiFrameBlocks* blocks, const mrhiDriverFrame* frame, u
 static uint32_t MakeRoom(mrhiFrameBlocks* blocks, uint64_t bytes)
 {
     uint32_t released = 0;
-    while (HeldBytes(blocks, true) + bytes > HELD_FRAMES * blocks->mostBytes)
+    while (HeldBytes(blocks, true) + bytes > HELD_FRAMES * mrhiMostBytes(&blocks->most))
     {
         uint32_t oldest = MRHI_NO_BLOCK;
         for (uint32_t i = 0; i < MRHI_FRAME_BLOCKS; ++i)
@@ -220,7 +236,7 @@ bool mrhiLeavesBlocks(const mrhiFrameBlocks* blocks)
 // no frame has needed more, nor a further block, for a moment.
 MRHI_NODISCARD static bool IsToLeave(const mrhiFrameBlocks* blocks)
 {
-    const uint64_t most = blocks->mostBytes;
+    const uint64_t most = mrhiMostBytes(&blocks->most);
     bool settled = blocks->nowNs - blocks->grownNs >= MRHI_SETTLED_NS &&
                    blocks->neededBytes >= most - most / FULL_PART;
     return blocks->loose && !blocks->waits &&
@@ -235,12 +251,8 @@ mrhiBlockChange mrhiFitBlocks(mrhiFrameBlocks* blocks, const mrhiDriverFrame* fr
     blocks->looseNs = blocks->loose ? blocks->looseNs : nowNs;
     blocks->loose = loose;
     blocks->neededBytes = needed;
-    blocks->grownNs = needed > blocks->mostBytes ? nowNs : blocks->grownNs;
-    if (needed >= blocks->mostBytes || mrhiHasRested(blocks->mostNs, nowNs))
-    {
-        blocks->mostBytes = needed;
-        blocks->mostNs = nowNs;
-    }
+    blocks->grownNs = needed > mrhiMostBytes(&blocks->most) ? nowNs : blocks->grownNs;
+    mrhiNoteMost(&blocks->most, needed, nowNs);
     blocks->nowNs = nowNs;
     blocks->moves = MRHI_MOVED_A_FRAME;
     change.released = ReleaseUnused(blocks, true);
