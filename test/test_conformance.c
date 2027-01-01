@@ -796,6 +796,17 @@ static void Skip(const char* name, const char* why)
     }
 }
 
+// Tells the browser's runner which case begins, which it names where the
+// suite stands still (test/web_runner.cjs).
+static void Tell(const char* name)
+{
+#ifdef MRHI_TEST_WEB
+    printf("mrhi-test: case %s\n", name);
+#else
+    (void)name;
+#endif
+}
+
 // Runs a call as a case, counting its failures against it.
 #define RUN(name, call)                                                                            \
     do                                                                                             \
@@ -805,6 +816,7 @@ static void Skip(const char* name, const char* why)
         {                                                                                          \
             int before_ = s_failures;                                                              \
             uint32_t errors_ = DEBUG_ERRORS();                                                     \
+            Tell(name);                                                                            \
             call;                                                                                  \
             run_->runs += 1;                                                                       \
             run_->failures += s_failures - before_;                                                \

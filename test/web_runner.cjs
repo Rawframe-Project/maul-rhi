@@ -15,7 +15,36 @@
 // the page asked the browser for adapters with exactly the power preferences given, in order, one
 // that was not set being "none".
 //
+// A run that has not ended after DEADLINE, which comes before CTest's own, or whose browser fails,
+// fails with what is known of it: the stage it stood in, which is the case where the conformance
+// suite tells each, whether the page still answers, and the last lines the browser wrote.
+//
 // usage: node web_runner.cjs [--worker | --asked <preference,...>] <test.js | test.wasm>
+
+// In milliseconds; CTest stops a test after 300 seconds.
+const DEADLINE = 240000;
+const LAST_LINES = 40;
+
+// How far the run is, its browser and page once there are any, and what the browser writes of its
+// own: the death of its GPU process among it, which the page may never hear of.
+let stage = 'starting the browser';
+let browser = null;
+let tab = null;
+let written = [];
+async function giveUp(why) {
+    const answers = tab === null ? 'there is no page yet' : await Promise.race([
+        tab.evaluate(() => 'the page answers').catch(error => error.message),
+        new Promise(resolve => setTimeout(() => resolve('the page does not answer'), 5000)),
+    ]);
+    console.log(`${why}, while ${stage}; ${answers}`);
+    console.log(`the browser's last lines:\n${written.join('\n')}`);
+    if (browser !== null) {
+        browser.process().kill('SIGKILL');
+    }
+    process.exit(1);
+}
+setTimeout(() => giveUp(`timed out after ${DEADLINE / 1000} s`), DEADLINE);
+process.on('unhandledRejection', error => giveUp(`failed: ${error && error.message}`));
 
 const http = require('http');
 const fs = require('fs');
@@ -231,15 +260,21 @@ server.listen(0, async () => {
     // SwiftShader Chrome ships, whatever Vulkan drivers the host has.
     const executable = await puppeteer.executablePath();
     const icd = path.join(path.dirname(executable), 'vk_swiftshader_icd.json');
-    const browser = await puppeteer.launch({
+    browser = await puppeteer.launch({
         headless: true,
         executablePath: executable,
         args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan',
-               '--use-vulkan=swiftshader', '--use-angle=vulkan'],
+               '--use-vulkan=swiftshader', '--use-angle=vulkan', '--enable-logging=stderr'],
         env: Object.assign({}, process.env, {VK_ICD_FILENAMES: icd, VK_DRIVER_FILES: icd}),
     });
     let failed = false;
-    const tab = await browser.newPage();
+    // The page's console is in it too, and left out.
+    browser.process().stderr.on('data', data => {
+        written = written.concat(String(data).split('\n').filter(line => line && !line.includes(':CONSOLE')))
+            .slice(-LAST_LINES);
+    });
+    stage = 'opening a page';
+    tab = await browser.newPage();
     const done = new Promise(resolve => {
         (async () => {
             tab.on('console', message => {
@@ -247,6 +282,11 @@ server.listen(0, async () => {
                 const exit = /^mrhi-test: exit (-?\d+)$/.exec(text);
                 if (exit) {
                     resolve(Number(exit[1]));
+                    return;
+                }
+                const begun = /^mrhi-test: case (.+)$/.exec(text);
+                if (begun) {
+                    stage = `running the case ${begun[1]}`;
                     return;
                 }
                 console.log(text);
@@ -266,14 +306,13 @@ server.listen(0, async () => {
                     resolve(1);
                 }
             });
+            stage = 'loading the test';
             await tab.goto(`http://localhost:${server.address().port}/`);
+            stage = stage === 'loading the test' ? 'running the test' : stage;
         })();
-        setTimeout(() => {
-            console.log('timed out');
-            resolve(1);
-        }, 600000);
     });
     const status = await done;
+    stage = "reading the page's errors";
     // The driver keeps every device's uncaptured WebGPU errors: any fails
     // the test, as validation errors do on Vulkan.
     const errors = await tab.evaluate(async () => {
@@ -298,6 +337,7 @@ server.listen(0, async () => {
             failed = true;
         }
     }
+    stage = 'closing the browser';
     await browser.close();
     server.close();
     if (failed) {
