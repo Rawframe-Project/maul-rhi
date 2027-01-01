@@ -29,7 +29,11 @@
 // A wait for an image that a player would see.
 #define LONG_WAIT_MS 100.0
 // How often a lost device is opened again before giving up.
-#define MOST_OPENINGS 30
+#define MOST_OPENINGS 180
+// The least a person can size the window to. Some smaller sizes reset a card
+// whose driver has a fault (docs/operations/windows-by-hand.md).
+#define LEAST_WIDTH  480
+#define LEAST_HEIGHT 320
 
 typedef struct Watch
 {
@@ -39,9 +43,13 @@ typedef struct Watch
     mrhiAdapterId adapter;
     HWND window;
     mrhiSurfaceId surface;
-    // Whether the surface was configured on this device.
+    // Whether the surface is configured on this device and fits.
     bool configured;
-    // What was told last.
+    // What was told last: of opening a device, mrhi_empty where no card had
+    // the name; of configuring the surface, with its size; of its colors; and
+    // of an image.
+    mrhiResult opened;
+    mrhiResult answered;
     uint32_t width;
     uint32_t height;
     uint32_t colors;
@@ -86,6 +94,9 @@ static LRESULT CALLBACK Handle(HWND window, UINT message, WPARAM word, LPARAM va
     {
     case WM_CLOSE:
         s_closed = true;
+        return 0;
+    case WM_GETMINMAXINFO:
+        ((MINMAXINFO*)value)->ptMinTrackSize = (POINT){LEAST_WIDTH, LEAST_HEIGHT};
         return 0;
     case WM_ENTERSIZEMOVE:
         (void)SetTimer(window, 1, USER_TIMER_MINIMUM, nullptr);
@@ -149,14 +160,20 @@ static bool Open(Watch* watch)
             opened = mrhiInstance_TakeNotification(watch->instance, &record);
             opened = opened == mrhi_success ? record.outcome : opened;
         }
-        Tell("a device on %s: %s", name, mrhiGetResultName(opened));
+        if (opened == mrhi_success || opened != watch->opened)
+        {
+            Tell("a device on %s: %s", name, mrhiGetResultName(opened));
+        }
+        watch->opened = opened;
         watch->adapter = adapters[i];
         watch->configured = false;
-        watch->width = 0;
-        watch->height = 0;
         return opened == mrhi_success;
     }
-    Tell("no card's name has \"%s\" (%zu found)", watch->card, count);
+    if (watch->opened != mrhi_empty)
+    {
+        Tell("no card's name has \"%s\" (%zu found)", watch->card, count);
+    }
+    watch->opened = mrhi_empty;
     return false;
 }
 
@@ -204,9 +221,11 @@ static void Follow(Watch* watch)
         Tell("its screen shows %u kinds of color, %s HDR", caps.colorCount, hdr ? "with" : "no");
         watch->colors = caps.colorCount;
         watch->hdr = hdr;
-        watch->width = 0;
+        watch->configured = false;
     }
-    if (watch->width == (uint32_t)area.right && watch->height == (uint32_t)area.bottom)
+    const bool sized =
+        watch->width != (uint32_t)area.right || watch->height != (uint32_t)area.bottom;
+    if (watch->configured && !sized)
     {
         return;
     }
@@ -215,9 +234,15 @@ static void Follow(Watch* watch)
     config.color = caps.colors[0];
     config.width = (uint32_t)area.right;
     config.height = (uint32_t)area.bottom;
-    mrhiResult configured = mrhiDevice_ConfigureSurface(watch->device, &config);
-    Tell("%ld by %ld: %s", area.right, area.bottom, mrhiGetResultName(configured));
-    watch->configured = watch->configured || configured == mrhi_success;
+    mrhiResult answered = mrhiDevice_ConfigureSurface(watch->device, &config);
+    if (sized || answered != watch->answered)
+    {
+        Tell("%ld by %ld: %s", area.right, area.bottom, mrhiGetResultName(answered));
+    }
+    // A refusal may leave the surface as it was or unconfigured: the next turn
+    // asks again, as a game would while a screen comes back.
+    watch->configured = answered == mrhi_success;
+    watch->answered = answered;
     watch->width = config.width;
     watch->height = config.height;
 }
@@ -254,7 +279,12 @@ static void Draw(Watch* watch)
     mrhiResult begun = mrhiDevice_BeginFrame(watch->device, &frame);
     if (begun == mrhi_errorCapacity)
     {
+        const double since = Milliseconds();
         (void)mrhiDevice_WaitNotification(watch->device, 1000000000);
+        if (Milliseconds() - since > LONG_WAIT_MS)
+        {
+            Tell("waited %.0f ms for a frame to end", Milliseconds() - since);
+        }
         return;
     }
     if (begun != mrhi_success)
@@ -270,15 +300,16 @@ static void Draw(Watch* watch)
         Tell("an image: %s, after %llu frames", mrhiGetResultName(acquired), watch->frames);
         watch->acquired = acquired;
     }
-    if (waited > LONG_WAIT_MS)
+    // A second without an image is what occluded promises while a screen is off.
+    if (waited > LONG_WAIT_MS && acquired != mrhi_occluded)
     {
-        Tell("waited %.0f ms for it", waited);
+        Tell("waited %.0f ms for an image", waited);
     }
     if (image.index1 == 0)
     {
         (void)mrhiDevice_DropFrame(watch->device);
         // An image that no longer fits is configured anew, whatever the size.
-        watch->width = acquired == mrhi_errorOutOfDate ? 0 : watch->width;
+        watch->configured = acquired != mrhi_errorOutOfDate && acquired != mrhi_errorState;
         Sleep(20); // hygiene: run by hand, as a game rests while it is hidden
         return;
     }
@@ -288,7 +319,7 @@ static void Draw(Watch* watch)
         Tell("the frame: %s", mrhiGetResultName(drawn));
         (void)mrhiDevice_DropFrame(watch->device);
     }
-    watch->width = acquired == mrhi_suboptimal ? 0 : watch->width;
+    watch->configured = acquired != mrhi_suboptimal;
     ++watch->frames;
 }
 
@@ -305,7 +336,7 @@ static void Step(Watch* watch)
         }
         else
         {
-            Sleep(20); // hygiene: run by hand, the window has no area yet
+            Sleep(50); // hygiene: run by hand, the surface is not configured yet
         }
     }
 }
@@ -344,7 +375,7 @@ int main(int argc, char** argv)
     }
     // Sizes in the screen's own pixels, also on one with another scale.
     (void)SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    Watch watch = {.card = argv[1], .acquired = mrhi_empty};
+    Watch watch = {.card = argv[1], .acquired = mrhi_empty, .answered = mrhi_empty};
     const mrhiInstanceDef def = mrhiDefaultInstanceDef();
     bool going = mrhiCreateInstance(&def, &watch.instance) == mrhi_success && Open(&watch) &&
                  MakeWindow(&watch);
