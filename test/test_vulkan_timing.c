@@ -340,9 +340,9 @@ static bool PresentTimed(mrhiVulkanSwapchains* swapchains, mrhiVulkanTiming* tim
     };
     const mrhiDriverFrame frame = {.resources = &resource, .resourceCount = 1};
     CHECK(mrhiVulkanPresentSemaphores(swapchains, &frame, serial) == 1, "one image presented");
-    bool presented = mrhiVulkanPresent(swapchains);
+    mrhiVulkanPresent(swapchains);
     mrhiVulkanKeepTimed(timing, &frame, serial * 10, serial);
-    return presented && s_results[0] == VK_SUCCESS;
+    return !swapchains->lostUntold && s_results[0] == VK_SUCCESS;
 }
 
 static void TestFullQueue(void)

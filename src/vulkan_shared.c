@@ -584,12 +584,11 @@ mrhiResult mrhiVulkanImportShared(mrhiVulkanObjects* objects, const mrhiVulkanSh
     return mrhi_success;
 }
 
-bool mrhiVulkanSharedReady(const mrhiVulkanObjects* objects, uint64_t texture, uint64_t value)
+VkResult mrhiVulkanSharedValue(const mrhiVulkanObjects* objects, uint64_t texture,
+                               uint64_t* valueOut)
 {
     VkSemaphore timeline = objects->textures[texture - 1].timeline;
     MRHI_ASSERT(timeline != VK_NULL_HANDLE);
-    uint64_t reached = 0;
-    return objects->api->vkGetSemaphoreCounterValue(objects->device, timeline, &reached) ==
-               VK_SUCCESS &&
-           reached == value;
+    *valueOut = 0;
+    return objects->api->vkGetSemaphoreCounterValue(objects->device, timeline, valueOut);
 }

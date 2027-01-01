@@ -87,7 +87,7 @@ bool mrhiVulkanCanTime(const mrhiVulkan* vulkan, const mrhiAllocator* allocator,
 }
 
 void mrhiVulkanLayTiming(mrhiVulkanTiming* timing, mrhiVulkanTimed* table, uint32_t limit,
-                         const mrhiVulkanSwapchains* swapchains)
+                         mrhiVulkanSwapchains* swapchains)
 {
     uint64_t frequency = UINT64_C(1000000000);
 #ifdef _WIN32
@@ -296,7 +296,7 @@ static void Report(mrhiVulkanTiming* timing, uint64_t handle, const mrhiVulkanSw
 // Reads a timed swapchain's queue of reports.
 static void Read(mrhiVulkanTiming* timing, uint64_t handle, mrhiVulkanSwapchain* slot)
 {
-    const mrhiVulkanSwapchains* swapchains = timing->swapchains;
+    mrhiVulkanSwapchains* swapchains = timing->swapchains;
     VkPresentStageTimeEXT stages[MRHI_VULKAN_REPORTS][MRHI_VULKAN_STAGES];
     VkPastPresentationTimingEXT reports[MRHI_VULKAN_REPORTS];
     Calibration calibration = {0};
@@ -322,6 +322,7 @@ static void Read(mrhiVulkanTiming* timing, uint64_t handle, mrhiVulkanSwapchain*
         };
         read =
             swapchains->api->vkGetPastPresentationTimingEXT(swapchains->device, &info, &properties);
+        mrhiVulkanNoteLoss(swapchains, read);
         uint32_t count =
             read == VK_SUCCESS || read == VK_INCOMPLETE ? properties.presentationTimingCount : 0;
         count = count < MRHI_VULKAN_REPORTS ? count : MRHI_VULKAN_REPORTS;

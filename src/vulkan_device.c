@@ -292,8 +292,11 @@ static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
 
 MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t value)
 {
-    const VulkanDevice* device = self;
-    return mrhiVulkanSharedReady(&device->objects, texture, value);
+    VulkanDevice* device = self;
+    uint64_t reached = 0;
+    VkResult result = mrhiVulkanSharedValue(&device->objects, texture, &reached);
+    mrhiVulkanNoteLoss(&device->swapchains, result);
+    return result == VK_SUCCESS && reached == value;
 }
 
 static double TimestampPeriod(void* self)
@@ -427,7 +430,7 @@ static size_t PresentTimes(void* self, mrhiDriverPresentTime* times, size_t capa
 {
     VulkanDevice* device = self;
     // A lost device's times are the core's to answer.
-    return device->frames.lost
+    return device->frames.lostTold || device->swapchains.lostUntold
                ? 0
                : mrhiVulkanAnswerTimed(&device->timing, device->frames.finished, times, capacity);
 }

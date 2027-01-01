@@ -227,10 +227,9 @@ typedef struct mrhiVulkanFrames
     uint32_t retireFirst;
     uint32_t retireCount;
     uint32_t retireCapacity;
-    // The device's loss, told; and one a wait found, which the next poll
-    // tells.
-    bool lost;
-    bool lostInWait;
+    // That the device is lost, and the core was told. One it was not told of
+    // yet is the swapchains' lostUntold, whichever call found it.
+    bool lostTold;
 } mrhiVulkanFrames;
 
 // Sets the lanes up on a device's queue families, by pass class: the

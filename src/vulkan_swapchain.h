@@ -97,7 +97,17 @@ typedef struct mrhiVulkanSwapchains
     VkPresentTimingInfoEXT* presentTimings;
     bool presentTimed;
     uint32_t presentCount;
+    // That the device is lost, found by a call whose answer does not say
+    // so, such as a present: the frames' next poll or submission tells it.
+    bool lostUntold;
 } mrhiVulkanSwapchains;
+
+// Keeps that a call found the device lost, where its own answer does not
+// tell the core.
+static inline void mrhiVulkanNoteLoss(mrhiVulkanSwapchains* swapchains, VkResult result)
+{
+    swapchains->lostUntold = swapchains->lostUntold || result == VK_ERROR_DEVICE_LOST;
+}
 
 // Makes a surface's swapchain from a config the core has checked,
 // retiring the old one (0 for none) once the queue is idle, whatever
@@ -136,8 +146,8 @@ uint32_t mrhiVulkanPresentSemaphores(mrhiVulkanSwapchains* swapchains, const mrh
                                      uint64_t serial);
 
 // Presents the images the last mrhiVulkanPresentSemaphores named, once
-// their frame is submitted: false when the device is lost.
-MRHI_NODISCARD bool mrhiVulkanPresent(mrhiVulkanSwapchains* swapchains);
+// their frame is submitted.
+void mrhiVulkanPresent(mrhiVulkanSwapchains* swapchains);
 
 // Destroys every swapchain left, on an idle device.
 void mrhiVulkanSwapchainsDestroy(mrhiVulkanSwapchains* swapchains);
