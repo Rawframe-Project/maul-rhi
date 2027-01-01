@@ -15,11 +15,11 @@
 // next one takes from it. Within a frame the plan marks the barriers of
 // those that share memory.
 //
-// An image that a frame uses on one queue family alone is exclusive, as
-// AMD's driver compresses no target that several share (vulkan.md). It
-// needs no transfer between families, as each frame begins it undefined,
-// so another frame may use it on another. One that a frame uses on several
-// is concurrent.
+// An image that a frame uses on one queue family alone is exclusive, as a
+// concurrent target takes some GPUs far longer (vulkan.md). It needs no
+// transfer between families, as each frame begins it undefined, so
+// another frame may use it on another. One that a frame uses on several is
+// concurrent.
 
 #include "vulkan_transient.h"
 
