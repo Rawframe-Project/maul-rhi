@@ -167,6 +167,23 @@ Compiling a pipeline takes from a millisecond to seconds, and on the native driv
 
 What to show meanwhile is yours to choose: nothing, as for a new effect; a simpler pipeline made at the start, as for a material; or a loading screen, until `mrhi_devicePipelineReady` has come for every pipeline the first picture needs.
 
+### A game's first start
+
+The first start of a game waits for the graphics driver to compile its pipelines; later ones find them in the driver's own store and take hundredths of a second for hundreds of pipelines. So measure a first start by itself. What emptied the store for a program on Windows, with an NVIDIA and an AMD card:
+
+| What changed | Direct3D 12 | Vulkan, AMD |
+|---|---|---|
+| The program's bytes, as by an update of the game | Kept | Kept |
+| Its folder | Kept | Empty |
+| Its file name | Empty | Empty |
+
+Expect an empty store after an update of the graphics driver too. On Vulkan `mrhiDevice_GetPipelineCache` fills the gap: give its bytes back at the next start.
+
+- **Build on several threads,** with `mrhi_buildByProgram`. The drivers truly compile side by side: a game's 214 pipelines took 20 s on one thread of a 16 core processor and 3 s on 16.
+- **One thread a core is enough.** Twice as many gained about a tenth on Direct3D 12 and made Vulkan on AMD half as slow again, since each compile takes longer the more run at once.
+- **The pipelines of the first picture first,** and among them the longest. A few large shaders take most of the time, and one begun last keeps everybody waiting.
+- **Open the device beside your other work.** It takes some tenths of a second, nearly all of it in the system and the graphics driver, and needs none of the game's files. It needs the window only when the adapter request names a `compatibleSurface`. A worker thread may make the instance and the device and hand them over.
+
 ## Binding tables and the root block
 
 A pipeline reads its resources through up to four binding tables, set per pass with `mrhiPass_SetBindings`, and through the root block, a few bytes of constants set with `mrhiPass_SetRootBlock` (the limit `rootBlockBytes`, 64 bytes on every adapter and more where one grants it).
