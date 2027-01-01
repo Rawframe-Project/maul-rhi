@@ -314,6 +314,14 @@ if(MAUL_RHI_BUILD_TESTS)
             endif()
         endforeach()
     endif()
+    if(WIN32 AND (MAUL_RHI_D3D12_DRIVER OR MAUL_RHI_VULKAN_DRIVER))
+        # A window for what only a person can do to one, sleep, unplugging and
+        # dragging: built with the tests so that it keeps compiling, run by
+        # hand as docs/operations/windows-by-hand.md says.
+        add_executable(window_watch test/window_watch.c)
+        target_link_libraries(window_watch PRIVATE maul-rhi user32)
+        maul_apply_flags(window_watch)
+    endif()
     if(MAUL_RHI_METAL_DRIVER)
         # A native pass on Metal, the queues a frame's passes run on and the
         # parts of a device refused, seen through the methods the suites swap;
