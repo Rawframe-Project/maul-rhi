@@ -393,6 +393,29 @@ static void CheckKept(mrhiDevice* device)
     CHECK(alive < before + 3 * frame, "but not all of them kept: as much again as one frame uses");
 }
 
+// A view turned to a wall for a frame, at any moment of a minute and a half
+// after one a little larger than those around it, which did not come again:
+// whoever looks back finds everything as it was. The targets are large, as
+// Metal gives small ones of any size the same bytes.
+static void CheckGlance(mrhiDevice* device)
+{
+    const uint64_t step = MRHI_REST_NS / 12;
+    for (uint32_t before = 0; before < 36; ++before)
+    {
+        s_nowNs += 4 * MRHI_REST_NS;
+        (void)RunSome(device, 528, 1, 1);
+        (void)RunSome(device, 512, 1, 1);
+        for (uint32_t i = 0; i < before; ++i)
+        {
+            s_nowNs += step;
+            CHECK(RunSome(device, 512, 1, 1) == 0, "nothing made again");
+        }
+        s_nowNs += step;
+        (void)RunSome(device, 16, 1, 1);
+        CHECK(RunSome(device, 512, 1, 1) == 0, "nor after a glance at a wall");
+    }
+}
+
 static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
 {
     mrhiDeviceDef def = mrhiDefaultDeviceDef();
@@ -418,6 +441,7 @@ static void CheckDevice(mrhiInstance* instance, mrhiAdapterId adapter)
     {
         CheckPurged(device);
         CheckKept(device);
+        CheckGlance(device);
     }
     (void)Wrap(metal, texture, (IMP)s_makeTexture);
     (void)Wrap(metal, buffer, (IMP)s_makeBuffer);

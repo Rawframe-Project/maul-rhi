@@ -138,9 +138,9 @@ void mrhiMetalRestSet(const mrhiMetalTransients* set)
     }
 }
 
-// Notes what the set's frame used, and gives the most one of its last
-// frames did: a small frame between two large ones, as one that only
-// uploads, lets nothing of theirs go.
+// Notes what the set's frame used, and gives the most one of late did: a
+// small frame between two large ones, as one that only uploads or shows a
+// wall, lets nothing of theirs go.
 static uint64_t MostBytes(mrhiMetalTransients* set)
 {
     uint64_t bytes = 0;
@@ -148,12 +148,8 @@ static uint64_t MostBytes(mrhiMetalTransients* set)
     {
         bytes += set->used[i].bytes;
     }
-    if (bytes >= set->mostBytes || mrhiHasRested(set->mostNs, set->takenNs))
-    {
-        set->mostBytes = bytes;
-        set->mostNs = set->takenNs;
-    }
-    return set->mostBytes;
+    mrhiNoteMost(&set->most, bytes, set->takenNs);
+    return mrhiMostBytes(&set->most);
 }
 
 void mrhiMetalGiveSet(mrhiMetalTransients* set)
