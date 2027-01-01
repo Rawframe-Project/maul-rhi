@@ -37,10 +37,9 @@ typedef struct mrhiMetalTransients
     uint32_t keptCount;
     uint32_t next;
     uint32_t limit;
-    // The most bytes one of the set's last frames used, and when: what the
-    // set keeps beside a frame's own takes no more.
-    uint64_t mostBytes;
-    uint64_t mostNs;
+    // The most bytes a frame of the set used of late: what the set keeps
+    // beside a frame's own takes no more.
+    mrhiMostOfLate most;
     // Whether a frame has it, the serial of the last that did, and when that
     // one took it.
     bool taken;
