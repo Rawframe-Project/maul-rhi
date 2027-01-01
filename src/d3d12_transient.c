@@ -15,8 +15,8 @@
 // finish. Direct3D 12 also asks for an aliasing barrier before a resource
 // whose memory another resource used since, and for a render target or
 // depth texture to be cleared, discarded or copied to whole before
-// anything else, which the barriers do for every placed one at its first
-// use (d3d12_barrier.c).
+// anything else. The barriers discard each placed one at its first use,
+// but for one its first pass clears whole (d3d12_barrier.c).
 
 #include "d3d12_transient.h"
 

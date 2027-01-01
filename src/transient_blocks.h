@@ -34,6 +34,12 @@
 // rate of frames, and a view made small for good gives its memory back.
 #define MRHI_REST_NS (UINT64_C(30) * 1000000000)
 
+// The time a slot's frames need no more than before and no further block until
+// its loading counts as over: blocks that hold more than twice what a frame
+// needs are left then, while the program still loads or has just begun, and
+// not some time in its use.
+#define MRHI_SETTLED_NS (UINT64_C(1) * 1000000000)
+
 // Where a block begins in the plan's range, a multiple of every alignment a
 // transient has; its bytes, 0 where there is no block; when a frame last
 // used it, by the clock and by its number; and whether it is being left. A
@@ -48,21 +54,35 @@ typedef struct mrhiFrameBlock
     bool leaving;
 } mrhiFrameBlock;
 
+// The most bytes a frame of late needed: in the MRHI_REST_NS under way, in
+// those before, and when those under way began. Zeros before the first frame.
+typedef struct mrhiMostOfLate
+{
+    uint64_t bytes;
+    uint64_t before;
+    uint64_t sinceNs;
+} mrhiMostOfLate;
+
 // A slot's blocks, zeros before its first frame; the bytes its last frame
-// needed; the most a frame of late did, and when; since when its frames need far less than they
-// hold, if they do; the time and the number of its last frame; and how many more transients that
-// one may make again to leave a block.
+// needed, and the most one of late did; since when its frames need
+// less than half of what they hold, if they do; when it last grew; the time
+// and the number of its last frame; how many more transients that one may
+// make again to leave a block; and whether it waits with leaving its blocks,
+// as another slot does so now, which the driver sets before it fits a frame.
+// Each slot that leaves its blocks holds a frame's more until it has, so they
+// do it one after the other.
 typedef struct mrhiFrameBlocks
 {
     mrhiFrameBlock at[MRHI_FRAME_BLOCKS];
     uint64_t neededBytes;
-    uint64_t mostBytes;
-    uint64_t mostNs;
+    mrhiMostOfLate most;
     bool loose;
     uint64_t looseNs;
+    uint64_t grownNs;
     uint64_t nowNs;
     uint64_t frame;
     uint32_t moves;
+    bool waits;
 } mrhiFrameBlocks;
 
 // What a driver does before it places a frame: releases the blocks of a set
@@ -80,6 +100,17 @@ typedef struct mrhiBlockChange
 // that each transient with a place has a block that holds it whole.
 MRHI_NODISCARD mrhiBlockChange mrhiFitBlocks(mrhiFrameBlocks* blocks, const mrhiDriverFrame* frame,
                                              uint64_t nowNs);
+
+// Whether a slot is leaving some of its blocks.
+MRHI_NODISCARD bool mrhiLeavesBlocks(const mrhiFrameBlocks* blocks);
+
+// Notes what a frame needed.
+void mrhiNoteMost(mrhiMostOfLate* most, uint64_t bytes, uint64_t nowNs);
+
+// The most a frame of the last MRHI_REST_NS at the least has needed: a small
+// one, as of a view turned to a wall, is not the largest just as an older one
+// goes out.
+uint64_t mrhiMostBytes(const mrhiMostOfLate* most);
 
 // Whether something last used at one time has rested long enough at another.
 MRHI_NODISCARD bool mrhiHasRested(uint64_t usedNs, uint64_t nowNs);

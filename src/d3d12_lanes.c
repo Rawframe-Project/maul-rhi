@@ -121,7 +121,8 @@ static mrhiD3d12Lane ClearLane(const mrhiD3d12Recorder* recorder, const mrhiDriv
 
 // Places each pass on its class's lane, or an earlier one where its
 // textures, their barriers, an aliasing barrier or its clears ask it. A placed
-// target's first use discards it in a target state.
+// target's first use discards it in a target state, or is a pass that clears
+// it whole in one.
 static void Place(mrhiD3d12Lanes* lanes)
 {
     const mrhiD3d12Recorder* recorder = lanes->recorder;

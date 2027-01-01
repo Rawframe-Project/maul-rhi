@@ -409,10 +409,12 @@ static void CheckGrowth(mrhiDevice* device)
     (void)RunSome(device, &narrow, SLOTS);
     CHECK(mrhiDevice_GetMemory(device, &before) == mrhi_success, "the memory told");
     s_nowNs += 2 * MRHI_REST_NS;
-    CHECK(RunSome(device, &narrow, SLOTS) == MRHI_MOVED_A_FRAME * SLOTS &&
-              RunSome(device, &narrow, SLOTS) == (6 - MRHI_MOVED_A_FRAME) * SLOTS &&
+    CHECK(RunSome(device, &narrow, SLOTS) == MRHI_MOVED_A_FRAME &&
+              RunSome(device, &narrow, SLOTS) == 6 - MRHI_MOVED_A_FRAME,
+          "after long, one slot alone moves into a block of its size, a few a frame");
+    CHECK(RunSome(device, &narrow, 6 * SLOTS) == 6 * (SLOTS - 1) &&
               RunSome(device, &narrow, SLOTS) == 0,
-          "after long, a few a frame into a block of its size");
+          "then the others, one after another");
     CHECK(mrhiDevice_GetMemory(device, &after) == mrhi_success &&
               after.frameBlockBytes + SLOTS * WIDE_BYTES < before.frameBlockBytes &&
               after.frameUsedBytes <= after.frameBlockBytes && after.frameUsedBytes > 0 &&

@@ -188,6 +188,84 @@ static void CheckLoading(void)
     }
 }
 
+// Runs frames of a large transient and forty small ones behind it: the most
+// one makes.
+static uint32_t RunLarge(uint64_t large, uint32_t frames)
+{
+    uint64_t bytes[41];
+    for (uint32_t i = 0; i < 41; ++i)
+    {
+        bytes[i] = i == 0 ? large : MIB;
+    }
+    uint32_t most = 0;
+    for (uint32_t i = 0; i < frames; ++i)
+    {
+        uint32_t made = Run(bytes, 41);
+        most = made > most ? made : most;
+    }
+    return most;
+}
+
+// A frame that grows while a game loads and then stays: once it has stayed
+// for a second, blocks that hold more than twice what it needs become one of
+// its size, a few transients a frame. Not while it may still load, nor for a
+// view turned away, nor while another slot does it. A small step later finds
+// room there.
+static void CheckSettling(void)
+{
+    s_slot = (Slot){0};
+    // Each large one is past the blocks before, so each step takes a whole one.
+    (void)RunLarge(20 * MIB, 1);
+    (void)RunLarge(72 * MIB, 1);
+    CHECK(RunLarge(150 * MIB, 1) == 41, "a frame that grows, all of it moved");
+    const uint64_t loaded = Held();
+    CHECK(loaded > 2 * 190 * MIB && s_slot.there == 7, "three blocks, of over twice the frame");
+    CHECK(RunLarge(150 * MIB, 50) == 0, "nothing moves while it may still load");
+    const uint64_t narrow[] = {MIB, MIB};
+    for (uint32_t i = 0; i < 120; ++i)
+    {
+        (void)Run(narrow, 2);
+    }
+    CHECK(Held() == loaded, "nor while the view is turned away");
+    s_slot.blocks.waits = true;
+    (void)RunLarge(150 * MIB, 60);
+    CHECK(Held() == loaded, "nor while another slot leaves its blocks");
+    s_slot.blocks.waits = false;
+    CHECK(RunLarge(150 * MIB, 1) == MRHI_MOVED_A_FRAME && mrhiLeavesBlocks(&s_slot.blocks),
+          "it begins");
+    CHECK(RunLarge(150 * MIB, 20) == MRHI_MOVED_A_FRAME, "a few a frame");
+    CHECK(Held() < 203 * MIB && !mrhiLeavesBlocks(&s_slot.blocks), "to one of its size");
+    const uint64_t settled = Held();
+    (void)RunLarge(154 * MIB, 1);
+    CHECK(RunLarge(154 * MIB, 600) == 0 && Held() == settled,
+          "a small step finds room, and nothing moves again");
+}
+
+// A view turned to a wall for a second at any moment of a minute and a half,
+// after a frame a little larger than those around it, which did not come
+// again: whoever looks back finds everything as it was.
+static void CheckGlance(void)
+{
+    const uint64_t narrow[] = {MIB, MIB};
+    for (uint32_t before = 0; before < 90 * 60; before += 30)
+    {
+        s_slot = (Slot){0};
+        (void)RunLarge(150 * MIB, 60);
+        (void)RunLarge(154 * MIB, 1);
+        (void)RunLarge(150 * MIB, before);
+        const uint64_t held = Held();
+        for (uint32_t i = 0; i < 60; ++i)
+        {
+            (void)Run(narrow, 2);
+        }
+        CHECK(Held() == held && !mrhiLeavesBlocks(&s_slot.blocks), "nothing left for a wall");
+        // The test's slot keeps the last frame's transients alone, so what is
+        // made again says nothing here: the blocks do.
+        (void)RunLarge(150 * MIB, 1);
+        CHECK(Held() == held, "nor for the look back");
+    }
+}
+
 // A frame whose last transient begins in the first block and ends past it.
 static void CheckStraddling(void)
 {
@@ -280,6 +358,8 @@ int main(void)
     CheckGrowth();
     CheckAdding();
     CheckLoading();
+    CheckSettling();
+    CheckGlance();
     CheckStraddling();
     CheckTurning();
     CheckRest();
