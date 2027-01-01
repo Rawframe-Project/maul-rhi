@@ -15,7 +15,15 @@
 // the page asked the browser for adapters with exactly the power preferences given, in order, one
 // that was not set being "none".
 //
+// A test that has not ended after DEADLINE, which comes before CTest's own, fails with what is known
+// of it: the case it was in, as the conformance suite tells each, whether the page still answers,
+// and the last lines the browser wrote.
+//
 // usage: node web_runner.cjs [--worker | --asked <preference,...>] <test.js | test.wasm>
+
+// In milliseconds; CTest stops a test after 300 seconds.
+const DEADLINE = 240000;
+const LAST_LINES = 40;
 
 const http = require('http');
 const fs = require('fs');
@@ -239,6 +247,12 @@ server.listen(0, async () => {
         env: Object.assign({}, process.env, {VK_ICD_FILENAMES: icd, VK_DRIVER_FILES: icd}),
     });
     let failed = false;
+    // What the browser writes of its own, of which a test that stands still shows the end.
+    let written = [];
+    browser.process().stderr.on('data', data => {
+        written = written.concat(String(data).split('\n').filter(line => line)).slice(-LAST_LINES);
+    });
+    let inCase = 'none told';
     const tab = await browser.newPage();
     const done = new Promise(resolve => {
         (async () => {
@@ -247,6 +261,11 @@ server.listen(0, async () => {
                 const exit = /^mrhi-test: exit (-?\d+)$/.exec(text);
                 if (exit) {
                     resolve(Number(exit[1]));
+                    return;
+                }
+                const begun = /^mrhi-test: case (.+)$/.exec(text);
+                if (begun) {
+                    inCase = begun[1];
                     return;
                 }
                 console.log(text);
@@ -268,12 +287,19 @@ server.listen(0, async () => {
             });
             await tab.goto(`http://localhost:${server.address().port}/`);
         })();
-        setTimeout(() => {
-            console.log('timed out');
-            resolve(1);
-        }, 600000);
+        setTimeout(() => resolve(null), DEADLINE);
     });
     const status = await done;
+    if (status === null) {
+        const answers = await Promise.race([
+            tab.evaluate(() => 'answers').catch(error => error.message),
+            new Promise(resolve => setTimeout(() => resolve('does not answer'), 5000)),
+        ]);
+        console.log(`timed out after ${DEADLINE / 1000} s, in case: ${inCase}; the page ${answers}`);
+        console.log(`the browser's last lines:\n${written.join('\n')}`);
+        browser.process().kill('SIGKILL');
+        process.exit(1);
+    }
     // The driver keeps every device's uncaptured WebGPU errors: any fails
     // the test, as validation errors do on Vulkan.
     const errors = await tab.evaluate(async () => {
