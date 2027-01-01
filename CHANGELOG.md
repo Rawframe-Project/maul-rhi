@@ -7,18 +7,50 @@ may change the API, the ABI and every data format.
 
 ## [0.53.1](https://github.com/Rawframe-Project/maul-rhi/compare/v0.53.0...v0.53.1) (2027-01-01)
 
+The graphics card spends less time on targets that a frame declares, and memory that a game took
+while loading is given back sooner. Nothing in your program or your cooked containers has to
+change.
 
 ### Fixed
 
-* **metal:** keep a frame's textures through a glance at a wall ([#941](https://github.com/Rawframe-Project/maul-rhi/issues/941)) ([dc5986d](https://github.com/Rawframe-Project/maul-rhi/commit/dc5986d1253f563b2bf147277c76767903d3dddb)), refs [#940](https://github.com/Rawframe-Project/maul-rhi/issues/940)
-* **vulkan:** tell a lost device to a program that waits ([#924](https://github.com/Rawframe-Project/maul-rhi/issues/924)) ([719da75](https://github.com/Rawframe-Project/maul-rhi/commit/719da7529669c0cef7785cfee4c8a4d1825fd16d))
-
+* **On Vulkan a program no longer waits forever after its driver crashed**
+  ([#923](https://github.com/Rawframe-Project/maul-rhi/issues/923)). When Vulkan reported the
+  loss to a wait for a frame or to a present, the library did not pass it on: the wait returned
+  `mrhi_timeout` at once, and no notification came. Now the wait ends and the next notification
+  or submission tells of the loss, as on Direct3D 12 and Metal.
+* **On Metal a glance at a wall no longer has a whole frame's textures made again**
+  ([#940](https://github.com/Rawframe-Project/maul-rhi/issues/940)). Since 0.52.1, a small frame
+  that came 30 seconds after the largest one, as of a wall, a menu or a loading screen, could
+  make the library let go of what your large frames use. The next large frame then made it all
+  again. Now it stays as long as it was used in the last 30 seconds.
 
 ### Changed
 
-* **d3d12:** start a target that is cleared with its clear alone ([#931](https://github.com/Rawframe-Project/maul-rhi/issues/931)) ([6cfda8e](https://github.com/Rawframe-Project/maul-rhi/commit/6cfda8ee4db70cfe5b3e337f49be6c9a717d9b7b))
-* **graph:** join a slot's spare memory once a program has loaded ([#921](https://github.com/Rawframe-Project/maul-rhi/issues/921)) ([e499c38](https://github.com/Rawframe-Project/maul-rhi/commit/e499c38716624fd16e409e09bdf50b87e68c84b8)), refs [#899](https://github.com/Rawframe-Project/maul-rhi/issues/899)
-* **vulkan:** give a target to the one queue family that uses it ([#935](https://github.com/Rawframe-Project/maul-rhi/issues/935)) ([77abb52](https://github.com/Rawframe-Project/maul-rhi/commit/77abb524c486724ea6a848ca6547171c7e1cd2e4))
+* **On Vulkan the card draws into a frame's targets faster with AMD's Windows driver**
+  ([#934](https://github.com/Rawframe-Project/maul-rhi/issues/934)). Each was made for all queues
+  of the card at once, which a driver may answer by not compressing it. One that a frame uses on
+  a single queue is now made for that queue.
+  * A frame like a game's, with 15 targets, took an integrated Radeon 0.41 ms and not 0.95. At 60
+    pictures a second, where the card runs slower to save power, it was 1.02 ms and not 1.59.
+  * We have not timed it on another card or on Linux. Your frames gain by how much of their time
+    goes into such targets.
+  * Textures you make yourself with `mrhiCreateTexture` are as before.
+* **On Direct3D 12 a target that is cleared whole starts once and not twice**
+  ([#930](https://github.com/Rawframe-Project/maul-rhi/issues/930)). The same frame took the
+  Radeon 0.46 to 0.47 ms and not 0.55 to 0.57. It counts where the first pass clears every mip and
+  layer, and the stencil where the format has one.
+* **Memory that a game took while loading is given back after a second and not after 30**, on
+  Direct3D 12 and Vulkan ([#899](https://github.com/Rawframe-Project/maul-rhi/issues/899)). Once
+  your frames have stopped growing for a second, memory of over twice what they need becomes one
+  block of their size.
+  * In a game on an RTX 5080 with Direct3D 12, all frames in flight together held 922 MiB on
+    average and not 1,064 in one ride, and 671 and not 701 in another. At 3840 by 2160 a steady
+    ride held the same 1,398 MiB as before. The time of a picture did not change beyond the
+    scatter.
+  * While it moves, which takes a second or two after loading, each frame in flight in turn holds
+    its new block beside the old ones: some 465 MB more at 3840 by 2160. Making that block takes
+    about 3 ms for 220 MB, once for each.
+  * A view turned to a wall or a menu still keeps everything for 30 seconds.
 
 ## [0.53.0](https://github.com/Rawframe-Project/maul-rhi/compare/v0.52.1...v0.53.0) (2027-01-01)
 
