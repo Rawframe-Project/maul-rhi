@@ -270,6 +270,10 @@ MRHI_NODISCARD bool mrhiVulkanWaitFrame(mrhiVulkanFrames* frames, uint64_t tag, 
 // Destroys an object once the next frame submitted finishes.
 void mrhiVulkanRetireLater(mrhiVulkanFrames* frames, mrhiVulkanRetired kind, uint64_t handle);
 
+// Gives each of a frame's passes its lane, before the frame takes its
+// transients, whose families follow from it (vulkan_lanes.c).
+void mrhiVulkanPlacePasses(mrhiVulkanFrames* frames, const mrhiDriverFrame* frame);
+
 // Records a frame's work into its slot's batches (vulkan_record.c):
 // mrhi_success, mrhi_errorCapacity when descriptor sets run out, or
 // what Vulkan says where it makes no view, with the budget in budgetOut; resultOut is the device's

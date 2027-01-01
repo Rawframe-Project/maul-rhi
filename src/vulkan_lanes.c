@@ -224,16 +224,16 @@ static void Close(mrhiVulkanRecording* recording, uint32_t lane)
 // one only the graphics family's queue holds: a surface image, a texture
 // adopted from the program, or a shared texture. Queues without graphics
 // copy no depth or stencil aspect.
-MRHI_NODISCARD static bool NeedsGraphics(const mrhiVulkanRecording* recording, uint32_t index1)
+MRHI_NODISCARD static bool NeedsGraphics(const mrhiVulkanFrames* frames,
+                                         const mrhiDriverFrame* frame, uint32_t index1)
 {
-    const mrhiDriverResource* resource = &recording->frame->resources[index1 - 1];
+    const mrhiDriverResource* resource = &frame->resources[index1 - 1];
     switch (resource->kind)
     {
     case mrhiDriverSurfaceImage:
         return true;
     case mrhiDriverDeviceTexture:
-        const mrhiVulkanTexture* texture =
-            &recording->frames->objects->textures[resource->handle - 1];
+        const mrhiVulkanTexture* texture = &frames->objects->textures[resource->handle - 1];
         if (texture->adopted || texture->timeline != VK_NULL_HANDLE)
         {
             return true;
@@ -253,7 +253,8 @@ MRHI_NODISCARD static bool NeedsGraphics(const mrhiVulkanRecording* recording, u
 // texture (vkCmdClearColorImage), or copies between a buffer and a
 // texture at a buffer offset a transfer queue does not take, one not a
 // multiple of 4; copies otherwise.
-static mrhiVulkanTakes NeedOf(const mrhiVulkanRecording* recording, const mrhiDriverPass* pass)
+static mrhiVulkanTakes NeedOf(const mrhiVulkanFrames* frames, const mrhiDriverFrame* frame,
+                              const mrhiDriverPass* pass)
 {
     if (pass->native)
     {
@@ -261,12 +262,11 @@ static mrhiVulkanTakes NeedOf(const mrhiVulkanRecording* recording, const mrhiDr
     }
     for (uint32_t i = 0; i < pass->accessCount; ++i)
     {
-        if (NeedsGraphics(recording, pass->accesses[i].resource))
+        if (NeedsGraphics(frames, frame, pass->accesses[i].resource))
         {
             return mrhiVulkanTakesGraphics;
         }
     }
-    const mrhiDriverFrame* frame = recording->frame;
     if ((pass->commandTypes & MRHI_COMMAND_BIT(mrhiCommandClearTexture)) != 0)
     {
         return mrhiVulkanTakesCompute;
@@ -301,15 +301,15 @@ static mrhiVulkanTakes NeedOf(const mrhiVulkanRecording* recording, const mrhiDr
 
 // The lane a pass runs on: its class's, or where that lane's queue does
 // not take the pass, the async compute lane's or the graphics lane.
-static uint32_t LaneOf(const mrhiVulkanRecording* recording, const mrhiDriverPass* pass)
+static uint32_t LaneOf(const mrhiVulkanFrames* frames, const mrhiDriverFrame* frame,
+                       const mrhiDriverPass* pass)
 {
-    const mrhiVulkanFrames* frames = recording->frames;
     uint32_t lane = frames->classLanes[pass->passClass];
     if (lane == 0)
     {
         return 0;
     }
-    mrhiVulkanTakes need = NeedOf(recording, pass);
+    mrhiVulkanTakes need = NeedOf(frames, frame, pass);
     if (frames->takes[lane] >= need)
     {
         return lane;
@@ -331,6 +331,15 @@ static uint32_t FollowedOn(const mrhiVulkanRecording* recording, const mrhiDrive
                : 0;
 }
 
+void mrhiVulkanPlacePasses(mrhiVulkanFrames* frames, const mrhiDriverFrame* frame)
+{
+    for (uint32_t p = 0; p < frame->passCount; ++p)
+    {
+        const mrhiDriverPass* pass = &frame->passes[p];
+        frames->passLanes[pass->id.index1] = LaneOf(frames, frame, pass);
+    }
+}
+
 void mrhiVulkanBeginLanes(mrhiVulkanRecording* recording)
 {
     mrhiVulkanFrames* frames = recording->frames;
@@ -340,7 +349,6 @@ void mrhiVulkanBeginLanes(mrhiVulkanRecording* recording)
     {
         const mrhiDriverPass* pass = &frame->passes[p];
         frames->followed[pass->id.index1] = false;
-        frames->passLanes[pass->id.index1] = LaneOf(recording, pass);
         recording->several = recording->several || frames->passLanes[pass->id.index1] != 0;
     }
     // Of the passes a pass follows on another lane, only the latest is

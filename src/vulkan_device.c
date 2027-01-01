@@ -209,18 +209,30 @@ static void TextureMemory(const void* self, const mrhiTextureDef* def, uint64_t*
                           uint64_t* alignmentOut)
 {
     const VulkanDevice* device = self;
-    mrhiVulkanImage image;
-    mrhiVulkanImageOf(def, device->depthStencil, &device->sharing, &image);
-    const VkDeviceImageMemoryRequirements query = {
-        .sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS,
-        .pCreateInfo = &image.info,
-    };
-    VkMemoryRequirements2 needs = {.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
-    device->api.vkGetDeviceImageMemoryRequirements(device->device, &query, &needs);
-    bool onChip = (def->usage & mrhi_textureTransient) != 0 &&
-                  (needs.memoryRequirements.memoryTypeBits & device->lazyTypes) != 0;
-    VkDeviceSize alignment = needs.memoryRequirements.alignment;
-    *bytesOut = onChip ? 0 : needs.memoryRequirements.size;
+    // A frame's image may be one family's or several's, and the plan gives
+    // it one size: the larger.
+    const mrhiVulkanSharing alone = {.count = 1};
+    const mrhiVulkanSharing* const ways[] = {&alone, &device->sharing};
+    VkDeviceSize size = 0;
+    VkDeviceSize alignment = 0;
+    uint32_t types = UINT32_MAX;
+    for (uint32_t i = 0; i < (device->sharing.count > 1 ? 2u : 1u); ++i)
+    {
+        mrhiVulkanImage image;
+        mrhiVulkanImageOf(def, device->depthStencil, ways[i], &image);
+        const VkDeviceImageMemoryRequirements query = {
+            .sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS,
+            .pCreateInfo = &image.info,
+        };
+        VkMemoryRequirements2 needs = {.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+        device->api.vkGetDeviceImageMemoryRequirements(device->device, &query, &needs);
+        const VkMemoryRequirements* asked = &needs.memoryRequirements;
+        size = asked->size > size ? asked->size : size;
+        alignment = asked->alignment > alignment ? asked->alignment : alignment;
+        types &= asked->memoryTypeBits;
+    }
+    bool onChip = (def->usage & mrhi_textureTransient) != 0 && (types & device->lazyTypes) != 0;
+    *bytesOut = onChip ? 0 : size;
     *alignmentOut = alignment > device->granularity ? alignment : device->granularity;
 }
 

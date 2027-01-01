@@ -14,6 +14,12 @@
 // held, and a slot's frame has finished, as the host has seen, before the
 // next one takes from it. Within a frame the plan marks the barriers of
 // those that share memory.
+//
+// An image that a frame uses on one queue family alone is exclusive, as a
+// concurrent target takes some GPUs far longer (vulkan.md). It needs no
+// transfer between families, as each frame begins it undefined, so
+// another frame may use it on another. One that a frame uses on several is
+// concurrent.
 
 #include "vulkan_transient.h"
 
@@ -75,7 +81,8 @@ static void Empty(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker)
     set->blocks = (mrhiFrameBlocks){0};
 }
 
-static mrhiVulkanShape ShapeOf(const mrhiFrameBlocks* blocks, const mrhiDriverResource* resource)
+static mrhiVulkanShape ShapeOf(const mrhiFrameBlocks* blocks, const mrhiDriverResource* resource,
+                               uint32_t families)
 {
     bool placed = resource->memoryBytes > 0;
     return (mrhiVulkanShape){
@@ -83,12 +90,14 @@ static mrhiVulkanShape ShapeOf(const mrhiFrameBlocks* blocks, const mrhiDriverRe
         .offset = placed ? resource->memoryOffset : 0,
         .block = placed ? mrhiFindBlock(blocks, resource->memoryOffset, resource->memoryBytes)
                         : MRHI_NO_BLOCK,
+        .concurrent = (families & (families - 1)) != 0,
     };
 }
 
 MRHI_NODISCARD static bool IsSame(const mrhiVulkanShape* a, const mrhiVulkanShape* b)
 {
-    return a->offset == b->offset && (a->block == MRHI_NO_BLOCK) == (b->block == MRHI_NO_BLOCK) &&
+    return a->offset == b->offset && a->concurrent == b->concurrent &&
+           (a->block == MRHI_NO_BLOCK) == (b->block == MRHI_NO_BLOCK) &&
            mrhiIsSameShape(&a->made, &b->made);
 }
 
@@ -174,7 +183,9 @@ static VkResult Make(const mrhiVulkanMaker* maker, const mrhiDriverResource* res
         mrhiTextureDef def = *resource->texture;
         def.usage = resource->usage;
         mrhiVulkanImage image;
-        mrhiVulkanImageOf(&def, maker->depthStencil, maker->sharing, &image);
+        const mrhiVulkanSharing alone = {.count = 1};
+        mrhiVulkanImageOf(&def, maker->depthStencil,
+                          transient->shape.concurrent ? maker->sharing : &alone, &image);
         result = maker->api->vkCreateImage(maker->device, &image.info, nullptr, &transient->image);
         transient->number = mrhiVulkanNumberImages(maker->views, 1);
         const VkImageMemoryRequirementsInfo2 query = {
@@ -190,6 +201,33 @@ static VkResult Make(const mrhiVulkanMaker* maker, const mrhiDriverResource* res
                : result;
 }
 
+// Empties the frame's places, and notes the families that use each texture
+// where the frame's passes run on several.
+static void NoteFamilies(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker,
+                         const mrhiDriverFrame* frame)
+{
+    uint32_t all = 0;
+    for (uint32_t p = 0; p < frame->passCount; ++p)
+    {
+        all |= 1u << maker->laneFamilies[maker->passLanes[frame->passes[p].id.index1]];
+    }
+    for (uint32_t i = 0; i < frame->resourceCount; ++i)
+    {
+        set->used[i] = (mrhiVulkanTransient){0};
+    }
+    for (uint32_t p = 0; p < frame->passCount && (all & (all - 1)) != 0; ++p)
+    {
+        const mrhiDriverPass* pass = &frame->passes[p];
+        uint32_t family = 1u << maker->laneFamilies[maker->passLanes[pass->id.index1]];
+        for (uint32_t a = 0; a < pass->accessCount; ++a)
+        {
+            uint32_t at = pass->accesses[a].resource - 1;
+            bool texture = frame->resources[at].kind == mrhiDriverTransientTexture;
+            set->used[at].families |= texture ? family : 0;
+        }
+    }
+}
+
 // Gives each of the frame's transients its object, and the memory types
 // all the placed ones take.
 static VkResult TakeEach(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker,
@@ -199,18 +237,18 @@ static VkResult TakeEach(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker
     *typesOut = UINT32_MAX;
     VkResult result = VK_SUCCESS;
     set->usedCount = frame->resourceCount;
+    NoteFamilies(set, maker, frame);
     for (uint32_t i = 0; i < frame->resourceCount; ++i)
     {
         const mrhiDriverResource* resource = &frame->resources[i];
         mrhiVulkanTransient* transient = &set->used[i];
-        *transient = (mrhiVulkanTransient){0};
         bool wanted = resource->needed && (resource->kind == mrhiDriverTransientTexture ||
                                            resource->kind == mrhiDriverTransientBuffer);
         if (!wanted || result != VK_SUCCESS)
         {
             continue;
         }
-        const mrhiVulkanShape shape = ShapeOf(&set->blocks, resource);
+        const mrhiVulkanShape shape = ShapeOf(&set->blocks, resource, transient->families);
         if (!TakeKept(set, maker, &shape, transient))
         {
             transient->shape = shape;
