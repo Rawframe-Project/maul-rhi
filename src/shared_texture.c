@@ -218,7 +218,7 @@ static mrhiResult CheckImport(mrhiDevice* device, const mrhiSharedTextureDef* de
     }
     // The id comes from the other process too, so an export open already
     // is refused without counting a misuse.
-    if (status == mrhi_success && IsOpen(device, def->shared.id))
+    if (MRHI_SHARED_TEXTURES && status == mrhi_success && IsOpen(device, def->shared.id))
     {
         mrhiRecordDiagnostic(&device->diagnostics, mrhi_diagnosticSharedOpen);
         status = mrhi_errorState;
@@ -246,7 +246,9 @@ mrhiResult mrhiImportSharedTexture(mrhiDevice* device, const mrhiSharedTextureDe
         return mrhiDeviceMisuse(device, mrhi_diagnosticNullArgument);
     }
     mrhiResult status = CheckImport(device, def);
-    if (status != mrhi_success)
+    // It succeeds nowhere that a device has no shared textures, which a
+    // compiler does not see, so the rest is left out there.
+    if (!MRHI_SHARED_TEXTURES || status != mrhi_success)
     {
         return status;
     }

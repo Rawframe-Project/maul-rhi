@@ -340,6 +340,10 @@ static void TestWhileBuilding(void)
     def.entryLength = 2;
     CHECK(mrhiCreateComputePipeline(device, &def, &pipeline, &request) == mrhi_errorCapacity,
           "and so does its slot");
+    mrhiDeviceObjects objects = {0};
+    CHECK(mrhiDevice_GetObjects(device, &objects) == mrhi_success && objects.pipelines == 0 &&
+              objects.shaders == 1,
+          "which the program holds no more");
     EndHeld(&builder);
     CHECK(Quiet(device) && s_pipelinesEnded == 1 && s_shadersEnded == 1,
           "gone at the first look after it");

@@ -84,6 +84,22 @@ static bool LoadAhead(mrhiDevice* device)
     return reserved == mrhi_success || reserved == mrhi_errorMemory;
 }
 
+// Says what a level left behind: what the device holds more of than it did
+// before the level was loaded.
+static bool LeftBehind(mrhiDevice* device, const mrhiDeviceObjects* before)
+{
+    mrhiDeviceObjects now;
+    if (mrhiDevice_GetObjects(device, &now) != mrhi_success ||
+        (now.textures <= before->textures && now.buffers <= before->buffers))
+    {
+        return false;
+    }
+    printf("textures %u, %llu KiB; buffers %u, %llu KiB; before %u and %u\n", now.textures,
+           (unsigned long long)(now.textureBytes >> 10), now.buffers,
+           (unsigned long long)(now.bufferBytes >> 10), before->textures, before->buffers);
+    return true;
+}
+
 // Draws a triangle in a color its pipeline's root block takes into a
 // 64x64 target the frame alone holds, and reads the target back: the
 // pixels answer *pixelsOut once the frame *tokenOut has finished.
@@ -208,6 +224,19 @@ int main(void)
         return require ? 1 : SAMPLE_SKIPPED;
     }
     SampleCheck(&sample, LoadAhead(sample.device), "the guide's LoadAhead");
+    mrhiDeviceObjects before;
+    mrhiBufferDef forgotten = mrhiDefaultBufferDef();
+    forgotten.size = 2048;
+    forgotten.usage = mrhi_bufferStorage;
+    mrhiBufferId buffer = {0};
+    SampleCheck(&sample,
+                mrhiDevice_GetObjects(sample.device, &before) == mrhi_success &&
+                    !LeftBehind(sample.device, &before) &&
+                    mrhiCreateBuffer(sample.device, &forgotten, &buffer) == mrhi_success &&
+                    LeftBehind(sample.device, &before) &&
+                    mrhiDestroyBuffer(sample.device, buffer) == mrhi_success &&
+                    !LeftBehind(sample.device, &before),
+                "the guide's LeftBehind");
     mrhiShaderId shader = SampleShader(&sample, s_triangleContainer, sizeof(s_triangleContainer));
     mrhiGraphicsPipelineId pipeline = MakePipeline(&sample, shader);
     static const float color[4] = {1.0f, 0.6f, 0.2f, 1.0f};

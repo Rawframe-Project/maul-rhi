@@ -326,6 +326,41 @@ extern "C"
         uint64_t frameUsedBytes;
     } mrhiDeviceMemory;
 
+    // What a device holds for its program: how many objects of each kind are
+    // alive, and the bytes of the buffers and textures among them. Alive is
+    // what the program made, imported or adopted and has not destroyed, also
+    // while the device waits for a pipeline to be made. What a frame declares
+    // is not counted, nor what the library keeps for itself. A count that grows
+    // with every level of a game tells of something never given back.
+    typedef struct mrhiDeviceObjects
+    {
+        // The buffers.
+        uint32_t buffers;
+        // The textures, opened shared and adopted ones among them.
+        uint32_t textures;
+        // The views of textures. Those of a destroyed texture are gone with it.
+        uint32_t views;
+        // The samplers.
+        uint32_t samplers;
+        // The query sets.
+        uint32_t querySets;
+        // The bindless heaps.
+        uint32_t heaps;
+        // The shaders.
+        uint32_t shaders;
+        // The graphics and compute pipelines.
+        uint32_t pipelines;
+        // The surfaces configured on the device.
+        uint32_t surfaces;
+        // The bytes of the buffers, as their defs ask for them.
+        uint64_t bufferBytes;
+        // The bytes of the textures' texels, of every mip, layer and sample.
+        // Reckoned from their defs, so they are the same on every card; what
+        // the card holds is somewhat more (mrhiDeviceMemory). A texel with
+        // depth counts 4 bytes, and one more with stencil.
+        uint64_t textureBytes;
+    } mrhiDeviceObjects;
+
     /// Makes ahead what the library itself needs to run indirect work, and says
     /// whether the device has it. Call it while loading, before the first
     /// pipeline: a program so learns at its start, and not from a refused
@@ -396,6 +431,20 @@ extern "C"
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_GetMemory(mrhiDevice* device,
                                                             mrhiDeviceMemory* memoryOut);
+
+    /// Counts what the program still holds of a device, as to find at a level's
+    /// end or the program's what was never destroyed. It walks the device's
+    /// tables and asks no driver, so call it when you want to know and not for
+    /// every draw. It may be called while a frame is open.
+    ///
+    /// @param device      The device.
+    /// @param objectsOut  Receives the counts; zeros on any failure.
+    /// @return `mrhi_success`, in any device state; `mrhi_errorInvalid` for a
+    /// NULL argument.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_GetObjects(mrhiDevice* device,
+                                                             mrhiDeviceObjects* objectsOut);
 
     /// Reads the nanoseconds one tick of the device's timestamps takes: 1 where
     /// the API reports nanoseconds already.

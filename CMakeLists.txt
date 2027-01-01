@@ -142,6 +142,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/instance.c
     src/label.c
     src/memory.c
+    src/device_objects.c
     src/gpu_memory.c
     src/notify.c
     src/pass.c
@@ -421,6 +422,7 @@ if(MAUL_RHI_BUILD_TESTS)
     if(MAUL_RHI_TEST_DRIVER)
         maul_add_test(adapter)
         maul_add_test(device)
+        maul_add_test(device_objects)
         maul_add_test(diagnostics)
         if(NOT maul_rhi_web AND NOT WIN32)
             find_package(Threads REQUIRED)
