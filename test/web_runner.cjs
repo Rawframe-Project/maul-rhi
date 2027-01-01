@@ -243,14 +243,17 @@ server.listen(0, async () => {
         headless: true,
         executablePath: executable,
         args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan',
-               '--use-vulkan=swiftshader', '--use-angle=vulkan'],
+               '--use-vulkan=swiftshader', '--use-angle=vulkan', '--enable-logging=stderr'],
         env: Object.assign({}, process.env, {VK_ICD_FILENAMES: icd, VK_DRIVER_FILES: icd}),
     });
     let failed = false;
-    // What the browser writes of its own, of which a test that stands still shows the end.
+    // What the browser writes of its own, of which a test that stands still shows the end: the
+    // death of its GPU process among it, which the page may never hear of. The page's console is
+    // in it too, and left out.
     let written = [];
     browser.process().stderr.on('data', data => {
-        written = written.concat(String(data).split('\n').filter(line => line)).slice(-LAST_LINES);
+        written = written.concat(String(data).split('\n').filter(line => line && !line.includes(':CONSOLE')))
+            .slice(-LAST_LINES);
     });
     let inCase = 'none told';
     const tab = await browser.newPage();
