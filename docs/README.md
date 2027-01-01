@@ -30,4 +30,5 @@ The [documentation site](https://rawframe-project.github.io/maul-rhi/) adds the 
 - [Development](operations/development.md): toolchains, platform runs, generated and vendored files.
 - [Checks](operations/checks.md): the check tiers, the rules and what the test presets expect.
 - [Debugging](operations/debugging.md): validation layers, sanitizers, frames that look wrong, fuzzing.
+- [Windows by hand](operations/windows-by-hand.md): what only a person can try: sleep, screens that come and go, dragging, HDR.
 - [Releasing](operations/release.md).
