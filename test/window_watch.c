@@ -43,8 +43,11 @@ typedef struct Watch
     mrhiAdapterId adapter;
     HWND window;
     mrhiSurfaceId surface;
-    // Whether the surface is configured on this device and fits.
+    // Whether the surface is configured on this device, so that images can be
+    // asked for, and whether it is to be configured again all the same: a
+    // window without area cannot be, and goes on asking.
     bool configured;
+    bool outdated;
     // What was told last: of opening a device, mrhi_empty where no card had
     // the name; of configuring the surface, with its size; of its colors; and
     // of an image.
@@ -221,11 +224,11 @@ static void Follow(Watch* watch)
         Tell("its screen shows %u kinds of color, %s HDR", caps.colorCount, hdr ? "with" : "no");
         watch->colors = caps.colorCount;
         watch->hdr = hdr;
-        watch->configured = false;
+        watch->outdated = true;
     }
     const bool sized =
         watch->width != (uint32_t)area.right || watch->height != (uint32_t)area.bottom;
-    if (watch->configured && !sized)
+    if (watch->configured && !watch->outdated && !sized)
     {
         return;
     }
@@ -242,6 +245,7 @@ static void Follow(Watch* watch)
     // A refusal may leave the surface as it was or unconfigured: the next turn
     // asks again, as a game would while a screen comes back.
     watch->configured = answered == mrhi_success;
+    watch->outdated = false;
     watch->answered = answered;
     watch->width = config.width;
     watch->height = config.height;
@@ -309,7 +313,7 @@ static void Draw(Watch* watch)
     {
         (void)mrhiDevice_DropFrame(watch->device);
         // An image that no longer fits is configured anew, whatever the size.
-        watch->configured = acquired != mrhi_errorOutOfDate && acquired != mrhi_errorState;
+        watch->outdated = acquired == mrhi_errorOutOfDate || acquired == mrhi_errorState;
         Sleep(20); // hygiene: run by hand, as a game rests while it is hidden
         return;
     }
@@ -319,7 +323,7 @@ static void Draw(Watch* watch)
         Tell("the frame: %s", mrhiGetResultName(drawn));
         (void)mrhiDevice_DropFrame(watch->device);
     }
-    watch->configured = acquired != mrhi_suboptimal;
+    watch->outdated = acquired == mrhi_suboptimal;
     ++watch->frames;
 }
 
