@@ -317,7 +317,9 @@ static mrhiVulkanMaker MakerOf(const mrhiVulkanFrames* frames)
                              .memory = frames->memory,
                              .depthStencil = frames->depthStencil,
                              .sharing = frames->sharing,
-                             .views = frames->views};
+                             .views = frames->views,
+                             .passLanes = frames->passLanes,
+                             .laneFamilies = frames->lanePools};
 }
 
 // Destroys a slot's own views and resets its descriptor pools: a frame's that
@@ -682,6 +684,7 @@ mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* fra
     mrhiVulkanSlot* slot = &frames->slots[frames->submitted % frames->slotCount];
     MRHI_ASSERT(slot->tag == 0 && tag != 0);
     const mrhiVulkanMaker maker = MakerOf(frames);
+    mrhiVulkanPlacePasses(frames, frame);
     VkResult result = mrhiVulkanTakeTransients(&slot->transients, &maker, frame);
     MRHI_ASSERT(frame->stagingRegion < frames->slotCount);
     mrhiResult status = mrhi_success;

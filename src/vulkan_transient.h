@@ -16,12 +16,14 @@
 #include "vulkan_view.h"
 
 // What a transient was made from, by which a later frame knows it, and
-// its place and block, or none for a target a tile GPU keeps on chip.
+// its place and block, or none for a target a tile GPU keeps on chip. An
+// image is concurrent where the frame uses it on more than one family.
 typedef struct mrhiVulkanShape
 {
     mrhiTransientShape made;
     uint64_t offset;
     uint32_t block;
+    bool concurrent;
 } mrhiVulkanShape;
 
 // A transient: its image with its number (vulkan_view.h) or its buffer, the memory of its own a
@@ -36,6 +38,8 @@ typedef struct mrhiVulkanTransient
     mrhiVulkanShape shape;
     uint32_t types;
     uint64_t usedNs;
+    // The families the running frame uses it on, a bit for each.
+    uint32_t families;
     bool bound;
     bool aliased;
 } mrhiVulkanTransient;
@@ -62,7 +66,8 @@ typedef struct mrhiVulkanTransients
 } mrhiVulkanTransients;
 
 // What transients are made with: the device, its memory, its depth and
-// stencil format, the families that share it and its kept views.
+// stencil format, the families that share it, its kept views, and the lane
+// of each of the frame's passes, by pass slot, with each lane's family.
 typedef struct mrhiVulkanMaker
 {
     const mrhiVulkanDevice* api;
@@ -71,6 +76,8 @@ typedef struct mrhiVulkanMaker
     VkFormat depthStencil;
     const mrhiVulkanSharing* sharing;
     mrhiVulkanViews* views;
+    const uint32_t* passLanes;
+    const uint32_t* laneFamilies;
 } mrhiVulkanMaker;
 
 // Gives each of a frame's transients that a pass uses its object: a kept

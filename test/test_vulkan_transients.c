@@ -17,7 +17,10 @@
 // Validation does not see a missing barrier between two images in the
 // same memory, so the suite asks for them: each first use the plan marks
 // as aliasing waits for every write, for kept images as for new ones, and
-// each frame waits for the one that used its slot before it.
+// each frame waits for the one that used its slot before it. An image is
+// made for one queue family where the frame's passes use it on one, and
+// for all where they use it on two, which an adapter with one family, as
+// lavapipe is, has none of.
 // The other memory type is added by the test, backed by the adapter's
 // own. Skipped where there is no Vulkan 1.3 adapter, unless
 // MAUL_RHI_REQUIRE_VULKAN is set.
@@ -63,6 +66,7 @@ static mrhiVulkan s_vulkan;
 static PFN_vkGetDeviceProcAddr s_getDevice;
 static PFN_vkGetPhysicalDeviceMemoryProperties s_memoryProperties;
 static PFN_vkCreateImage s_createImage;
+static PFN_vkCreateBuffer s_createBuffer;
 static PFN_vkDestroyImage s_destroyImage;
 static PFN_vkCreateImageView s_createView;
 static PFN_vkDestroyImageView s_destroyView;
@@ -83,6 +87,10 @@ static uint32_t s_refused;
 // The images made and destroyed, the allocations made and freed, and
 // whether the next image's binding fails.
 static uint32_t s_made;
+// Those of them made for several families, and whether the device has
+// several, as its first buffers then are.
+static uint32_t s_concurrent;
+static bool s_families;
 static uint32_t s_viewsMade;
 static uint32_t s_viewsDestroyed;
 // An image, how many views of it were made, and those alive.
@@ -132,7 +140,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImage
 {
     VkResult result = s_createImage(device, info, callbacks, image);
     s_made += result == VK_SUCCESS ? 1 : 0;
+    s_concurrent += info->sharingMode == VK_SHARING_MODE_CONCURRENT ? 1 : 0;
     return result;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice device, const VkBufferCreateInfo* info,
+                                                   const VkAllocationCallbacks* callbacks,
+                                                   VkBuffer* buffer)
+{
+    s_families = s_families || info->sharingMode == VK_SHARING_MODE_CONCURRENT;
+    return s_createBuffer(device, info, callbacks, buffer);
 }
 
 static VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage image,
@@ -284,6 +301,7 @@ static PFN_vkVoidFunction Wrap(const char* name, PFN_vkVoidFunction own)
         {"vkGetPhysicalDeviceMemoryProperties", (PFN_vkVoidFunction*)&s_memoryProperties,
          (PFN_vkVoidFunction)MemoryProperties},
         {"vkCreateImage", (PFN_vkVoidFunction*)&s_createImage, (PFN_vkVoidFunction)CreateImage},
+        {"vkCreateBuffer", (PFN_vkVoidFunction*)&s_createBuffer, (PFN_vkVoidFunction)CreateBuffer},
         {"vkDestroyImage", (PFN_vkVoidFunction*)&s_destroyImage, (PFN_vkVoidFunction)DestroyImage},
         {"vkCreateImageView", (PFN_vkVoidFunction*)&s_createView, (PFN_vkVoidFunction)CreateView},
         {"vkDestroyImageView", (PFN_vkVoidFunction*)&s_destroyView,
@@ -827,6 +845,77 @@ static void CheckFailed(mrhiDevice* device)
     CHECK(RunSome(device, &one, SLOTS) == 0, "the next frames run, and keep theirs");
 }
 
+// Runs as many frames as there are slots, each with a texture of a size
+// that a pass of a class writes and one of another class reads: checks the
+// texels, and gives the images made, those for several families apart.
+static uint32_t RunAcross(mrhiDevice* device, uint32_t size, mrhiPassClass writes,
+                          mrhiPassClass reads, uint32_t* concurrentOut)
+{
+    uint32_t made = s_made;
+    uint32_t concurrent = s_concurrent;
+    for (uint32_t frame = 0; frame < SLOTS; ++frame)
+    {
+        mrhiFrameDef frameDef = mrhiDefaultFrameDef();
+        mrhiTextureDef def = mrhiDefaultTextureDef();
+        def.format = mrhi_formatRgba8Unorm;
+        def.width = size;
+        def.height = size;
+        mrhiResourceId texture = {0};
+        CHECK(mrhiDevice_BeginFrame(device, &frameDef) == mrhi_success &&
+                  mrhiDeclareTexture(device, &def, &texture) == mrhi_success,
+              "a frame of a texture");
+        const mrhiAccess written = Whole(texture, mrhi_accessCopyDestination);
+        const mrhiAccess read = Whole(texture, mrhi_accessCopySource);
+        mrhiPassId writing = AddedPass(device, writes, &written, 1);
+        mrhiPassId reading = AddedPass(device, reads, &read, 1);
+        const uint8_t texels[4] = {(uint8_t)size, (uint8_t)frame, 3, 4};
+        const mrhiTextureCopy top = {.resource = texture};
+        const mrhiTexelLayout layout = {.bytesPerRow = 4, .rowsPerImage = 1};
+        const mrhiExtent3d texel = {1, 1, 1};
+        mrhiRequestId pixel = {0};
+        mrhiRequestId token = {0};
+        CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
+                  mrhiPass_Begin(device, writing) == mrhi_success &&
+                  mrhiPass_WriteTexture(device, writing, &top, texels, sizeof(texels), &layout,
+                                        &texel) == mrhi_success &&
+                  mrhiPass_End(device, writing) == mrhi_success &&
+                  mrhiPass_Begin(device, reading) == mrhi_success &&
+                  mrhiPass_ReadTexture(device, reading, &top, &texel, &pixel) == mrhi_success &&
+                  mrhiPass_End(device, reading) == mrhi_success &&
+                  mrhiDevice_SubmitFrame(device, &token) == mrhi_success,
+              "written and read");
+        Finish(device, token);
+        uint8_t got[4] = {0};
+        size_t taken = 0;
+        CHECK(mrhiRequest_TakeReadback(device, pixel, got, sizeof(got), &taken) == mrhi_success &&
+                  taken == sizeof(got) && memcmp(got, texels, sizeof(got)) == 0,
+              "the written texel");
+    }
+    *concurrentOut = s_concurrent - concurrent;
+    return s_made - made;
+}
+
+// A texture is made for the families that the frame uses it on: one, be it
+// the graphics or the compute family, or both. Frames that use it otherwise
+// than those before make their own, and each way back finds its own again.
+static void CheckFamilies(mrhiDevice* device)
+{
+    const uint32_t both = s_families ? SLOTS : 0;
+    uint32_t concurrent = 0;
+    Forget(device);
+    CHECK(RunAcross(device, 32, mrhi_passGraphics, mrhi_passGraphics, &concurrent) == SLOTS &&
+              concurrent == 0,
+          "on the graphics queue alone");
+    CHECK(RunAcross(device, 32, mrhi_passAsyncCompute, mrhi_passGraphics, &concurrent) == both &&
+              concurrent == both,
+          "written on the compute queue and read on the graphics queue");
+    CHECK(RunAcross(device, 32, mrhi_passAsyncCompute, mrhi_passAsyncCompute, &concurrent) == 0 &&
+              concurrent == 0,
+          "on the compute queue alone, the graphics queue's own");
+    CHECK(RunAcross(device, 32, mrhi_passAsyncCompute, mrhi_passGraphics, &concurrent) == 0,
+          "on both again, as before");
+}
+
 int main(void)
 {
     VkInstance made = MakeInstance();
@@ -862,6 +951,7 @@ int main(void)
         CheckFailed(device);
         CheckGrowth(device);
         CheckNoFurther(device);
+        CheckFamilies(device);
         mrhiDestroyDevice(device);
     }
     CHECK(s_loose == 0, "every transition after the frame's wait for its slot");
