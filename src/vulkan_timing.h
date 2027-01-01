@@ -55,7 +55,7 @@ typedef struct mrhiVulkanTimed
 // host clock's ticks a second (1e9 off Windows).
 typedef struct mrhiVulkanTiming
 {
-    const mrhiVulkanSwapchains* swapchains;
+    mrhiVulkanSwapchains* swapchains;
     mrhiVulkanTimed* timed;
     uint32_t count;
     uint32_t limit;
@@ -64,7 +64,7 @@ typedef struct mrhiVulkanTiming
 
 // Sets up a device's timing over its table, of limit records.
 void mrhiVulkanLayTiming(mrhiVulkanTiming* timing, mrhiVulkanTimed* table, uint32_t limit,
-                         const mrhiVulkanSwapchains* swapchains);
+                         mrhiVulkanSwapchains* swapchains);
 
 // Keeps the present ids of a frame's timed images, just presented, as
 // the serial'th frame submitted.

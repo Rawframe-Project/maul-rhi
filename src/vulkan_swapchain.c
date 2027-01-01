@@ -326,7 +326,7 @@ mrhiResult mrhiVulkanConfigure(mrhiVulkanSwapchains* swapchains, VkSurfaceKHR su
     }
     if (retired != nullptr)
     {
-        (void)swapchains->api->vkQueueWaitIdle(swapchains->queue);
+        mrhiVulkanNoteLoss(swapchains, swapchains->api->vkQueueWaitIdle(swapchains->queue));
         Free(swapchains, retired);
     }
     *handleOut = status == mrhi_success
@@ -339,7 +339,7 @@ void mrhiVulkanUnconfigure(mrhiVulkanSwapchains* swapchains, uint64_t handle)
 {
     mrhiVulkanSwapchain* slot = Find(swapchains, handle);
     MRHI_ASSERT(slot != nullptr);
-    (void)swapchains->api->vkQueueWaitIdle(swapchains->queue);
+    mrhiVulkanNoteLoss(swapchains, swapchains->api->vkQueueWaitIdle(swapchains->queue));
     Free(swapchains, slot);
 }
 
@@ -504,12 +504,12 @@ uint32_t mrhiVulkanPresentSemaphores(mrhiVulkanSwapchains* swapchains, const mrh
     return count;
 }
 
-bool mrhiVulkanPresent(mrhiVulkanSwapchains* swapchains)
+void mrhiVulkanPresent(mrhiVulkanSwapchains* swapchains)
 {
     uint32_t count = swapchains->presentCount;
     if (count == 0)
     {
-        return true;
+        return;
     }
     const VkPresentTimingsInfoEXT timings = {
         .sType = VK_STRUCTURE_TYPE_PRESENT_TIMINGS_INFO_EXT,
@@ -532,7 +532,7 @@ bool mrhiVulkanPresent(mrhiVulkanSwapchains* swapchains)
         .pImageIndices = swapchains->presentImages,
         .pResults = swapchains->presentResults,
     };
-    VkResult result = swapchains->api->vkQueuePresentKHR(swapchains->queue, &info);
+    mrhiVulkanNoteLoss(swapchains, swapchains->api->vkQueuePresentKHR(swapchains->queue, &info));
     for (uint32_t i = 0; i < count; ++i)
     {
         mrhiVulkanSwapchain* slot = &swapchains->slots[swapchains->presentSlots[i]];
@@ -544,7 +544,6 @@ bool mrhiVulkanPresent(mrhiVulkanSwapchains* swapchains)
         slot->pending += slot->asked ? 1 : 0;
     }
     swapchains->presentCount = 0;
-    return result != VK_ERROR_DEVICE_LOST;
 }
 
 void mrhiVulkanSwapchainsDestroy(mrhiVulkanSwapchains* swapchains)

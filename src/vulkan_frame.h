@@ -227,7 +227,9 @@ typedef struct mrhiVulkanFrames
     uint32_t retireFirst;
     uint32_t retireCount;
     uint32_t retireCapacity;
-    bool lost;
+    // That the device is lost, and the core was told. One it was not told of
+    // yet is the swapchains' lostUntold, whichever call found it.
+    bool lostTold;
 } mrhiVulkanFrames;
 
 // Sets the lanes up on a device's queue families, by pass class: the
@@ -261,7 +263,8 @@ mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* fra
 // or reports the device's loss with tag 0.
 size_t mrhiVulkanPollFrames(mrhiVulkanFrames* frames, mrhiDriverEvent* events, size_t capacity);
 
-// Waits up to timeoutNs for a running frame: whether it finished.
+// Waits up to timeoutNs for a running frame: whether it finished, or never
+// will, since the device is lost; the next poll tells which.
 MRHI_NODISCARD bool mrhiVulkanWaitFrame(mrhiVulkanFrames* frames, uint64_t tag, uint64_t timeoutNs);
 
 // Destroys an object once the next frame submitted finishes.

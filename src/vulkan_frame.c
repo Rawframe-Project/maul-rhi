@@ -562,7 +562,7 @@ static VkResult SubmitRuns(mrhiVulkanFrames* frames, const mrhiVulkanSlot* slot)
     {
         if (took[l])
         {
-            (void)frames->api->vkQueueWaitIdle(frames->queues[l]);
+            mrhiVulkanNoteLoss(frames->swapchains, frames->api->vkQueueWaitIdle(frames->queues[l]));
         }
     }
     return result;
@@ -674,8 +674,9 @@ static VkResult Run(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot, const mrhiDr
 mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* frame, uint64_t tag,
                             mrhiDiagnosticCode* budgetOut)
 {
-    if (frames->lost)
+    if (frames->lostTold || frames->swapchains->lostUntold)
     {
+        frames->lostTold = true;
         return mrhi_errorDeviceLost;
     }
     mrhiVulkanSlot* slot = &frames->slots[frames->submitted % frames->slotCount];
@@ -695,10 +696,10 @@ mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* fra
         mrhiVulkanFailViews(frames->views, frames->submitted + 1);
         mrhiVulkanDropTransients(&slot->transients, &maker);
         slot->readbackCount = 0;
-        frames->lost = result == VK_ERROR_DEVICE_LOST;
+        frames->lostTold = result == VK_ERROR_DEVICE_LOST;
         // A recording names what ran out; Vulkan itself runs out of
         // memory.
-        status = status != mrhi_success ? status : mrhiVulkanStatus(result);
+        status = status != mrhi_success && !frames->lostTold ? status : mrhiVulkanStatus(result);
         if (status == mrhi_errorCapacity || status == mrhi_errorMemory)
         {
             *budgetOut = budget != 0 ? budget : mrhi_diagnosticSubmitMemory;
@@ -709,9 +710,9 @@ mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* fra
     slot->serial = frames->submitted;
     slot->tag = tag;
     slot->ring = frame->readbackRing;
-    // A present's own results reach the program at the next acquire;
-    // only a lost device ends the frame here.
-    frames->lost = !mrhiVulkanPresent(frames->swapchains);
+    // A present's own results reach the program at the next acquire, and a
+    // lost device at the next poll: the frame itself was submitted.
+    mrhiVulkanPresent(frames->swapchains);
     return mrhi_success;
 }
 
@@ -741,16 +742,16 @@ static void FillReadbacks(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot)
 
 size_t mrhiVulkanPollFrames(mrhiVulkanFrames* frames, mrhiDriverEvent* events, size_t capacity)
 {
-    if (frames->lost || capacity == 0)
+    if (frames->lostTold || capacity == 0)
     {
         return 0;
     }
     uint64_t done = 0;
     VkResult result =
         frames->api->vkGetSemaphoreCounterValue(frames->device, frames->timeline, &done);
-    if (result != VK_SUCCESS)
+    if (result != VK_SUCCESS || frames->swapchains->lostUntold)
     {
-        frames->lost = true;
+        frames->lostTold = true;
         events[0] = (mrhiDriverEvent){.tag = 0, .outcome = mrhi_errorDeviceLost};
         return 1;
     }
@@ -783,7 +784,9 @@ bool mrhiVulkanWaitFrame(mrhiVulkanFrames* frames, uint64_t tag, uint64_t timeou
                 .pSemaphores = &frames->timeline,
                 .pValues = &frames->slots[i].serial,
             };
-            return frames->api->vkWaitSemaphores(frames->device, &wait, timeoutNs) == VK_SUCCESS;
+            VkResult result = frames->api->vkWaitSemaphores(frames->device, &wait, timeoutNs);
+            mrhiVulkanNoteLoss(frames->swapchains, result);
+            return result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST;
         }
     }
     MRHI_ASSERT(false);

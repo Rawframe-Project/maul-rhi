@@ -4,8 +4,10 @@
 // Vulkan refusing what a program makes on an open device, for want of
 // memory and for another reason (refused_calls.h): the device's functions
 // are read through an adopted instance that answers every one that makes an
-// object with an error. Skipped where there is no Vulkan 1.3 adapter, unless
-// MAUL_RHI_REQUIRE_VULKAN is set.
+// object with an error. And Vulkan losing a device, told by each of the calls
+// a frame meets, after which the instance opens another on the same adapter.
+// Skipped where there is no Vulkan 1.3 adapter, unless MAUL_RHI_REQUIRE_VULKAN
+// is set.
 
 #ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
@@ -16,6 +18,7 @@
 #include "vulkan_api.h"
 
 #include "maul-rhi/device.h"
+#include "maul-rhi/frame.h"
 #include "maul-rhi/instance.h"
 #include "maul-rhi/vulkan.h"
 
@@ -69,6 +72,46 @@ PIPELINES(vkCreateComputePipelines, VkComputePipelineCreateInfo)
 PIPELINES(vkCreateGraphicsPipelines, VkGraphicsPipelineCreateInfo)
 #undef PIPELINES
 
+// The call that tells that the device is lost.
+typedef enum LostAt
+{
+    LostNowhere,
+    LostAtSubmit,
+    LostAtPoll,
+    LostAtWait,
+} LostAt;
+
+static LostAt s_lostAt;
+
+static PFN_vkQueueSubmit2 s_vkQueueSubmit2;
+static VKAPI_ATTR VkResult VKAPI_CALL Wrapped_vkQueueSubmit2(VkQueue queue, uint32_t count,
+                                                             const VkSubmitInfo2* submits,
+                                                             VkFence fence)
+{
+    return s_lostAt == LostAtSubmit ? VK_ERROR_DEVICE_LOST
+                                    : s_vkQueueSubmit2(queue, count, submits, fence);
+}
+
+// Where the wait tells of the loss, the value only stands still.
+static PFN_vkGetSemaphoreCounterValue s_vkGetSemaphoreCounterValue;
+static VKAPI_ATTR VkResult VKAPI_CALL Wrapped_vkGetSemaphoreCounterValue(VkDevice device,
+                                                                         VkSemaphore semaphore,
+                                                                         uint64_t* value)
+{
+    VkResult result = s_vkGetSemaphoreCounterValue(device, semaphore, value);
+    *value = s_lostAt == LostNowhere ? *value : 0;
+    return s_lostAt == LostAtPoll ? VK_ERROR_DEVICE_LOST : result;
+}
+
+static PFN_vkWaitSemaphores s_vkWaitSemaphores;
+static VKAPI_ATTR VkResult VKAPI_CALL Wrapped_vkWaitSemaphores(VkDevice device,
+                                                               const VkSemaphoreWaitInfo* info,
+                                                               uint64_t timeout)
+{
+    return s_lostAt == LostAtWait ? VK_ERROR_DEVICE_LOST
+                                  : s_vkWaitSemaphores(device, info, timeout);
+}
+
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDevice(VkDevice device, const char* name)
 {
     PFN_vkVoidFunction own = s_getDevice(device, name);
@@ -81,6 +124,9 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDevice(VkDevice device, const
     WRAPPED(WRAP)
     WRAP(vkCreateComputePipelines)
     WRAP(vkCreateGraphicsPipelines)
+    WRAP(vkQueueSubmit2)
+    WRAP(vkGetSemaphoreCounterValue)
+    WRAP(vkWaitSemaphores)
 #undef WRAP
     return own;
 }
@@ -148,6 +194,59 @@ static mrhiDevice* OpenDevice(mrhiInstance* instance)
     return device;
 }
 
+static mrhiResult Submit(mrhiDevice* device, mrhiRequestId* tokenOut)
+{
+    const mrhiFrameDef frame = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(device, &frame) == mrhi_success &&
+              mrhiDevice_CompileFrame(device) == mrhi_success,
+          "a frame");
+    return mrhiDevice_SubmitFrame(device, tokenOut);
+}
+
+// A device Vulkan loses, as one of a frame's calls tells: a wait for the
+// frame ends, the device is lost, and the next device on the adapter draws.
+static void CheckLoss(mrhiInstance* instance, LostAt lostAt, const char* where)
+{
+    mrhiDevice* device = OpenDevice(instance);
+    if (device == nullptr)
+    {
+        CHECK(false, where);
+        return;
+    }
+    mrhiRequestId token = {0};
+    mrhiDeviceNotification record = {0};
+    // A submission also polls before it: the others are lost after it.
+    s_lostAt = lostAt == LostAtSubmit ? lostAt : LostNowhere;
+    const mrhiResult submitted = Submit(device, &token);
+    CHECK(submitted == (lostAt == LostAtSubmit ? mrhi_errorDeviceLost : mrhi_success), where);
+    s_lostAt = lostAt;
+    if (lostAt == LostAtWait)
+    {
+        CHECK(mrhiRequest_WaitFrame(device, token, UINT64_MAX) == mrhi_success,
+              "a wait without end ends");
+    }
+    CHECK(mrhiDevice_TakeNotification(device, &record) == mrhi_success &&
+              record.kind == mrhi_deviceLostNotice &&
+              mrhiDevice_GetState(device) == mrhi_deviceLost,
+          where);
+    if (lostAt != LostAtSubmit)
+    {
+        CHECK(mrhiDevice_TakeNotification(device, &record) == mrhi_success &&
+                  record.kind == mrhi_deviceFrameDone && record.request.index1 == token.index1 &&
+                  record.outcome == mrhi_errorDeviceLost,
+              "the frame answered lost");
+    }
+    s_lostAt = LostNowhere;
+    mrhiDestroyDevice(device);
+    device = OpenDevice(instance);
+    CHECK(device != nullptr && Submit(device, &token) == mrhi_success &&
+              mrhiRequest_WaitFrame(device, token, UINT64_MAX) == mrhi_success &&
+              mrhiDevice_TakeNotification(device, &record) == mrhi_success &&
+              record.kind == mrhi_deviceFrameDone && record.outcome == mrhi_success,
+          "the next device draws");
+    mrhiDestroyDevice(device);
+}
+
 int main(void)
 {
     VkInstance made = MakeInstance();
@@ -177,6 +276,9 @@ int main(void)
     {
         CheckRefusedCalls(device, Refuse);
         mrhiDestroyDevice(device);
+        CheckLoss(instance, LostAtSubmit, "lost at a submission");
+        CheckLoss(instance, LostAtPoll, "lost at a poll");
+        CheckLoss(instance, LostAtWait, "lost at a wait");
     }
     mrhiDestroyInstance(instance);
     PFN_vkDestroyInstance destroy =

@@ -79,8 +79,8 @@ mrhiResult mrhiVulkanImportShared(mrhiVulkanObjects* objects, const mrhiVulkanSh
                                   const mrhiSharedTexture* shared, const mrhiTextureDef* def,
                                   uint64_t* handleOut);
 
-// Whether a shared texture's timeline holds exactly a value.
-MRHI_NODISCARD bool mrhiVulkanSharedReady(const mrhiVulkanObjects* objects, uint64_t texture,
-                                          uint64_t value);
+// Reads the value a shared texture's timeline holds.
+VkResult mrhiVulkanSharedValue(const mrhiVulkanObjects* objects, uint64_t texture,
+                               uint64_t* valueOut);
 
 #endif // MAUL_RHI_SRC_VULKAN_SHARED_H
