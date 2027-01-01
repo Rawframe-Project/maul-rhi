@@ -633,8 +633,14 @@ static void Finish(mrhiDevice* device, uint32_t readbacks)
 // frame is recorded and submitted.
 #define BUSY_DISPATCHES 400
 // The same where the next frame's work runs on another queue, which has
-// little to do before it.
-#define LONG_DISPATCHES 8000
+// little to do before it: a few dispatches that each take long on the device,
+// as thousands of short ones take the processor and the validation layers
+// longer than the device. On a software adapter they take fewer steps: the
+// slowest would take a second for those of a GPU, and Windows ends a device
+// whose work takes two.
+#define LONG_DISPATCHES     2
+#define LONG_STEPS          500000
+#define LONG_STEPS_SOFTWARE 25000
 
 // Submits the open frame without waiting for it.
 static mrhiRequestId Submit(mrhiDevice* device)
@@ -659,6 +665,9 @@ static void SettleTwo(mrhiDevice* device, const mrhiRequestId* tokens)
 // Whether the device's driver runs work: the test driver moves no
 // bytes, so only its answers are checked.
 static bool s_runs;
+
+// Whether the device's adapter is a software one.
+static bool s_software;
 
 // A named case: its runs, over adapters and devices, and the failures
 // counted in them.
@@ -6977,42 +6986,102 @@ static void CheckFramePair(Scene* scene, mrhiQuerySetId times, const mrhiPassCla
           "the second frame's times after the first's");
 }
 
-// Two frames, the second submitted while the first runs: the first uploads
-// and adds many times in a pass of a class, and the second alone reads what
-// that made.
-static void CheckFrameRead(Scene* scene, mrhiPassClass passClass, uint32_t adds)
+// What a long pass works on: a pipeline that adds one to each word after as
+// many steps as a buffer says, the words, which frames hand on, and the words
+// in the open frame.
+typedef struct Long
 {
-    mrhiDevice* device = scene->device;
-    mrhiRequestId tokens[2];
-    BeginScene(scene);
-    const mrhiAccess fill = Whole(scene->d, mrhi_accessCopyDestination);
-    mrhiPassId filled = ClassPass(device, mrhi_passTransfer, &fill, 1);
-    const mrhiAccess uses[3] = {Whole(scene->u, mrhi_accessUniform),
-                                Whole(scene->d, mrhi_accessStorageReadWrite),
-                                Whole(scene->w, mrhi_accessSampled)};
-    mrhiPassId adding = ClassPass(device, passClass, uses, 3);
+    mrhiDevice* device;
+    mrhiComputePipelineId pipeline;
+    mrhiBufferId words;
+    mrhiResourceId w;
+} Long;
+
+static Long MakeLong(mrhiDevice* device)
+{
+    Long work = {.device = device, .words = MakeBuffer(device, 256)};
+    mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
+    shaderDef.bytes = s_relayContainer;
+    shaderDef.byteCount = sizeof(s_relayContainer);
+    mrhiShaderId shader = {0};
+    CHECK(mrhiCreateShader(device, &shaderDef, &shader) == mrhi_success, "a shader");
+    mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
+    def.shader = shader;
+    def.entry = "in_place";
+    def.entryLength = 8;
+    mrhiRequestId request = {0};
+    CHECK(MakeCompute(device, &def, &work.pipeline, &request) == mrhi_success, "a pipeline");
+    AwaitPipelines(device, 1, 0);
+    CHECK(mrhiDestroyShader(device, shader) == mrhi_success, "the shader destroyed");
+    return work;
+}
+
+static void BeginLong(Long* work)
+{
+    mrhiFrameDef frame = mrhiDefaultFrameDef();
+    CHECK(mrhiDevice_BeginFrame(work->device, &frame) == mrhi_success &&
+              mrhiImportBuffer(work->device, work->words, &work->w) == mrhi_success,
+          "a frame of the words");
+}
+
+// Submits a frame that uploads four words and adds to them in a long pass of
+// a class.
+static mrhiRequestId SubmitLong(Long* work, mrhiPassClass passClass, const uint32_t* values)
+{
+    mrhiDevice* device = work->device;
+    BeginLong(work);
+    mrhiResourceId steps = Declared(device, 16);
+    const mrhiAccess fills[2] = {Whole(work->w, mrhi_accessCopyDestination),
+                                 Whole(steps, mrhi_accessCopyDestination)};
+    mrhiPassId filled = ClassPass(device, mrhi_passTransfer, fills, 2);
+    const mrhiAccess uses[2] = {Whole(work->w, mrhi_accessStorageReadWrite),
+                                Whole(steps, mrhi_accessStorageRead)};
+    mrhiPassId adding = ClassPass(device, passClass, uses, 2);
+    const uint32_t most[4] = {s_software ? LONG_STEPS_SOFTWARE : LONG_STEPS, 0, 0, 0};
+    const mrhiBinding table[3] = {
+        {.slot = 0, .resource = steps, .size = MRHI_WHOLE_SIZE},
+        {.slot = 1, .resource = work->w, .size = MRHI_WHOLE_SIZE},
+        {.slot = 2, .resource = steps, .size = MRHI_WHOLE_SIZE},
+    };
+    bool added =
+        mrhiDevice_CompileFrame(device) == mrhi_success &&
+        mrhiPass_Begin(device, filled) == mrhi_success &&
+        mrhiPass_WriteBuffer(device, filled, work->w, 0, values, 16) == mrhi_success &&
+        mrhiPass_WriteBuffer(device, filled, steps, 0, most, sizeof(most)) == mrhi_success &&
+        mrhiPass_End(device, filled) == mrhi_success &&
+        mrhiPass_Begin(device, adding) == mrhi_success &&
+        mrhiPass_SetComputePipeline(device, adding, work->pipeline) == mrhi_success &&
+        mrhiPass_SetBindings(device, adding, 0, table, 3) == mrhi_success;
+    for (uint32_t i = 0; i < LONG_DISPATCHES; ++i)
+    {
+        added = added && mrhiPass_Dispatch(device, adding, 1, 1, 1) == mrhi_success;
+    }
+    CHECK(added && mrhiPass_End(device, adding) == mrhi_success, "uploaded and added");
+    return Submit(device);
+}
+
+// Two frames, the second submitted while the first runs: the first uploads
+// and adds in a long pass of a class, and the second alone reads what that
+// made.
+static void CheckFrameRead(Long* work, mrhiPassClass passClass)
+{
+    mrhiDevice* device = work->device;
     const uint32_t values[4] = {1, 2, 3, 4};
-    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
-              mrhiPass_Begin(device, filled) == mrhi_success &&
-              mrhiPass_WriteBuffer(device, filled, scene->d, 0, values, sizeof(values)) ==
-                  mrhi_success &&
-              mrhiPass_End(device, filled) == mrhi_success,
-          "uploaded");
-    AddMany(scene, adding, adds);
-    tokens[0] = Submit(device);
-    BeginScene(scene);
-    const mrhiAccess back = Whole(scene->d, mrhi_accessCopySource);
+    mrhiRequestId tokens[2] = {SubmitLong(work, passClass, values)};
+    BeginLong(work);
+    const mrhiAccess back = Whole(work->w, mrhi_accessCopySource);
     mrhiPassId read = ClassPass(device, mrhi_passTransfer, &back, 1);
     mrhiRequestId sums = {0};
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
               mrhiPass_Begin(device, read) == mrhi_success &&
-              mrhiPass_ReadBuffer(device, read, scene->d, 0, sizeof(values), &sums) ==
+              mrhiPass_ReadBuffer(device, read, work->w, 0, sizeof(values), &sums) ==
                   mrhi_success &&
               mrhiPass_End(device, read) == mrhi_success,
           "read in the next frame");
     tokens[1] = Submit(device);
     SettleTwo(device, tokens);
-    const uint32_t expected[4] = {1 + adds, 2 + adds, 3 + adds, 4 + adds};
+    const uint32_t expected[4] = {1 + LONG_DISPATCHES, 2 + LONG_DISPATCHES, 3 + LONG_DISPATCHES,
+                                  4 + LONG_DISPATCHES};
     CHECK(Taken(device, sums, (const uint8_t*)expected, sizeof(expected)),
           "the sums of the frame before");
 }
@@ -7021,32 +7090,17 @@ static void CheckFrameRead(Scene* scene, mrhiPassClass passClass, uint32_t adds)
 // long pass of one class adds, and in the next frame a pass of another copies
 // the sums before anything else of its frame, which uses nothing more of the
 // frame before.
-static void CheckFrameHistory(Scene* scene, mrhiPassClass made, mrhiPassClass reads)
+static void CheckFrameHistory(Long* work, mrhiPassClass made, mrhiPassClass reads)
 {
-    mrhiDevice* device = scene->device;
-    mrhiRequestId tokens[2];
-    BeginScene(scene);
-    const mrhiAccess fill = Whole(scene->d, mrhi_accessCopyDestination);
-    mrhiPassId filled = ClassPass(device, mrhi_passTransfer, &fill, 1);
-    const mrhiAccess uses[3] = {Whole(scene->u, mrhi_accessUniform),
-                                Whole(scene->d, mrhi_accessStorageReadWrite),
-                                Whole(scene->w, mrhi_accessSampled)};
-    mrhiPassId adding = ClassPass(device, made, uses, 3);
+    mrhiDevice* device = work->device;
     const uint32_t values[4] = {5, 6, 7, 8};
-    CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
-              mrhiPass_Begin(device, filled) == mrhi_success &&
-              mrhiPass_WriteBuffer(device, filled, scene->d, 0, values, sizeof(values)) ==
-                  mrhi_success &&
-              mrhiPass_End(device, filled) == mrhi_success,
-          "uploaded");
-    AddMany(scene, adding, LONG_DISPATCHES);
-    tokens[0] = Submit(device);
-    BeginScene(scene);
+    mrhiRequestId tokens[2] = {SubmitLong(work, made, values)};
+    BeginLong(work);
     mrhiBufferDef def = mrhiDefaultBufferDef();
     def.size = sizeof(values);
     mrhiResourceId kept = {0};
     CHECK(mrhiDeclareBuffer(device, &def, &kept) == mrhi_success, "a declared buffer");
-    const mrhiAccess copies[2] = {Whole(scene->d, mrhi_accessCopySource),
+    const mrhiAccess copies[2] = {Whole(work->w, mrhi_accessCopySource),
                                   Whole(kept, mrhi_accessCopyDestination)};
     mrhiPassId copy = ClassPass(device, reads, copies, 2);
     const mrhiAccess back = Whole(kept, mrhi_accessCopySource);
@@ -7054,7 +7108,7 @@ static void CheckFrameHistory(Scene* scene, mrhiPassClass made, mrhiPassClass re
     mrhiRequestId sums = {0};
     CHECK(mrhiDevice_CompileFrame(device) == mrhi_success &&
               mrhiPass_Begin(device, copy) == mrhi_success &&
-              mrhiPass_CopyBuffer(device, copy, scene->d, 0, kept, 0, sizeof(values)) ==
+              mrhiPass_CopyBuffer(device, copy, work->w, 0, kept, 0, sizeof(values)) ==
                   mrhi_success &&
               mrhiPass_End(device, copy) == mrhi_success &&
               mrhiPass_Begin(device, read) == mrhi_success &&
@@ -7163,22 +7217,26 @@ static void CheckFrames(Scene* scene, bool timestamps)
     {
         CheckFramePair(scene, times, classes[i]);
     }
-    CheckFrameRead(scene, mrhi_passGraphics, BUSY_DISPATCHES);
+    Long work = MakeLong(scene->device);
+    CheckFrameRead(&work, mrhi_passGraphics);
     for (int i = 0; i < 4; ++i)
     {
         CheckFrameOcclusion(scene);
     }
-    // Between two queues a missing wait shows in about every other try.
+    // Between two queues a missing wait shows in nearly every try, not in all.
     for (int i = 0; i < 4; ++i)
     {
-        CheckFrameRead(scene, mrhi_passAsyncCompute, LONG_DISPATCHES);
+        CheckFrameRead(&work, mrhi_passAsyncCompute);
     }
     for (int i = 0; i < 4; ++i)
     {
-        CheckFrameHistory(scene, mrhi_passGraphics, mrhi_passAsyncCompute);
-        CheckFrameHistory(scene, mrhi_passAsyncCompute, mrhi_passGraphics);
+        CheckFrameHistory(&work, mrhi_passGraphics, mrhi_passAsyncCompute);
+        CheckFrameHistory(&work, mrhi_passAsyncCompute, mrhi_passGraphics);
     }
-    CHECK(!timestamps || mrhiDestroyQuerySet(scene->device, times) == mrhi_success, "destroyed");
+    CHECK(mrhiDestroyComputePipeline(scene->device, work.pipeline) == mrhi_success &&
+              mrhiDestroyBuffer(scene->device, work.words) == mrhi_success &&
+              (!timestamps || mrhiDestroyQuerySet(scene->device, times) == mrhi_success),
+          "destroyed");
 }
 
 // Timestamps of a pass of each class besides graphics: an async compute
@@ -8843,6 +8901,9 @@ static size_t CheckDriver(mrhiInstance* instance, mrhiDriverKind driver)
         {
             PrintName(instance, ids[i]);
         }
+        mrhiAdapterInfo info = {0};
+        CHECK(mrhiAdapter_GetInfo(instance, ids[i], &info) == mrhi_success, "its kind");
+        s_software = info.kind == mrhi_adapterSoftware;
         RUN("api.adapters", CheckInfo(instance, ids[i], driver));
         RUN("capabilities.limits", CheckLimits(instance, ids[i]));
         RUN("capabilities.formats", CheckFormats(instance, ids[i]));
