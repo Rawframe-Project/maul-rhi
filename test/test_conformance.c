@@ -7573,7 +7573,6 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
     RUN("binding.constants", CheckConstants(device));
     RUN("binding.names", CheckNames(device));
     RUN("binding.late_loads", CheckLateLoads(device));
-    RUN("binding.many_tables", CheckManyTables(device));
     RUN("binding.kept_tables", {
         CheckKeptTables(device);
         CheckKeptScene(&scene);
@@ -7600,6 +7599,10 @@ static void CheckDrawing(mrhiDevice* device, bool timestamps)
         Skip("api.statistics", "without pipelineStatisticsQuery");
     }
     RUN("api.built_pipelines", CheckBuilt(device));
+    // After the cases above: once thousands of ranges were written apart,
+    // Vulkan's synchronization validation took ten times as long over the
+    // many dispatches of hazards.frames, most of the suite's time.
+    RUN("binding.many_tables", CheckManyTables(device));
 }
 
 // One of two passes recorded at once (threads.recording): its device
