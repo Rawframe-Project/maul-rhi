@@ -10,8 +10,6 @@
 #include "device_core.h"
 #include "outputs.h"
 
-#include "generated/out_copies.h"
-
 // Whether the object of a slot is alive: a pipeline's slot is taken a while
 // longer than its id lives.
 MRHI_NODISCARD static bool IsAlive(const mrhiPool* pool, uint32_t index)
@@ -69,26 +67,24 @@ mrhiResult mrhiDevice_GetObjects(mrhiDevice* device, mrhiDeviceObjects* objectsO
         return device == nullptr ? mrhi_errorInvalid
                                  : mrhiDeviceMisuse(device, mrhi_diagnosticNullArgument);
     }
-    mrhiDeviceObjects objects = {
-        .buffers = Alive(&device->buffers),
-        .textures = Alive(&device->textures),
-        .views = Alive(&device->views),
-        .samplers = Alive(&device->samplers),
-        .querySets = Alive(&device->querySets),
-        .heaps = Alive(&device->heaps),
-        .shaders = Alive(&device->shaders),
-        .pipelines = Alive(&device->pipelines),
-        .surfaces = Alive(&device->swapchains),
-    };
+    // Cleared whole above, and written where it lies.
+    objectsOut->buffers = Alive(&device->buffers);
+    objectsOut->textures = Alive(&device->textures);
+    objectsOut->views = Alive(&device->views);
+    objectsOut->samplers = Alive(&device->samplers);
+    objectsOut->querySets = Alive(&device->querySets);
+    objectsOut->heaps = MRHI_HEAPS ? Alive(&device->heaps) : 0;
+    objectsOut->shaders = Alive(&device->shaders);
+    objectsOut->pipelines = Alive(&device->pipelines);
+    objectsOut->surfaces = Alive(&device->swapchains);
     for (uint32_t i = 0; i < device->buffers.capacity; ++i)
     {
-        objects.bufferBytes += IsAlive(&device->buffers, i) ? device->bufferSlots[i].size : 0;
+        objectsOut->bufferBytes += IsAlive(&device->buffers, i) ? device->bufferSlots[i].size : 0;
     }
     for (uint32_t i = 0; i < device->textures.capacity; ++i)
     {
-        objects.textureBytes +=
+        objectsOut->textureBytes +=
             IsAlive(&device->textures, i) ? TexelBytes(&device->textureSlots[i].def) : 0;
     }
-    mrhiOutDeviceObjects(objectsOut, &objects);
     return mrhi_success;
 }

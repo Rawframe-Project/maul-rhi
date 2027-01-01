@@ -326,9 +326,9 @@ mrhiResult mrhiPass_BeginStatisticsQuery(mrhiDevice* device, mrhiPassId id, mrhi
     // Vulkan counts graphics stages only on a graphics queue, and spreads
     // a query over the views of a multiview pass.
     const mrhiQuerySetSlot* slot = &device->querySetSlots[set.index1 - 1];
-    if (pass->passClass != mrhi_passGraphics || pass->viewCount > 1 || pass->statisticsOpen ||
-        slot->kind != mrhi_queryPipelineStatistics || query >= slot->count ||
-        !MarkWritten(device, slot, query))
+    if (!MRHI_STATISTICS_QUERIES || pass->passClass != mrhi_passGraphics || pass->viewCount > 1 ||
+        pass->statisticsOpen || slot->kind != mrhi_queryPipelineStatistics ||
+        query >= slot->count || !MarkWritten(device, slot, query))
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticStatisticsQuery);
     }
@@ -357,7 +357,7 @@ mrhiResult mrhiPass_EndStatisticsQuery(mrhiDevice* device, mrhiPassId id)
     {
         return status;
     }
-    if (!pass->statisticsOpen)
+    if (!MRHI_STATISTICS_QUERIES || !pass->statisticsOpen)
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticStatisticsQuery);
     }

@@ -136,6 +136,7 @@ static bool LeftBehind(mrhiDevice* device, const mrhiDeviceObjects* before)
 
 - Ask before a level is loaded and again once it is left, and do it a few times over: what a program keeps on purpose, as a pool or a cache, stops growing after the first few.
 - At the program's end, after it destroyed what it knows of, every count should be 0. A lost device answers too.
+- A destroyed object leaves the counts at once. Its memory comes back later, once the frames in flight that may use it have ended, so look at `mrhiDevice_GetMemory` a few frames after.
 - What frames declare is not in the counts, nor is what the library makes for itself. The views of a destroyed texture go with it. An adopted image or an opened shared texture counts as any other.
 - The bytes come from the defs: a buffer's size, and a texture's texels with its mips, layers and samples. They are the same on every card, so a test can compare them. What the card holds is somewhat more, by its alignment and by what it keeps beside a texture, and `mrhiDevice_GetMemory` tells that for the whole process.
 - It walks the device's tables, whose length `mrhiDeviceBudgets` sets. Ask at a level's change or once a second, not for every draw.

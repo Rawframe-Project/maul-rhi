@@ -167,6 +167,8 @@ MRHI_NODISCARD static bool Suits(mrhiInstance* instance, const mrhiPending* sear
     features->presentTimingTarget = features->presentTimingTarget && MRHI_PRESENT_TIMES;
     features->bindlessSampling = features->bindlessSampling && MRHI_HEAPS;
     features->bindlessHeterogeneous = features->bindlessHeterogeneous && MRHI_HEAPS;
+    features->pipelineStatisticsQuery =
+        features->pipelineStatisticsQuery && MRHI_STATISTICS_QUERIES;
     features->sharedTextures = features->sharedTextures && MRHI_SHARED_TEXTURES;
     if (!search->allowSoftware && adapter->info.kind == mrhi_adapterSoftware)
     {
