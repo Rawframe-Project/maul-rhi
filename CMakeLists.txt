@@ -386,6 +386,12 @@ if(MAUL_RHI_BUILD_TESTS)
         target_include_directories(d3d12_uav_check SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
         target_link_libraries(d3d12_uav_check PRIVATE d3d12 dxgi)
         maul_apply_flags(d3d12_uav_check)
+        # The library through a restart of the display device, no test of
+        # ctest's: the nightly windows-display-restart in ci.yml gives it
+        # the command that restarts a CI machine's.
+        add_executable(d3d12_restart_check test/d3d12_restart_check.c)
+        target_link_libraries(d3d12_restart_check PRIVATE maul-rhi)
+        maul_apply_flags(d3d12_restart_check)
         # The suites export the Agility SDK they run on from D3D12/ beside
         # them (test/d3d12_debug.c), where this copies the redistributable
         # DLLs of its NuGet package, the version tools/ci_agility.sh pins.
